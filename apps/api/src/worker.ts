@@ -19,12 +19,19 @@ const storage = new CloudflareR2StorageProvider(env);
 const worker = new OutboxWorker({ env, store, emailProvider, storage, logger });
 
 let running = true;
+let pollCount = 0;
 
 async function poll() {
   if (!running) return;
   try {
     const processed = await worker.runBatch(10);
     const cleaned = await worker.cleanupExpiredMediaIntents(20);
+    pollCount += 1;
+    // Run retention cleanup & rollup every 720 ticks (~1 hour at 5s interval)
+    if (pollCount % 720 === 0) {
+      const maint = await store.runMaintenanceCleanup(180);
+      logger.info({ maint }, 'Scheduled maintenance cleanup complete');
+    }
     if (processed > 0 || cleaned > 0) {
       logger.info({ processed, cleaned }, 'Processed outbox batch');
     }

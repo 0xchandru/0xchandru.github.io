@@ -30,6 +30,12 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
     () => [
       { id: 'overview', label: 'Go to Overview Dashboard', hint: '/', action: () => navigate('/') },
       {
+        id: 'analytics',
+        label: 'View Portfolio Analytics (7/30/90d)',
+        hint: '/analytics',
+        action: () => navigate('/analytics'),
+      },
+      {
         id: 'projects',
         label: 'Manage Projects & Case Studies',
         hint: '/projects',
@@ -94,6 +100,12 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
         label: 'Security, OTP & Active Sessions',
         hint: '/security',
         action: () => navigate('/security'),
+      },
+      {
+        id: 'operations',
+        label: 'System Health, Integrations & Exports',
+        hint: '/operations',
+        action: () => navigate('/operations'),
       },
       {
         id: 'audit',

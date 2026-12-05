@@ -395,4 +395,31 @@ export interface PortfolioStore {
   listResendWebhookEvents(limit?: number): Promise<Array<Record<string, unknown>>>;
   listMailOutboxJobs(limit?: number): Promise<Array<Record<string, unknown>>>;
   retryOutboxEvent(id: string): Promise<boolean>;
+
+  // Phase 8: Analytics, Audit Filtering, Integration Health & Retention Operations
+  listAuditLogsFiltered(filters: {
+    action?: string;
+    targetType?: string;
+    result?: 'all' | 'success' | 'denied' | 'failure';
+    search?: string;
+    limit?: number;
+  }): Promise<Array<Record<string, unknown>>>;
+  getAdminAnalyticsSummary(days: 7 | 30 | 90): Promise<Record<string, unknown>>;
+  getSystemOperationsSummary(): Promise<Record<string, unknown>>;
+  upsertIntegrationHealth(input: {
+    provider: 'supabase' | 'r2' | 'resend' | 'gmail' | 'turnstile';
+    status: 'disabled' | 'configured' | 'connected' | 'error' | 'revoked';
+    lastSuccessAt?: Date | null;
+    lastErrorSummary?: string | null;
+    metadata?: Record<string, unknown>;
+  }): Promise<Record<string, unknown>>;
+  runMaintenanceCleanup(analyticsRetentionDays: number): Promise<{
+    deletedChallenges: number;
+    deletedSessions: number;
+    deletedRateLimits: number;
+    expiredUploadIntents: number;
+    rolledUpEvents: number;
+    prunedAnalyticsEvents: number;
+  }>;
+  exportCmsContentBackup(): Promise<Record<string, unknown>>;
 }

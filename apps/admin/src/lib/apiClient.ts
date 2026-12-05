@@ -617,7 +617,24 @@ export const adminApi = {
     }),
   revokeAllSessions: () =>
     apiRequest<{ revokedCount: number }>('/v1/admin/sessions/revoke-all', { method: 'POST' }),
-  listAuditLogs: () => apiRequest<{ items: AuditLogRecord[] }>('/v1/admin/audit-logs'),
+  listAuditLogs: (
+    filters: {
+      action?: string;
+      targetType?: string;
+      result?: 'all' | 'success' | 'denied' | 'failure';
+      search?: string;
+      limit?: number;
+    } = {},
+  ) => {
+    const qs = new URLSearchParams();
+    if (filters.action) qs.set('action', filters.action);
+    if (filters.targetType) qs.set('targetType', filters.targetType);
+    if (filters.result && filters.result !== 'all') qs.set('result', filters.result);
+    if (filters.search) qs.set('search', filters.search);
+    if (filters.limit) qs.set('limit', String(filters.limit));
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<{ items: AuditLogRecord[] }>(`/v1/admin/audit-logs${suffix}`);
+  },
 
   // Phase 6: Media Library, Project Media & Resume Versions
   listMedia: (
@@ -759,6 +776,27 @@ export const adminApi = {
       method: 'POST',
       body: JSON.stringify({}),
     }),
+
+  // Phase 8: Analytics, Operations & Backup Export
+  getAnalytics: (days: 7 | 30 | 90 = 30) =>
+    apiRequest<AnalyticsSummaryResponse>(`/v1/admin/analytics?days=${days}`),
+  getOperationsStatus: () =>
+    apiRequest<SystemOperationsStatusResponse>('/v1/admin/operations/status'),
+  testIntegrationConnection: (provider: 'supabase' | 'r2' | 'resend' | 'turnstile') =>
+    apiRequest<{ integration: SavedIntegrationRecord }>('/v1/admin/operations/test-connection', {
+      method: 'POST',
+      body: JSON.stringify({ provider }),
+    }),
+  runOperationsMaintenance: (analyticsRetentionDays = 180) =>
+    apiRequest<{ maintenance: MaintenanceRunResult }>('/v1/admin/operations/maintenance', {
+      method: 'POST',
+      body: JSON.stringify({ analyticsRetentionDays }),
+    }),
+  exportCmsContentBackup: () =>
+    apiRequest<Record<string, unknown>>('/v1/admin/operations/export-content', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
 };
 
 export interface EnquiryListItem {
@@ -875,4 +913,78 @@ export interface MailOutboxJobRecord {
   availableAt: string;
   processedAt: string | null;
   createdAt: string;
+}
+
+export interface AnalyticsSummaryResponse {
+  windowDays: 7 | 30 | 90;
+  fromDate: string;
+  toDate: string;
+  dataSource: string;
+  privacyMode: string;
+  totals: {
+    totalEvents: number;
+    pageViews: number;
+    projectViews: number;
+    githubClicks: number;
+    liveClicks: number;
+    resumeDownloads: number;
+    contactSubmits: number;
+    socialClicks: number;
+  };
+  dailySeries: Array<{ day: string; pageViews: number; interactions: number }>;
+  popularPaths: Array<{ path: string; count: number }>;
+  topProjects: Array<{
+    projectSlug: string;
+    views: number;
+    githubClicks: number;
+    liveClicks: number;
+  }>;
+  topReferrers: Array<{ referrerHost: string; count: number }>;
+  deviceBreakdown: Array<{ deviceCategory: string; count: number }>;
+}
+
+export interface SavedIntegrationRecord {
+  provider: string;
+  status: string;
+  lastCheckedAt: string | null;
+  lastSuccessAt: string | null;
+  lastErrorSummary: string | null;
+  metadataJson: Record<string, unknown>;
+}
+
+export interface MaintenanceRunResult {
+  deletedChallenges: number;
+  deletedSessions: number;
+  deletedRateLimits: number;
+  expiredUploadIntents: number;
+  rolledUpEvents: number;
+  prunedAnalyticsEvents: number;
+}
+
+export interface SystemOperationsStatusResponse {
+  database: { connected: boolean; latencyMs: number };
+  outbox: { pending: number; processing: number; completed: number; deadLetter: number };
+  retention: {
+    analyticsEventsCount: number;
+    analyticsRollupsCount: number;
+    expiredChallengesCount: number;
+    revokedOrExpiredSessionsCount: number;
+  };
+  activeAdminSessions: number;
+  savedConnections: SavedIntegrationRecord[];
+  providers: {
+    supabase: { configured: boolean; adminAllowlistConfigured: boolean };
+    r2: {
+      configured: boolean;
+      publicBucket: string;
+      privateBucket: string;
+      publicBaseUrl: string;
+    };
+    resend: { configured: boolean; inboundEnabled: boolean; webhookConfigured: boolean };
+    turnstile: { configured: boolean };
+    gmail: { enabled: boolean; status: string };
+  };
+  crossSiteCookieMode: boolean;
+  inlineOutboxPoller: boolean;
+  nodeEnv: string;
 }

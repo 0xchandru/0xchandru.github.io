@@ -26,11 +26,27 @@ import type {
   PortfolioStore,
 } from './portfolioStore.js';
 
+function shouldUseRemoteSsl(connectionString: string): boolean {
+  if (!connectionString || connectionString.includes('sslmode=disable')) return false;
+  if (connectionString.includes('sslmode=require') || connectionString.includes('supabase.')) {
+    return true;
+  }
+  try {
+    const parsed = new URL(connectionString);
+    return parsed.hostname !== '127.0.0.1' && parsed.hostname !== 'localhost';
+  } catch {
+    return false;
+  }
+}
+
 export class PostgresStore implements PortfolioStore {
   readonly pool: Pool;
 
   constructor(connectionString: string) {
-    this.pool = new Pool({ connectionString });
+    this.pool = new Pool({
+      connectionString,
+      ...(shouldUseRemoteSsl(connectionString) ? { ssl: { rejectUnauthorized: false } } : {}),
+    });
   }
 
   async close(): Promise<void> {
@@ -682,18 +698,57 @@ export class PostgresStore implements PortfolioStore {
   }
 
   async recordAnalyticsEvent(input: AnalyticsEventRequest): Promise<void> {
+    let cleanReferrer: string | null = null;
+    if (input.referrerHost) {
+      const raw = input.referrerHost.trim();
+      if (raw.includes('://')) {
+        try {
+          cleanReferrer = new URL(raw).hostname.slice(0, 255) || null;
+        } catch {
+          cleanReferrer = raw.split('/')[0]?.slice(0, 255) || null;
+        }
+      } else {
+        cleanReferrer = raw.split('/')[0]?.slice(0, 255) || null;
+      }
+    }
+
+    const projectLookup = input.projectSlug
+      ? await this.pool.query<{ id: string }>(
+          `SELECT id FROM public.projects WHERE slug = $1 LIMIT 1`,
+          [input.projectSlug],
+        )
+      : null;
+    const projectId = projectLookup?.rows[0]?.id ?? null;
+
     await this.pool.query(
       `INSERT INTO public.analytics_events (
-         event_type, path, project_slug, referrer_host, device_category, consent_state
+         event_type, path, project_id, project_slug, referrer_host, device_category, consent_state
        )
-       VALUES ($1, $2, $3, $4, $5, $6)`,
+       VALUES ($1, $2, $3, $4, $5, $6, $7)`,
       [
         input.eventType,
         input.path,
+        projectId,
         input.projectSlug ?? null,
-        input.referrerHost ?? null,
+        cleanReferrer,
         input.deviceCategory,
         input.consentState,
+      ],
+    );
+
+    await this.pool.query(
+      `INSERT INTO public.analytics_daily_rollups (
+         day, event_type, path, project_slug, referrer_host, device_category, event_count
+       )
+       VALUES ((now() AT TIME ZONE 'UTC')::date, $1, $2, $3, $4, $5, 1)
+       ON CONFLICT (day, event_type, path, project_slug, referrer_host, device_category)
+       DO UPDATE SET event_count = public.analytics_daily_rollups.event_count + 1`,
+      [
+        input.eventType,
+        input.path,
+        input.projectSlug ?? '',
+        cleanReferrer ?? '',
+        input.deviceCategory,
       ],
     );
   }
@@ -2715,5 +2770,357 @@ export class PostgresStore implements PortfolioStore {
       [id],
     );
     return (res.rowCount ?? 0) > 0;
+  }
+
+  // Phase 8: Analytics, Audit Filtering, Integration Health & Retention Operations
+  async listAuditLogsFiltered(filters: {
+    action?: string;
+    targetType?: string;
+    result?: 'all' | 'success' | 'denied' | 'failure';
+    search?: string;
+    limit?: number;
+  }): Promise<Array<Record<string, unknown>>> {
+    const clauses: string[] = [];
+    const params: unknown[] = [];
+
+    if (filters.action) {
+      params.push(`%${filters.action}%`);
+      clauses.push(`action ILIKE $${params.length}`);
+    }
+    if (filters.targetType) {
+      params.push(filters.targetType);
+      clauses.push(`target_type = $${params.length}`);
+    }
+    if (filters.result && filters.result !== 'all') {
+      params.push(filters.result);
+      clauses.push(`result = $${params.length}`);
+    }
+    if (filters.search) {
+      params.push(`%${filters.search}%`);
+      const p = `$${params.length}`;
+      clauses.push(
+        `(action ILIKE ${p} OR target_type ILIKE ${p} OR COALESCE(target_id, '') ILIKE ${p})`,
+      );
+    }
+
+    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const limit = Math.min(Math.max(filters.limit ?? 100, 1), 200);
+    params.push(limit);
+
+    const res = await this.pool.query(
+      `SELECT id, action, target_type AS "targetType", target_id AS "targetId",
+              result, request_id AS "requestId", metadata, created_at AS "createdAt"
+         FROM public.admin_audit_logs
+         ${where}
+        ORDER BY created_at DESC
+        LIMIT $${params.length}`,
+      params,
+    );
+    return res.rows;
+  }
+
+  async getAdminAnalyticsSummary(days: 7 | 30 | 90): Promise<Record<string, unknown>> {
+    const [totalsRes, dailyRes, pathsRes, projectsRes, referrersRes, devicesRes] =
+      await Promise.all([
+        this.pool.query<{
+          totalEvents: number;
+          pageViews: number;
+          projectViews: number;
+          githubClicks: number;
+          liveClicks: number;
+          resumeDownloads: number;
+          contactSubmits: number;
+          socialClicks: number;
+        }>(
+          `SELECT
+             count(*)::int AS "totalEvents",
+             count(*) FILTER (WHERE event_type = 'page_view')::int AS "pageViews",
+             count(*) FILTER (WHERE event_type IN ('project_view', 'project_open'))::int AS "projectViews",
+             count(*) FILTER (WHERE event_type = 'github_click')::int AS "githubClicks",
+             count(*) FILTER (WHERE event_type = 'live_click')::int AS "liveClicks",
+             count(*) FILTER (WHERE event_type = 'resume_download')::int AS "resumeDownloads",
+             count(*) FILTER (WHERE event_type = 'contact_submit')::int AS "contactSubmits",
+             count(*) FILTER (WHERE event_type = 'social_click')::int AS "socialClicks"
+           FROM public.analytics_events
+          WHERE created_at >= now() - make_interval(days => $1)`,
+          [days],
+        ),
+        this.pool.query<{
+          day: string;
+          pageViews: number;
+          interactions: number;
+        }>(
+          `SELECT to_char((created_at AT TIME ZONE 'UTC')::date, 'YYYY-MM-DD') AS day,
+                  count(*) FILTER (WHERE event_type = 'page_view')::int AS "pageViews",
+                  count(*) FILTER (WHERE event_type <> 'page_view')::int AS "interactions"
+             FROM public.analytics_events
+            WHERE created_at >= now() - make_interval(days => $1)
+            GROUP BY 1
+            ORDER BY 1 ASC`,
+          [days],
+        ),
+        this.pool.query<{ path: string; count: number }>(
+          `SELECT path, count(*)::int AS count
+             FROM public.analytics_events
+            WHERE created_at >= now() - make_interval(days => $1)
+            GROUP BY path
+            ORDER BY count DESC, path ASC
+            LIMIT 10`,
+          [days],
+        ),
+        this.pool.query<{
+          projectSlug: string;
+          views: number;
+          githubClicks: number;
+          liveClicks: number;
+        }>(
+          `SELECT project_slug AS "projectSlug",
+                  count(*) FILTER (WHERE event_type IN ('project_view', 'project_open'))::int AS views,
+                  count(*) FILTER (WHERE event_type = 'github_click')::int AS "githubClicks",
+                  count(*) FILTER (WHERE event_type = 'live_click')::int AS "liveClicks"
+             FROM public.analytics_events
+            WHERE created_at >= now() - make_interval(days => $1)
+              AND project_slug IS NOT NULL
+              AND project_slug <> ''
+            GROUP BY project_slug
+            ORDER BY count(*) DESC, project_slug ASC
+            LIMIT 10`,
+          [days],
+        ),
+        this.pool.query<{ referrerHost: string; count: number }>(
+          `SELECT referrer_host AS "referrerHost", count(*)::int AS count
+             FROM public.analytics_events
+            WHERE created_at >= now() - make_interval(days => $1)
+              AND referrer_host IS NOT NULL
+              AND referrer_host <> ''
+            GROUP BY referrer_host
+            ORDER BY count DESC, referrer_host ASC
+            LIMIT 10`,
+          [days],
+        ),
+        this.pool.query<{ deviceCategory: string; count: number }>(
+          `SELECT device_category AS "deviceCategory", count(*)::int AS count
+             FROM public.analytics_events
+            WHERE created_at >= now() - make_interval(days => $1)
+            GROUP BY device_category
+            ORDER BY count DESC`,
+          [days],
+        ),
+      ]);
+
+    const toDate = new Date();
+    const fromDate = new Date(toDate.getTime() - days * 86_400_000);
+
+    return {
+      windowDays: days,
+      fromDate: fromDate.toISOString(),
+      toDate: toDate.toISOString(),
+      dataSource: 'postgresql:analytics_events',
+      privacyMode: 'IP-free · DNT & visitor opt-out honored',
+      totals: totalsRes.rows[0] ?? {
+        totalEvents: 0,
+        pageViews: 0,
+        projectViews: 0,
+        githubClicks: 0,
+        liveClicks: 0,
+        resumeDownloads: 0,
+        contactSubmits: 0,
+        socialClicks: 0,
+      },
+      dailySeries: dailyRes.rows,
+      popularPaths: pathsRes.rows,
+      topProjects: projectsRes.rows,
+      topReferrers: referrersRes.rows,
+      deviceBreakdown: devicesRes.rows,
+    };
+  }
+
+  async getSystemOperationsSummary(): Promise<Record<string, unknown>> {
+    const startMs = Date.now();
+    const dbOk = await this.ping();
+    const dbLatencyMs = Date.now() - startMs;
+
+    const [integrationsRes, outboxStatsRes, retentionStatsRes, sessionStatsRes] = await Promise.all(
+      [
+        this.pool.query(
+          `SELECT provider, status, last_checked_at AS "lastCheckedAt",
+                  last_success_at AS "lastSuccessAt", last_error_summary AS "lastErrorSummary",
+                  metadata_json AS "metadataJson", updated_at AS "updatedAt"
+             FROM public.integration_connections
+            ORDER BY provider ASC`,
+        ),
+        this.pool.query<{
+          pending: number;
+          processing: number;
+          completed: number;
+          deadLetter: number;
+        }>(
+          `SELECT
+             count(*) FILTER (WHERE status = 'pending')::int AS pending,
+             count(*) FILTER (WHERE status = 'processing')::int AS processing,
+             count(*) FILTER (WHERE status = 'completed')::int AS completed,
+             count(*) FILTER (WHERE status = 'dead_letter')::int AS "deadLetter"
+           FROM public.outbox_events`,
+        ),
+        this.pool.query<{
+          analyticsEventsCount: number;
+          analyticsRollupsCount: number;
+          expiredChallengesCount: number;
+          revokedOrExpiredSessionsCount: number;
+        }>(
+          `SELECT
+             (SELECT count(*)::int FROM public.analytics_events) AS "analyticsEventsCount",
+             (SELECT count(*)::int FROM public.analytics_daily_rollups) AS "analyticsRollupsCount",
+             (SELECT count(*)::int FROM public.admin_login_challenges WHERE expires_at < now()) AS "expiredChallengesCount",
+             (SELECT count(*)::int FROM public.admin_sessions WHERE revoked_at IS NOT NULL OR absolute_expires_at < now()) AS "revokedOrExpiredSessionsCount"`,
+        ),
+        this.pool.query<{ activeSessions: number }>(
+          `SELECT count(*)::int AS "activeSessions"
+             FROM public.admin_sessions
+            WHERE revoked_at IS NULL AND idle_expires_at > now() AND absolute_expires_at > now()`,
+        ),
+      ],
+    );
+
+    return {
+      database: {
+        connected: dbOk,
+        latencyMs: dbLatencyMs,
+      },
+      outbox: outboxStatsRes.rows[0],
+      retention: retentionStatsRes.rows[0],
+      activeAdminSessions: sessionStatsRes.rows[0]?.activeSessions ?? 0,
+      savedConnections: integrationsRes.rows,
+    };
+  }
+
+  async upsertIntegrationHealth(input: {
+    provider: 'supabase' | 'r2' | 'resend' | 'gmail' | 'turnstile';
+    status: 'disabled' | 'configured' | 'connected' | 'error' | 'revoked';
+    lastSuccessAt?: Date | null;
+    lastErrorSummary?: string | null;
+    metadata?: Record<string, unknown>;
+  }): Promise<Record<string, unknown>> {
+    const res = await this.pool.query(
+      `INSERT INTO public.integration_connections (
+         provider, status, last_checked_at, last_success_at, last_error_summary, metadata_json
+       )
+       VALUES ($1, $2, now(), $3, $4, $5::jsonb)
+       ON CONFLICT (provider) DO UPDATE
+         SET status = EXCLUDED.status,
+             last_checked_at = now(),
+             last_success_at = COALESCE(EXCLUDED.last_success_at, public.integration_connections.last_success_at),
+             last_error_summary = EXCLUDED.last_error_summary,
+             metadata_json = EXCLUDED.metadata_json
+       RETURNING provider, status, last_checked_at AS "lastCheckedAt",
+                 last_success_at AS "lastSuccessAt", last_error_summary AS "lastErrorSummary",
+                 metadata_json AS "metadataJson"`,
+      [
+        input.provider,
+        input.status,
+        input.lastSuccessAt?.toISOString() ?? null,
+        input.lastErrorSummary ? input.lastErrorSummary.slice(0, 500) : null,
+        JSON.stringify(input.metadata ?? {}),
+      ],
+    );
+    return res.rows[0]!;
+  }
+
+  async runMaintenanceCleanup(analyticsRetentionDays: number): Promise<{
+    deletedChallenges: number;
+    deletedSessions: number;
+    deletedRateLimits: number;
+    expiredUploadIntents: number;
+    rolledUpEvents: number;
+    prunedAnalyticsEvents: number;
+  }> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const chRes = await client.query(
+        `DELETE FROM public.admin_login_challenges
+          WHERE expires_at < now() - interval '7 days'`,
+      );
+      const sessRes = await client.query(
+        `DELETE FROM public.admin_sessions
+          WHERE (revoked_at IS NOT NULL AND revoked_at < now() - interval '30 days')
+             OR absolute_expires_at < now() - interval '30 days'`,
+      );
+      const rlRes = await client.query(
+        `DELETE FROM public.rate_limit_buckets
+          WHERE window_started_at < now() - interval '2 days'
+            AND (blocked_until IS NULL OR blocked_until < now())`,
+      );
+      const expIntentsRes = await client.query(
+        `UPDATE public.media_upload_intents
+            SET status = 'expired'
+          WHERE status IN ('initiated', 'uploading')
+            AND expires_at < now()`,
+      );
+
+      // Recompute missing rollups safely for any unpruned historical events before pruning
+      const rollupRes = await client.query(
+        `INSERT INTO public.analytics_daily_rollups (
+           day, event_type, path, project_slug, referrer_host, device_category, event_count
+         )
+         SELECT (created_at AT TIME ZONE 'UTC')::date AS day,
+                event_type,
+                path,
+                COALESCE(project_slug, '') AS project_slug,
+                COALESCE(referrer_host, '') AS referrer_host,
+                device_category,
+                count(*)::int AS event_count
+           FROM public.analytics_events
+          GROUP BY 1, 2, 3, 4, 5, 6
+         ON CONFLICT (day, event_type, path, project_slug, referrer_host, device_category)
+         DO UPDATE SET event_count = GREATEST(public.analytics_daily_rollups.event_count, EXCLUDED.event_count)`,
+      );
+
+      const pruneRes = await client.query(
+        `DELETE FROM public.analytics_events
+          WHERE created_at < now() - make_interval(days => $1)`,
+        [analyticsRetentionDays],
+      );
+
+      await client.query('COMMIT');
+      return {
+        deletedChallenges: chRes.rowCount ?? 0,
+        deletedSessions: sessRes.rowCount ?? 0,
+        deletedRateLimits: rlRes.rowCount ?? 0,
+        expiredUploadIntents: expIntentsRes.rowCount ?? 0,
+        rolledUpEvents: rollupRes.rowCount ?? 0,
+        prunedAnalyticsEvents: pruneRes.rowCount ?? 0,
+      };
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async exportCmsContentBackup(): Promise<Record<string, unknown>> {
+    const [profileBundle, projects, experiences, certifications, socialLinks, siteSettings] =
+      await Promise.all([
+        this.getAdminProfileBundle(),
+        this.listAdminProjects(),
+        this.listAdminExperiences(),
+        this.listAdminCertifications(),
+        this.listAdminSocialLinks(),
+        this.getAdminSiteSettings(),
+      ]);
+
+    return {
+      format: 'portfolio-cms-export-v1',
+      exportedAt: new Date().toISOString(),
+      note: 'Structured CMS snapshot only. Does not replace automated Supabase Postgres dumps or R2 binary object backups.',
+      profileBundle,
+      projects,
+      experiences,
+      certifications,
+      socialLinks,
+      siteSettings,
+    };
   }
 }

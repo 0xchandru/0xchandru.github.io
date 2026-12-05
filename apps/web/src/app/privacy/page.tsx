@@ -1,6 +1,7 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { CANONICAL_IDENTITY } from '@portfolio/shared';
+import { PrivacyOptOutControl } from '@/components/analytics/PrivacyOptOutControl';
 import { StarfieldCanvas } from '@/components/legacy/StarfieldCanvas';
 
 export const metadata: Metadata = {
@@ -46,6 +47,7 @@ export default function PrivacyPage() {
             clicks) without cross-site tracking or browser fingerprinting, and respects opt-out
             signals.
           </p>
+          <PrivacyOptOutControl />
 
           <h2>Contact &amp; Deletion Requests</h2>
           <p>

@@ -51,7 +51,7 @@ export function OverviewPage() {
       to: '/certifications',
     },
     { label: 'Unread Enquiries', value: overview.counts.unreadEnquiries, to: '/enquiries' },
-    { label: 'Dead-Letter Jobs', value: overview.counts.deadLetterJobs, to: '/audit-logs' },
+    { label: 'Dead-Letter Jobs', value: overview.counts.deadLetterJobs, to: '/operations' },
   ];
 
   return (

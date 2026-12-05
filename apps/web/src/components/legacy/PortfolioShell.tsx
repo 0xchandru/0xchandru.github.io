@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import type { PortfolioBootstrapData } from '@/lib/public-data';
 import { MotionOrchestrator } from '../motion/MotionOrchestrator';
+import { AnalyticsTracker } from '../analytics/AnalyticsTracker';
 import { AboutSection } from './AboutSection';
 import { BootPreloader } from './BootPreloader';
 import { CertificationsSection } from './CertificationsSection';
@@ -29,6 +30,7 @@ export function PortfolioShell({ data }: PortfolioShellProps) {
   return (
     <>
       <ScrollProgressAndCursor />
+      <AnalyticsTracker />
       <FloatingNav hasExperience={hasExperience} />
       <BootPreloader />
       <StarfieldCanvas />

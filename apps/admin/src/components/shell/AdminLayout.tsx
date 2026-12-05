@@ -14,7 +14,10 @@ interface NavGroup {
 const NAV_GROUPS: NavGroup[] = [
   {
     label: 'Workspace',
-    items: [{ to: '/', label: 'Overview' }],
+    items: [
+      { to: '/', label: 'Overview' },
+      { to: '/analytics', label: 'Analytics' },
+    ],
   },
   {
     label: 'Portfolio CMS',
@@ -45,6 +48,7 @@ const NAV_GROUPS: NavGroup[] = [
     items: [
       { to: '/settings', label: 'Site Controls' },
       { to: '/security', label: 'Security & Sessions' },
+      { to: '/operations', label: 'Operations & Health' },
       { to: '/audit-logs', label: 'Audit Log' },
     ],
   },

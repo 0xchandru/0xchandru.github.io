@@ -50,6 +50,8 @@ const envSchema = z.object({
 
   // Enable only on single-container free PaaS hosts (e.g. Render Free) without a dedicated worker service.
   OUTBOX_INLINE_POLLER: z.enum(['true', 'false']).default('false'),
+  // Allow SameSite=None cookies strictly for allowlisted HTTPS origins when Admin and API sit on separate PaaS domains before custom CNAME.
+  CORS_CROSS_SITE_COOKIE: z.enum(['true', 'false']).default('false'),
 });
 
 export type ApiEnv = z.infer<typeof envSchema>;

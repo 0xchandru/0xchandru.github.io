@@ -5,6 +5,7 @@ import { Button, StatePanel } from '../components/ui/Primitives.js';
 import { ToastProvider } from '../components/ui/ToastProvider.js';
 import { AuthProvider, useAuth } from '../lib/authContext.js';
 import { ThemeProvider } from '../lib/theme.js';
+import { AnalyticsPage } from '../pages/AnalyticsPage.js';
 import { AuditLogPage } from '../pages/AuditLogPage.js';
 import { CertificationsPage } from '../pages/CertificationsPage.js';
 import { EnquiriesPage } from '../pages/EnquiriesPage.js';
@@ -19,6 +20,7 @@ import { ResumeManagerPage } from '../pages/ResumeManagerPage.js';
 import { SecurityPage } from '../pages/SecurityPage.js';
 import { SiteControlsPage } from '../pages/SiteControlsPage.js';
 import { SocialLinksPage } from '../pages/SocialLinksPage.js';
+import { SystemOpsPage } from '../pages/SystemOpsPage.js';
 
 const defaultQueryClient = new QueryClient({
   defaultOptions: {
@@ -75,6 +77,7 @@ function AdminGate() {
     <AdminLayout>
       <Routes>
         <Route path="/" element={<OverviewPage />} />
+        <Route path="/analytics" element={<AnalyticsPage />} />
         <Route path="/projects" element={<ProjectsPage />} />
         <Route path="/experience" element={<ExperiencePage />} />
         <Route path="/certifications" element={<CertificationsPage />} />
@@ -86,6 +89,7 @@ function AdminGate() {
         <Route path="/mail" element={<PortfolioMailPage />} />
         <Route path="/settings" element={<SiteControlsPage />} />
         <Route path="/security" element={<SecurityPage />} />
+        <Route path="/operations" element={<SystemOpsPage />} />
         <Route path="/audit-logs" element={<AuditLogPage />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>

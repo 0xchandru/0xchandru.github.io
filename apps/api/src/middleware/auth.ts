@@ -20,20 +20,22 @@ export function getSessionCookieName(env: ApiEnv): string {
 
 export function setSessionCookie(res: Response, env: ApiEnv, rawToken: string): void {
   const maxAgeMs = env.SESSION_ABSOLUTE_HOURS * 3600 * 1000;
+  const crossSite = env.NODE_ENV === 'production' && env.CORS_CROSS_SITE_COOKIE === 'true';
   res.cookie(getSessionCookieName(env), rawToken, {
     httpOnly: true,
     secure: env.NODE_ENV === 'production',
-    sameSite: 'lax',
+    sameSite: crossSite ? 'none' : 'lax',
     path: '/',
     maxAge: maxAgeMs,
   });
 }
 
 export function clearSessionCookie(res: Response, env: ApiEnv): void {
+  const crossSite = env.NODE_ENV === 'production' && env.CORS_CROSS_SITE_COOKIE === 'true';
   res.clearCookie(getSessionCookieName(env), {
     httpOnly: true,
     secure: env.NODE_ENV === 'production',
-    sameSite: 'lax',
+    sameSite: crossSite ? 'none' : 'lax',
     path: '/',
   });
 }
@@ -117,7 +119,9 @@ export function createAuthMiddleware(env: ApiEnv, store: PortfolioStore) {
     }
 
     const fetchSite = req.header('sec-fetch-site');
-    if (fetchSite && fetchSite.toLowerCase() === 'cross-site') {
+    const allowCrossSiteOrigin =
+      env.NODE_ENV === 'production' && env.CORS_CROSS_SITE_COOKIE === 'true';
+    if (fetchSite && fetchSite.toLowerCase() === 'cross-site' && !allowCrossSiteOrigin) {
       next(new ForbiddenError('CROSS_SITE_FORBIDDEN', 'Cross-site mutation rejected'));
       return;
     }

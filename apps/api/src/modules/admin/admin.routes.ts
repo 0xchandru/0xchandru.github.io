@@ -14,6 +14,7 @@ import {
   adminSkillUpdateSchema,
   adminSocialLinksReorderSchema,
   adminSocialLinkUpdateSchema,
+  auditLogFilterQuerySchema,
   projectMediaAttachSchema,
   uuidSchema,
   type AdminCertificationCreate,
@@ -28,6 +29,7 @@ import {
   type AdminSkillUpdate,
   type AdminSocialLinksReorder,
   type AdminSocialLinkUpdate,
+  type AuditLogFilterQuery,
   type ProjectMediaAttachRequest,
 } from '@portfolio/shared';
 import { z } from 'zod';
@@ -36,20 +38,25 @@ import {
   type AuthenticatedAdminContext,
   type createAuthMiddleware,
 } from '../../middleware/auth.js';
-import { validateBody, validateParams } from '../../middleware/validate.js';
+import { validateBody, validateParams, validateQuery } from '../../middleware/validate.js';
 import { ConflictError, NotFoundError } from '../../observability/errors.js';
 import type { PortfolioStore } from '../../repositories/portfolioStore.js';
 import type { ApiEnv } from '../../config/env.js';
 import type { EmailProvider } from '../../integrations/emailProvider.js';
+import type { IdentityProvider } from '../../integrations/identityProvider.js';
 import type { StorageProvider } from '../../integrations/r2Storage.js';
+import type { TurnstileVerifier } from '../../integrations/turnstile.js';
 import { createMailAdminRoutes } from './mail.routes.js';
 import { createMediaAdminRoutes } from './media.routes.js';
+import { createOpsAdminRoutes } from './ops.routes.js';
 
 export function createAdminRouter(deps: {
   env: ApiEnv;
   store: PortfolioStore;
   storage: StorageProvider;
   emailProvider: EmailProvider;
+  identityProvider: IdentityProvider;
+  turnstile: TurnstileVerifier;
   authMiddleware: ReturnType<typeof createAuthMiddleware>;
 }) {
   const router = Router();
@@ -149,10 +156,21 @@ export function createAdminRouter(deps: {
     },
   );
 
-  router.get('/audit-logs', async (_req: Request, res: Response) => {
-    const items = await deps.store.listAuditLogs(100);
-    res.status(200).json({ data: { items } });
-  });
+  router.get(
+    '/audit-logs',
+    validateQuery(auditLogFilterQuerySchema),
+    async (_req: Request, res: Response) => {
+      const q = res.locals.validatedQuery as AuditLogFilterQuery;
+      const items = await deps.store.listAuditLogsFiltered({
+        ...(q.action ? { action: q.action } : {}),
+        ...(q.targetType ? { targetType: q.targetType } : {}),
+        result: q.result,
+        ...(q.search ? { search: q.search } : {}),
+        limit: q.limit,
+      });
+      res.status(200).json({ data: { items } });
+    },
+  );
 
   // Projects CMS
   router.get('/projects', async (_req: Request, res: Response) => {
@@ -365,6 +383,18 @@ export function createAdminRouter(deps: {
       store: deps.store,
       emailProvider: deps.emailProvider,
       storage: deps.storage,
+    }),
+  );
+
+  router.use(
+    createOpsAdminRoutes({
+      env: deps.env,
+      store: deps.store,
+      storage: deps.storage,
+      emailProvider: deps.emailProvider,
+      identityProvider: deps.identityProvider,
+      turnstile: deps.turnstile,
+      authMiddleware: deps.authMiddleware,
     }),
   );
 
