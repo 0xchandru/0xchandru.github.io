@@ -3,6 +3,45 @@ import type { EmailProvider } from '../../integrations/emailProvider.js';
 import { ForbiddenError } from '../../observability/errors.js';
 import type { PortfolioStore } from '../../repositories/portfolioStore.js';
 
+function sanitizeWebhookData(verifiedPayload: Record<string, unknown>): Record<string, unknown> {
+  const data =
+    verifiedPayload.data && typeof verifiedPayload.data === 'object'
+      ? (verifiedPayload.data as Record<string, unknown>)
+      : {};
+
+  const rawAttachments = Array.isArray(data.attachments) ? data.attachments : [];
+  const safeAttachments = rawAttachments
+    .filter((item): item is Record<string, unknown> => Boolean(item && typeof item === 'object'))
+    .map((att) => ({
+      id: typeof att.id === 'string' ? att.id : '',
+      filename: typeof att.filename === 'string' ? att.filename.slice(0, 180) : 'attachment',
+      contentType:
+        typeof att.content_type === 'string'
+          ? att.content_type
+          : typeof att.mimeType === 'string'
+            ? att.mimeType
+            : 'application/octet-stream',
+      size: typeof att.size === 'number' ? att.size : 0,
+    }));
+
+  return {
+    emailId:
+      typeof data.email_id === 'string'
+        ? data.email_id
+        : typeof data.id === 'string'
+          ? data.id
+          : null,
+    messageId: typeof data.message_id === 'string' ? data.message_id : null,
+    from: typeof data.from === 'string' ? data.from.slice(0, 200) : null,
+    to: Array.isArray(data.to)
+      ? data.to.filter((v): v is string => typeof v === 'string').slice(0, 20)
+      : [],
+    subject: typeof data.subject === 'string' ? data.subject.slice(0, 200) : null,
+    createdAt: typeof data.created_at === 'string' ? data.created_at : null,
+    attachments: safeAttachments,
+  };
+}
+
 export function createWebhookRouter(deps: { store: PortfolioStore; emailProvider: EmailProvider }) {
   const router = Router();
 
@@ -27,12 +66,18 @@ export function createWebhookRouter(deps: { store: PortfolioStore; emailProvider
 
       const eventId = headers['svix-id'] ?? String(verifiedPayload.id ?? '');
       const eventType = String(verifiedPayload.type ?? 'unknown');
+      const eventData = sanitizeWebhookData(verifiedPayload);
 
       const deduped = await deps.store.recordWebhookEventIfNew({
         provider: 'resend',
         providerEventId: eventId,
         eventType,
-        summaryJson: { type: eventType },
+        summaryJson: {
+          type: eventType,
+          emailId: eventData.emailId,
+          subject: eventData.subject,
+          attachmentCount: Array.isArray(eventData.attachments) ? eventData.attachments.length : 0,
+        },
       });
 
       if (deduped.inserted && deduped.id) {
@@ -41,7 +86,11 @@ export function createWebhookRouter(deps: { store: PortfolioStore; emailProvider
           aggregateType: 'webhook_events',
           aggregateId: deduped.id,
           idempotencyKey: `webhook:resend:${eventId}`,
-          payload: { webhookEventId: deduped.id, eventType },
+          payload: {
+            webhookEventId: deduped.id,
+            eventType,
+            eventData,
+          },
         });
       }
 

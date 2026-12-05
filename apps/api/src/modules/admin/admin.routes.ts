@@ -40,13 +40,16 @@ import { validateBody, validateParams } from '../../middleware/validate.js';
 import { ConflictError, NotFoundError } from '../../observability/errors.js';
 import type { PortfolioStore } from '../../repositories/portfolioStore.js';
 import type { ApiEnv } from '../../config/env.js';
+import type { EmailProvider } from '../../integrations/emailProvider.js';
 import type { StorageProvider } from '../../integrations/r2Storage.js';
+import { createMailAdminRoutes } from './mail.routes.js';
 import { createMediaAdminRoutes } from './media.routes.js';
 
 export function createAdminRouter(deps: {
   env: ApiEnv;
   store: PortfolioStore;
   storage: StorageProvider;
+  emailProvider: EmailProvider;
   authMiddleware: ReturnType<typeof createAuthMiddleware>;
 }) {
   const router = Router();
@@ -352,6 +355,15 @@ export function createAdminRouter(deps: {
     createMediaAdminRoutes({
       env: deps.env,
       store: deps.store,
+      storage: deps.storage,
+    }),
+  );
+
+  router.use(
+    createMailAdminRoutes({
+      env: deps.env,
+      store: deps.store,
+      emailProvider: deps.emailProvider,
       storage: deps.storage,
     }),
   );

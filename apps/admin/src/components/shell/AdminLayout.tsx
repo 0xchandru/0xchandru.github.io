@@ -34,6 +34,13 @@ const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
+    label: 'Communications',
+    items: [
+      { to: '/enquiries', label: 'Contact Enquiries' },
+      { to: '/mail', label: 'Portfolio Mail', tag: 'Resend' },
+    ],
+  },
+  {
     label: 'Control & Security',
     items: [
       { to: '/settings', label: 'Site Controls' },

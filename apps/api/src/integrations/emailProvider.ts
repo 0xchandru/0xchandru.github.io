@@ -9,6 +9,7 @@ export interface SendEmailInput {
   html: string;
   replyTo?: string;
   idempotencyKey?: string;
+  headers?: Record<string, string>;
 }
 
 export interface SendEmailResult {
@@ -17,10 +18,60 @@ export interface SendEmailResult {
   errorSummary: string | null;
 }
 
+export interface ReceivedAttachmentSummary {
+  id: string;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  downloadUrl?: string | null;
+}
+
+export interface ReceivedEmailDetails {
+  id: string;
+  messageId: string | null;
+  from: string;
+  to: string[];
+  replyTo: string[];
+  subject: string;
+  text: string;
+  html: string;
+  headers: Record<string, string>;
+  receivedAt: string;
+  attachments: ReceivedAttachmentSummary[];
+}
+
 export interface EmailProvider {
   isConfigured(): boolean;
   sendEmail(input: SendEmailInput): Promise<SendEmailResult>;
   verifyWebhookSignature(rawBody: Buffer, headers: Record<string, string>): Record<string, unknown>;
+  getReceivedEmail?(emailId: string): Promise<ReceivedEmailDetails | null>;
+  getReceivedAttachment?(
+    emailId: string,
+    attachmentId: string,
+  ): Promise<{ downloadUrl: string; filename: string; mimeType: string; sizeBytes: number } | null>;
+}
+
+export function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+export function sanitizeEmailHtml(rawHtml: string): string {
+  if (!rawHtml) return '';
+  return rawHtml
+    .replace(/<script[\s\S]*?>[\s\S]*?<\/script>/gi, '')
+    .replace(/<style[\s\S]*?>[\s\S]*?<\/style>/gi, '')
+    .replace(/<(iframe|object|embed|form|input|button|meta|link)[^>]*>[\s\S]*?<\/\1>/gi, '')
+    .replace(/<(iframe|object|embed|input|meta|link)[^>]*\/?>/gi, '')
+    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, '')
+    .replace(
+      /(href|src)\s*=\s*(?:"\s*(?:javascript|vbscript|data):[^"]*"|'\s*(?:javascript|vbscript|data):[^']*')/gi,
+      '$1="#"',
+    );
 }
 
 export class ResendEmailProvider implements EmailProvider {
@@ -53,6 +104,7 @@ export class ResendEmailProvider implements EmailProvider {
         text: input.text,
         html: input.html,
         replyTo: input.replyTo ?? this.env.RESEND_REPLY_TO,
+        ...(input.headers ? { headers: input.headers } : {}),
       },
       input.idempotencyKey ? { idempotencyKey: input.idempotencyKey } : undefined,
     );
@@ -102,6 +154,63 @@ export class ResendEmailProvider implements EmailProvider {
         : {};
     } catch {
       return {};
+    }
+  }
+
+  async getReceivedEmail(emailId: string): Promise<ReceivedEmailDetails | null> {
+    if (!this.client || !emailId) return null;
+    try {
+      const { data, error } = await this.client.emails.receiving.get(emailId);
+      if (error || !data) return null;
+      return {
+        id: data.id,
+        messageId: data.message_id ?? null,
+        from: data.from,
+        to: Array.isArray(data.to) ? data.to : [],
+        replyTo: Array.isArray(data.reply_to) ? data.reply_to : [],
+        subject: data.subject ?? '',
+        text: data.text ?? '',
+        html: sanitizeEmailHtml(data.html ?? ''),
+        headers: data.headers ?? {},
+        receivedAt: data.created_at,
+        attachments: Array.isArray(data.attachments)
+          ? data.attachments.map((att) => ({
+              id: att.id,
+              filename: att.filename || 'attachment',
+              mimeType: att.content_type || 'application/octet-stream',
+              sizeBytes: Number(att.size ?? 0),
+            }))
+          : [],
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  async getReceivedAttachment(
+    emailId: string,
+    attachmentId: string,
+  ): Promise<{
+    downloadUrl: string;
+    filename: string;
+    mimeType: string;
+    sizeBytes: number;
+  } | null> {
+    if (!this.client || !emailId || !attachmentId) return null;
+    try {
+      const { data, error } = await this.client.emails.receiving.attachments.get({
+        emailId,
+        id: attachmentId,
+      });
+      if (error || !data || !data.download_url) return null;
+      return {
+        downloadUrl: data.download_url,
+        filename: data.filename || 'attachment',
+        mimeType: data.content_type || 'application/octet-stream',
+        sizeBytes: Number(data.size ?? 0),
+      };
+    } catch {
+      return null;
     }
   }
 }

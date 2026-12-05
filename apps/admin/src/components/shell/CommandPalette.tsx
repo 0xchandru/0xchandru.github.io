@@ -72,6 +72,18 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
         action: () => navigate('/resume'),
       },
       {
+        id: 'enquiries',
+        label: 'Review Contact Enquiries Inbox',
+        hint: '/enquiries',
+        action: () => navigate('/enquiries'),
+      },
+      {
+        id: 'mail',
+        label: 'Open Portfolio Mail (Resend)',
+        hint: '/mail',
+        action: () => navigate('/mail'),
+      },
+      {
         id: 'settings',
         label: 'Site Controls & Job Availability Toggle',
         hint: '/settings',

@@ -2,8 +2,11 @@ import type {
   AdminCertificationCreate,
   AdminCertificationUpdate,
   AdminEducationUpdate,
+  AdminEnquiryReplyRequest,
+  AdminEnquiryUpdateRequest,
   AdminExperienceCreate,
   AdminExperienceUpdate,
+  AdminMailSendRequest,
   AdminProfileUpdate,
   AdminProjectCreate,
   AdminProjectUpdate,
@@ -11,6 +14,7 @@ import type {
   AdminSkillUpdate,
   AdminSocialLinksReorder,
   AdminSocialLinkUpdate,
+  EnquiryStatus,
   MediaAssetUpdateRequest,
   MediaResumeActivateRequest,
   MediaUploadCompleteRequest,
@@ -682,4 +686,193 @@ export const adminApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
+
+  // Phase 7: Contact Enquiries & Resend Portfolio Mail
+  listEnquiries: (filters: { status?: string; search?: string } = {}) => {
+    const qs = new URLSearchParams();
+    if (filters.status && filters.status !== 'all') qs.set('status', filters.status);
+    if (filters.search) qs.set('search', filters.search);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<{ items: EnquiryListItem[] }>(`/v1/admin/enquiries${suffix}`);
+  },
+  getEnquiryDetail: (id: string) =>
+    apiRequest<{ enquiry: EnquiryDetailRecord }>(`/v1/admin/enquiries/${id}`),
+  updateEnquiry: (id: string, payload: AdminEnquiryUpdateRequest) =>
+    apiRequest<{ enquiry: EnquiryListItem }>(`/v1/admin/enquiries/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  replyEnquiry: (id: string, payload: AdminEnquiryReplyRequest) =>
+    apiRequest<{
+      emailMessage: PortfolioMailMessageRecord;
+      sendStatus: 'sent' | 'disabled' | 'failed';
+      errorSummary: string | null;
+    }>(`/v1/admin/enquiries/${id}/reply`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  exportEnquiries: () =>
+    apiRequest<{ exportedAt: string; count: number; items: Array<Record<string, unknown>> }>(
+      '/v1/admin/enquiries/export',
+      { method: 'POST', body: JSON.stringify({}) },
+    ),
+
+  listMailMessages: (
+    filters: { direction?: 'all' | 'inbound' | 'outbound'; search?: string } = {},
+  ) => {
+    const qs = new URLSearchParams();
+    if (filters.direction && filters.direction !== 'all') qs.set('direction', filters.direction);
+    if (filters.search) qs.set('search', filters.search);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<{
+      items: PortfolioMailMessageRecord[];
+      config: PortfolioMailConfig;
+    }>(`/v1/admin/mail/messages${suffix}`);
+  },
+  getMailMessageDetail: (id: string) =>
+    apiRequest<{ message: PortfolioMailDetailRecord }>(`/v1/admin/mail/messages/${id}`),
+  markMailMessageRead: (id: string, isRead: boolean) =>
+    apiRequest<{ message: { id: string; isRead: boolean } }>(`/v1/admin/mail/messages/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify({ isRead }),
+    }),
+  sendPortfolioMail: (payload: AdminMailSendRequest) =>
+    apiRequest<{
+      emailMessage: PortfolioMailMessageRecord;
+      sendStatus: 'sent' | 'disabled' | 'failed';
+      errorSummary: string | null;
+    }>('/v1/admin/mail/send', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  getMailAttachmentDownload: (attachmentId: string) =>
+    apiRequest<{ downloadUrl: string; expiresAt: string | null; source: string }>(
+      `/v1/admin/mail/attachments/${attachmentId}/download`,
+    ),
+  listMailWebhooks: () =>
+    apiRequest<{
+      webhooks: ResendWebhookEventRecord[];
+      jobs: MailOutboxJobRecord[];
+    }>('/v1/admin/mail/webhooks'),
+  retryMailOutboxJob: (jobId: string) =>
+    apiRequest<{ retried: boolean }>(`/v1/admin/mail/outbox/${jobId}/retry`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
 };
+
+export interface EnquiryListItem {
+  id: string;
+  name: string;
+  email: string;
+  purpose: string;
+  subject: string;
+  company: string | null;
+  message: string;
+  status: EnquiryStatus;
+  sourcePage: string;
+  referrerHost: string | null;
+  adminNotes: string;
+  readAt: string | null;
+  repliedAt: string | null;
+  createdAt: string;
+  updatedAt: string;
+  notificationJobId: string | null;
+  notificationStatus: string | null;
+  notificationError: string | null;
+  outboundCount?: number;
+}
+
+export interface EnquiryDetailRecord extends EnquiryListItem {
+  notificationAttempts: number | null;
+  messages: PortfolioMailMessageRecord[];
+  auditTrail: Array<{
+    id: string;
+    action: string;
+    result: string;
+    createdAt: string;
+    metadataJson: Record<string, unknown>;
+  }>;
+}
+
+export interface PortfolioMailConfig {
+  resendConfigured: boolean;
+  inboundEnabled: boolean;
+  fromEmail: string;
+  replyTo: string;
+  webhookConfigured: boolean;
+}
+
+export interface PortfolioMailAttachmentRecord {
+  id: string;
+  messageId: string;
+  providerAttachmentId: string | null;
+  mediaAssetId: string | null;
+  filename: string;
+  mimeType: string;
+  sizeBytes: number;
+  scanStatus: string;
+  createdAt: string;
+}
+
+export interface PortfolioMailMessageRecord {
+  id: string;
+  threadId: string | null;
+  provider: 'resend' | 'gmail';
+  providerMessageId: string | null;
+  direction: 'inbound' | 'outbound';
+  fromEmail: string;
+  toEmails: string[];
+  replyTo: string | null;
+  subject: string;
+  previewText?: string;
+  bodyText?: string;
+  deliveryStatus: string;
+  isRead: boolean;
+  enquiryId: string | null;
+  sentAt: string | null;
+  receivedAt: string | null;
+  createdAt: string;
+  attachmentCount?: number;
+}
+
+export interface PortfolioMailDetailRecord extends PortfolioMailMessageRecord {
+  bodyText: string;
+  sanitizedHtml: string;
+  attachments: PortfolioMailAttachmentRecord[];
+  threadMessages: Array<{
+    id: string;
+    direction: 'inbound' | 'outbound';
+    fromEmail: string;
+    toEmails: string[];
+    subject: string;
+    deliveryStatus: string;
+    timestamp: string;
+  }>;
+}
+
+export interface ResendWebhookEventRecord {
+  id: string;
+  provider: 'resend' | 'gmail';
+  providerEventId: string;
+  eventType: string;
+  status: string;
+  summaryJson: Record<string, unknown>;
+  errorSummary: string | null;
+  receivedAt: string;
+  processedAt: string | null;
+}
+
+export interface MailOutboxJobRecord {
+  id: string;
+  eventType: string;
+  aggregateType: string;
+  aggregateId: string;
+  status: string;
+  attemptCount: number;
+  maxAttempts: number;
+  lastError: string | null;
+  availableAt: string;
+  processedAt: string | null;
+  createdAt: string;
+}

@@ -7,10 +7,12 @@ import { AuthProvider, useAuth } from '../lib/authContext.js';
 import { ThemeProvider } from '../lib/theme.js';
 import { AuditLogPage } from '../pages/AuditLogPage.js';
 import { CertificationsPage } from '../pages/CertificationsPage.js';
+import { EnquiriesPage } from '../pages/EnquiriesPage.js';
 import { ExperiencePage } from '../pages/ExperiencePage.js';
 import { LoginPage } from '../pages/LoginPage.js';
 import { MediaLibraryPage } from '../pages/MediaLibraryPage.js';
 import { OverviewPage } from '../pages/OverviewPage.js';
+import { PortfolioMailPage } from '../pages/PortfolioMailPage.js';
 import { ProfileSkillsPage } from '../pages/ProfileSkillsPage.js';
 import { ProjectsPage } from '../pages/ProjectsPage.js';
 import { ResumeManagerPage } from '../pages/ResumeManagerPage.js';
@@ -80,6 +82,8 @@ function AdminGate() {
         <Route path="/social-links" element={<SocialLinksPage />} />
         <Route path="/media" element={<MediaLibraryPage />} />
         <Route path="/resume" element={<ResumeManagerPage />} />
+        <Route path="/enquiries" element={<EnquiriesPage />} />
+        <Route path="/mail" element={<PortfolioMailPage />} />
         <Route path="/settings" element={<SiteControlsPage />} />
         <Route path="/security" element={<SecurityPage />} />
         <Route path="/audit-logs" element={<AuditLogPage />} />

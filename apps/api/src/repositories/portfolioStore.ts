@@ -315,4 +315,84 @@ export interface PortfolioStore {
     idempotencyKey: string;
     payload: Record<string, unknown>;
   }): Promise<void>;
+
+  // Phase 7: Contact Enquiries & Resend Portfolio Mail
+  listAdminEnquiries(filters: {
+    status?: string;
+    search?: string;
+    limit?: number;
+  }): Promise<Array<Record<string, unknown>>>;
+  getAdminEnquiryDetail(id: string): Promise<Record<string, unknown> | null>;
+  updateAdminEnquiry(
+    id: string,
+    updates: { status?: string; adminNotes?: string },
+  ): Promise<Record<string, unknown> | null>;
+  exportAdminEnquiries(options: { includeSpam?: boolean }): Promise<Array<Record<string, unknown>>>;
+  recordEmailMessage(input: {
+    threadId?: string | null;
+    provider: 'resend' | 'gmail';
+    providerMessageId?: string | null;
+    direction: 'inbound' | 'outbound';
+    fromEmail: string;
+    toEmails: string[];
+    replyTo?: string | null;
+    subject: string;
+    bodyText: string;
+    sanitizedHtml: string;
+    deliveryStatus: string;
+    isRead?: boolean;
+    enquiryId?: string | null;
+    sentAt?: Date | null;
+    receivedAt?: Date | null;
+  }): Promise<Record<string, unknown>>;
+  updateEmailDeliveryStatusByProviderId(
+    provider: 'resend' | 'gmail',
+    providerMessageId: string,
+    deliveryStatus: string,
+  ): Promise<boolean>;
+  recordInboundResendEmail(input: {
+    providerMessageId: string;
+    inReplyToHeader?: string | null;
+    fromEmail: string;
+    toEmails: string[];
+    replyTo?: string | null;
+    subject: string;
+    bodyText: string;
+    sanitizedHtml: string;
+    receivedAt: Date;
+    attachments: Array<{
+      providerAttachmentId: string;
+      filename: string;
+      mimeType: string;
+      sizeBytes: number;
+      mediaAssetId?: string | null;
+    }>;
+  }): Promise<Record<string, unknown>>;
+  updateWebhookEventStatus(
+    webhookEventId: string,
+    status: 'processed' | 'failed' | 'ignored',
+    errorSummary?: string | null,
+  ): Promise<void>;
+  listPortfolioMailMessages(filters: {
+    direction?: 'all' | 'inbound' | 'outbound';
+    search?: string;
+    limit?: number;
+  }): Promise<Array<Record<string, unknown>>>;
+  getPortfolioMailMessage(id: string): Promise<Record<string, unknown> | null>;
+  markPortfolioMailRead(id: string, isRead: boolean): Promise<Record<string, unknown> | null>;
+  getPortfolioMailAttachmentById(attachmentId: string): Promise<{
+    id: string;
+    messageId: string;
+    providerMessageId: string | null;
+    providerAttachmentId: string | null;
+    filename: string;
+    mimeType: string;
+    sizeBytes: number;
+    mediaAssetId: string | null;
+    bucketScope: string | null;
+    objectKey: string | null;
+  } | null>;
+  listResendWebhookEvents(limit?: number): Promise<Array<Record<string, unknown>>>;
+  listMailOutboxJobs(limit?: number): Promise<Array<Record<string, unknown>>>;
+  retryOutboxEvent(id: string): Promise<boolean>;
 }

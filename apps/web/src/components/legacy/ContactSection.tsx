@@ -2,6 +2,29 @@
 
 import { useEffect, useRef, useState } from 'react';
 
+interface TurnstileApi {
+  render: (
+    container: HTMLElement,
+    options: {
+      sitekey: string;
+      theme?: 'light' | 'dark' | 'auto';
+      callback?: (token: string) => void;
+      'expired-callback'?: () => void;
+      'error-callback'?: () => void;
+    },
+  ) => string;
+  reset: (widgetId?: string) => void;
+  remove: (widgetId?: string) => void;
+}
+
+declare global {
+  interface Window {
+    turnstile?: TurnstileApi;
+  }
+}
+
+const TURNSTILE_SITE_KEY = (process.env.NEXT_PUBLIC_TURNSTILE_SITE_KEY || '').trim();
+
 const PURPOSE_OPTIONS = [
   'Full-time / Internship Opportunity',
   'Project Collaboration / Freelance',
@@ -44,6 +67,9 @@ export function ContactSection() {
   const [purpose, setPurpose] = useState('');
   const [message, setMessage] = useState('');
   const [honeypot, setHoneypot] = useState('');
+  const [turnstileToken, setTurnstileToken] = useState('');
+  const turnstileContainerRef = useRef<HTMLDivElement | null>(null);
+  const turnstileWidgetIdRef = useRef<string | null>(null);
 
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [focusedIndex, setFocusedIndex] = useState(-1);
@@ -170,6 +196,47 @@ export function ContactSection() {
     return () => document.removeEventListener('click', handleOutsideClick);
   }, []);
 
+  useEffect(() => {
+    if (!TURNSTILE_SITE_KEY) return;
+
+    const mountWidget = () => {
+      const container = turnstileContainerRef.current;
+      if (!container || !window.turnstile || turnstileWidgetIdRef.current) return;
+      turnstileWidgetIdRef.current = window.turnstile.render(container, {
+        sitekey: TURNSTILE_SITE_KEY,
+        theme: 'dark',
+        callback: (token: string) => setTurnstileToken(token),
+        'expired-callback': () => setTurnstileToken(''),
+        'error-callback': () => setTurnstileToken(''),
+      });
+    };
+
+    if (window.turnstile) {
+      mountWidget();
+    } else {
+      const existingScript = document.querySelector<HTMLScriptElement>(
+        'script[src^="https://challenges.cloudflare.com/turnstile/v0/api.js"]',
+      );
+      if (existingScript) {
+        existingScript.addEventListener('load', mountWidget, { once: true });
+      } else {
+        const script = document.createElement('script');
+        script.src = 'https://challenges.cloudflare.com/turnstile/v0/api.js?render=explicit';
+        script.async = true;
+        script.defer = true;
+        script.onload = mountWidget;
+        document.head.appendChild(script);
+      }
+    }
+
+    return () => {
+      if (turnstileWidgetIdRef.current && window.turnstile) {
+        window.turnstile.remove(turnstileWidgetIdRef.current);
+        turnstileWidgetIdRef.current = null;
+      }
+    };
+  }, []);
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (submitState === 'sending') return;
@@ -180,6 +247,12 @@ export function ContactSection() {
       setStatusMessage(
         'Contact service URL is not configured yet. Reach out directly at chandraprakash.codes@gmail.com.',
       );
+      return;
+    }
+
+    if (TURNSTILE_SITE_KEY && !turnstileToken) {
+      setSubmitState('error');
+      setStatusMessage('Please complete the verification challenge before sending.');
       return;
     }
 
@@ -200,6 +273,7 @@ export function ContactSection() {
           purpose: purpose || 'General Inquiry',
           message,
           sourcePage: '/',
+          ...(turnstileToken ? { turnstileToken } : {}),
           _gotcha: honeypot,
         }),
       });
@@ -229,6 +303,10 @@ export function ContactSection() {
       setSubmitState('error');
       setStatusMessage('Network error. Please check your connection and try again.');
     } finally {
+      if (TURNSTILE_SITE_KEY && window.turnstile && turnstileWidgetIdRef.current) {
+        window.turnstile.reset(turnstileWidgetIdRef.current);
+        setTurnstileToken('');
+      }
       setTimeout(() => {
         setSubmitState((prev) => (prev === 'sending' ? prev : 'idle'));
       }, 4000);
@@ -405,6 +483,14 @@ export function ContactSection() {
               <label htmlFor="message">Message</label>
               <i className="fa-solid fa-comment input-icon" aria-hidden="true" />
             </div>
+
+            {TURNSTILE_SITE_KEY ? (
+              <div
+                ref={turnstileContainerRef}
+                className="turnstile-widget-slot"
+                style={{ margin: '0.5rem 0', minHeight: '65px' }}
+              />
+            ) : null}
 
             <div
               id="formStatus"

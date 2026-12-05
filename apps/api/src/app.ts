@@ -166,6 +166,7 @@ export function createApp(deps: AppDeps = {}) {
       env,
       store,
       storage,
+      emailProvider,
       authMiddleware,
     }),
   );

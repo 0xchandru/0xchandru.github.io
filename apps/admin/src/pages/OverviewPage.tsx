@@ -50,7 +50,7 @@ export function OverviewPage() {
       value: overview.counts.publishedCertifications,
       to: '/certifications',
     },
-    { label: 'Unread Enquiries', value: overview.counts.unreadEnquiries, to: '/audit-logs' },
+    { label: 'Unread Enquiries', value: overview.counts.unreadEnquiries, to: '/enquiries' },
     { label: 'Dead-Letter Jobs', value: overview.counts.deadLetterJobs, to: '/audit-logs' },
   ];
 

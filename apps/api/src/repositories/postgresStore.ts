@@ -2170,4 +2170,550 @@ export class PostgresStore implements PortfolioStore {
     );
     return res.rows;
   }
+
+  // Phase 7: Contact Enquiries & Resend Portfolio Mail
+  async listAdminEnquiries(filters: {
+    status?: string;
+    search?: string;
+    limit?: number;
+  }): Promise<Array<Record<string, unknown>>> {
+    const clauses: string[] = [];
+    const params: unknown[] = [];
+
+    if (filters.status && filters.status !== 'all') {
+      params.push(filters.status);
+      clauses.push(`e.status = $${params.length}`);
+    }
+    if (filters.search) {
+      params.push(`%${filters.search}%`);
+      const p = `$${params.length}`;
+      clauses.push(
+        `(e.name ILIKE ${p} OR e.email ILIKE ${p} OR e.subject ILIKE ${p} OR e.purpose ILIKE ${p} OR e.message ILIKE ${p})`,
+      );
+    }
+
+    const where = clauses.length ? `WHERE ${clauses.join(' AND ')}` : '';
+    const limit = Math.min(Math.max(filters.limit ?? 50, 1), 100);
+    params.push(limit);
+
+    const res = await this.pool.query(
+      `SELECT e.id, e.name, e.email, e.purpose, e.subject, e.company, e.message,
+              e.status, e.source_page AS "sourcePage", e.referrer_host AS "referrerHost",
+              e.admin_notes AS "adminNotes", e.read_at AS "readAt", e.replied_at AS "repliedAt",
+              e.created_at AS "createdAt", e.updated_at AS "updatedAt",
+              o.id AS "notificationJobId", o.status AS "notificationStatus",
+              o.last_error AS "notificationError",
+              (SELECT count(*)::int FROM public.email_messages m WHERE m.enquiry_id = e.id AND m.direction = 'outbound') AS "outboundCount"
+         FROM public.contact_enquiries e
+         LEFT JOIN public.outbox_events o
+           ON o.aggregate_type = 'contact_enquiry' AND o.aggregate_id = e.id::text AND o.event_type = 'contact.submitted'
+         ${where}
+        ORDER BY e.created_at DESC
+        LIMIT $${params.length}`,
+      params,
+    );
+    return res.rows;
+  }
+
+  async getAdminEnquiryDetail(id: string): Promise<Record<string, unknown> | null> {
+    const res = await this.pool.query(
+      `SELECT e.id, e.name, e.email, e.purpose, e.subject, e.company, e.message,
+              e.status, e.source_page AS "sourcePage", e.referrer_host AS "referrerHost",
+              e.admin_notes AS "adminNotes", e.read_at AS "readAt", e.replied_at AS "repliedAt",
+              e.created_at AS "createdAt", e.updated_at AS "updatedAt",
+              o.id AS "notificationJobId", o.status AS "notificationStatus",
+              o.attempt_count AS "notificationAttempts", o.last_error AS "notificationError"
+         FROM public.contact_enquiries e
+         LEFT JOIN public.outbox_events o
+           ON o.aggregate_type = 'contact_enquiry' AND o.aggregate_id = e.id::text AND o.event_type = 'contact.submitted'
+        WHERE e.id = $1
+        LIMIT 1`,
+      [id],
+    );
+    const enquiry = res.rows[0];
+    if (!enquiry) return null;
+
+    const [messagesRes, auditRes] = await Promise.all([
+      this.pool.query(
+        `SELECT id, thread_id AS "threadId", provider, provider_message_id AS "providerMessageId",
+                direction, from_email AS "fromEmail", to_emails AS "toEmails", reply_to AS "replyTo",
+                subject, body_text AS "bodyText", delivery_status AS "deliveryStatus",
+                is_read AS "isRead", sent_at AS "sentAt", received_at AS "receivedAt",
+                created_at AS "createdAt"
+           FROM public.email_messages
+          WHERE enquiry_id = $1
+          ORDER BY created_at DESC`,
+        [id],
+      ),
+      this.pool.query(
+        `SELECT id, action, result, created_at AS "createdAt", metadata AS "metadataJson"
+           FROM public.admin_audit_logs
+          WHERE target_type = 'contact_enquiries' AND target_id = $1
+          ORDER BY created_at DESC
+          LIMIT 25`,
+        [id],
+      ),
+    ]);
+
+    return {
+      ...enquiry,
+      messages: messagesRes.rows,
+      auditTrail: auditRes.rows,
+    };
+  }
+
+  async updateAdminEnquiry(
+    id: string,
+    updates: { status?: string; adminNotes?: string },
+  ): Promise<Record<string, unknown> | null> {
+    const sets: string[] = [];
+    const params: unknown[] = [id];
+
+    if (updates.status !== undefined) {
+      params.push(updates.status);
+      sets.push(`status = $${params.length}`);
+      if (updates.status === 'read') {
+        sets.push(`read_at = COALESCE(read_at, now())`);
+      } else if (updates.status === 'replied') {
+        sets.push(`read_at = COALESCE(read_at, now())`);
+        sets.push(`replied_at = COALESCE(replied_at, now())`);
+      }
+    }
+    if (updates.adminNotes !== undefined) {
+      params.push(updates.adminNotes);
+      sets.push(`admin_notes = $${params.length}`);
+    }
+    if (sets.length === 0) {
+      return this.getAdminEnquiryDetail(id);
+    }
+
+    const res = await this.pool.query(
+      `UPDATE public.contact_enquiries
+          SET ${sets.join(', ')}
+        WHERE id = $1
+      RETURNING id, status, admin_notes AS "adminNotes", read_at AS "readAt",
+                replied_at AS "repliedAt", updated_at AS "updatedAt"`,
+      params,
+    );
+    return res.rows[0] ?? null;
+  }
+
+  async exportAdminEnquiries(options: {
+    includeSpam?: boolean;
+  }): Promise<Array<Record<string, unknown>>> {
+    const where = options.includeSpam ? '' : `WHERE status <> 'spam'`;
+    const res = await this.pool.query(
+      `SELECT id, name, email, purpose, subject, company, message, status,
+              source_page AS "sourcePage", admin_notes AS "adminNotes",
+              read_at AS "readAt", replied_at AS "repliedAt", created_at AS "createdAt"
+         FROM public.contact_enquiries
+         ${where}
+        ORDER BY created_at DESC
+        LIMIT 1000`,
+    );
+    return res.rows;
+  }
+
+  async recordEmailMessage(input: {
+    threadId?: string | null;
+    provider: 'resend' | 'gmail';
+    providerMessageId?: string | null;
+    direction: 'inbound' | 'outbound';
+    fromEmail: string;
+    toEmails: string[];
+    replyTo?: string | null;
+    subject: string;
+    bodyText: string;
+    sanitizedHtml: string;
+    deliveryStatus: string;
+    isRead?: boolean;
+    enquiryId?: string | null;
+    sentAt?: Date | null;
+    receivedAt?: Date | null;
+  }): Promise<Record<string, unknown>> {
+    const res = await this.pool.query(
+      `INSERT INTO public.email_messages (
+         thread_id, provider, provider_message_id, direction, from_email, to_emails,
+         reply_to, subject, body_text, sanitized_html, delivery_status, is_read,
+         enquiry_id, sent_at, received_at
+       )
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)
+       ON CONFLICT (provider, provider_message_id) WHERE provider_message_id IS NOT NULL DO UPDATE
+         SET delivery_status = EXCLUDED.delivery_status
+       RETURNING id, thread_id AS "threadId", provider, provider_message_id AS "providerMessageId",
+                 direction, from_email AS "fromEmail", to_emails AS "toEmails",
+                 reply_to AS "replyTo", subject, body_text AS "bodyText",
+                 delivery_status AS "deliveryStatus", is_read AS "isRead",
+                 enquiry_id AS "enquiryId", sent_at AS "sentAt", received_at AS "receivedAt",
+                 created_at AS "createdAt"`,
+      [
+        input.threadId ?? null,
+        input.provider,
+        input.providerMessageId ?? null,
+        input.direction,
+        input.fromEmail,
+        input.toEmails,
+        input.replyTo ?? null,
+        input.subject,
+        input.bodyText,
+        input.sanitizedHtml,
+        input.deliveryStatus,
+        input.isRead ?? input.direction === 'outbound',
+        input.enquiryId ?? null,
+        input.sentAt ?? null,
+        input.receivedAt ?? null,
+      ],
+    );
+    return res.rows[0]!;
+  }
+
+  async updateEmailDeliveryStatusByProviderId(
+    provider: 'resend' | 'gmail',
+    providerMessageId: string,
+    deliveryStatus: string,
+  ): Promise<boolean> {
+    if (!providerMessageId) return false;
+    const res = await this.pool.query(
+      `UPDATE public.email_messages
+          SET delivery_status = $3
+        WHERE provider = $1 AND provider_message_id = $2`,
+      [provider, providerMessageId, deliveryStatus],
+    );
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  async recordInboundResendEmail(input: {
+    providerMessageId: string;
+    inReplyToHeader?: string | null;
+    fromEmail: string;
+    toEmails: string[];
+    replyTo?: string | null;
+    subject: string;
+    bodyText: string;
+    sanitizedHtml: string;
+    receivedAt: Date;
+    attachments: Array<{
+      providerAttachmentId: string;
+      filename: string;
+      mimeType: string;
+      sizeBytes: number;
+      mediaAssetId?: string | null;
+    }>;
+  }): Promise<Record<string, unknown>> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      const cleanMsgId = input.providerMessageId.replace(/^<|>$/g, '').trim();
+
+      // Deduplicate immediately if message already persisted
+      const existing = await client.query(
+        `SELECT id, thread_id AS "threadId", provider, provider_message_id AS "providerMessageId",
+                direction, from_email AS "fromEmail", to_emails AS "toEmails", subject
+           FROM public.email_messages
+          WHERE provider = 'resend' AND provider_message_id = $1
+          LIMIT 1`,
+        [cleanMsgId],
+      );
+      if (existing.rows[0]) {
+        await client.query('COMMIT');
+        return existing.rows[0];
+      }
+
+      // Link to an existing thread ONLY if provider In-Reply-To / parent reference matches a real stored message
+      let threadId: string | null = null;
+      let enquiryId: string | null = null;
+      const refCandidate = input.inReplyToHeader?.replace(/^<|>$/g, '').split(/\s+/)[0]?.trim();
+      if (refCandidate) {
+        const parentRes = await client.query<{
+          thread_id: string | null;
+          enquiry_id: string | null;
+        }>(
+          `SELECT thread_id, enquiry_id
+             FROM public.email_messages
+            WHERE provider = 'resend'
+              AND (provider_message_id = $1 OR provider_message_id = $2)
+            LIMIT 1`,
+          [refCandidate, refCandidate.split('@')[0] ?? refCandidate],
+        );
+        if (parentRes.rows[0]) {
+          threadId = parentRes.rows[0].thread_id;
+          enquiryId = parentRes.rows[0].enquiry_id;
+        }
+      }
+
+      if (!threadId) {
+        const tRes = await client.query<{ id: string }>(
+          `INSERT INTO public.email_threads (
+             provider, provider_thread_id, subject, enquiry_id, last_message_at
+           )
+           VALUES ('resend', $1, $2, $3, $4)
+           ON CONFLICT (provider, provider_thread_id) WHERE provider_thread_id IS NOT NULL
+           DO UPDATE SET last_message_at = GREATEST(public.email_threads.last_message_at, EXCLUDED.last_message_at)
+           RETURNING id`,
+          [cleanMsgId, input.subject, enquiryId, input.receivedAt],
+        );
+        threadId = tRes.rows[0]!.id;
+      } else {
+        await client.query(
+          `UPDATE public.email_threads SET last_message_at = GREATEST(last_message_at, $2) WHERE id = $1`,
+          [threadId, input.receivedAt],
+        );
+      }
+
+      const msgRes = await client.query(
+        `INSERT INTO public.email_messages (
+           thread_id, provider, provider_message_id, direction, from_email, to_emails,
+           reply_to, subject, body_text, sanitized_html, delivery_status, is_read,
+           enquiry_id, received_at
+         )
+         VALUES ($1,'resend',$2,'inbound',$3,$4,$5,$6,$7,$8,'received',false,$9,$10)
+         RETURNING id, thread_id AS "threadId", provider, provider_message_id AS "providerMessageId",
+                   direction, from_email AS "fromEmail", to_emails AS "toEmails",
+                   reply_to AS "replyTo", subject, body_text AS "bodyText",
+                   sanitized_html AS "sanitizedHtml", delivery_status AS "deliveryStatus",
+                   is_read AS "isRead", enquiry_id AS "enquiryId", received_at AS "receivedAt",
+                   created_at AS "createdAt"`,
+        [
+          threadId,
+          cleanMsgId,
+          input.fromEmail,
+          input.toEmails,
+          input.replyTo ?? null,
+          input.subject,
+          input.bodyText,
+          input.sanitizedHtml,
+          enquiryId,
+          input.receivedAt,
+        ],
+      );
+      const insertedMsg = msgRes.rows[0]!;
+
+      for (const att of input.attachments) {
+        await client.query(
+          `INSERT INTO public.email_attachments (
+             message_id, provider_attachment_id, media_asset_id, filename, mime_type, size_bytes, scan_status
+           )
+           VALUES ($1,$2,$3,$4,$5,$6,$7)`,
+          [
+            insertedMsg.id,
+            att.providerAttachmentId || null,
+            att.mediaAssetId ?? null,
+            att.filename,
+            att.mimeType,
+            Math.max(0, Math.floor(att.sizeBytes)),
+            'clean',
+          ],
+        );
+      }
+
+      await client.query('COMMIT');
+      return insertedMsg;
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async updateWebhookEventStatus(
+    webhookEventId: string,
+    status: 'processed' | 'failed' | 'ignored',
+    errorSummary?: string | null,
+  ): Promise<void> {
+    await this.pool.query(
+      `UPDATE public.webhook_events
+          SET status = $2,
+              error_summary = $3,
+              processed_at = CASE WHEN $2 IN ('processed', 'ignored') THEN now() ELSE processed_at END
+        WHERE id = $1`,
+      [webhookEventId, status, errorSummary ? errorSummary.slice(0, 500) : null],
+    );
+  }
+
+  async listPortfolioMailMessages(filters: {
+    direction?: 'all' | 'inbound' | 'outbound';
+    search?: string;
+    limit?: number;
+  }): Promise<Array<Record<string, unknown>>> {
+    const clauses: string[] = [`m.provider = 'resend'`];
+    const params: unknown[] = [];
+
+    if (filters.direction && filters.direction !== 'all') {
+      params.push(filters.direction);
+      clauses.push(`m.direction = $${params.length}`);
+    }
+    if (filters.search) {
+      params.push(`%${filters.search}%`);
+      const p = `$${params.length}`;
+      clauses.push(
+        `(m.subject ILIKE ${p} OR m.from_email ILIKE ${p} OR m.body_text ILIKE ${p} OR EXISTS (SELECT 1 FROM unnest(m.to_emails) t WHERE t ILIKE ${p}))`,
+      );
+    }
+
+    const where = `WHERE ${clauses.join(' AND ')}`;
+    const limit = Math.min(Math.max(filters.limit ?? 50, 1), 100);
+    params.push(limit);
+
+    const res = await this.pool.query(
+      `SELECT m.id, m.thread_id AS "threadId", m.provider, m.provider_message_id AS "providerMessageId",
+              m.direction, m.from_email AS "fromEmail", m.to_emails AS "toEmails", m.reply_to AS "replyTo",
+              m.subject, left(m.body_text, 240) AS "previewText", m.delivery_status AS "deliveryStatus",
+              m.is_read AS "isRead", m.enquiry_id AS "enquiryId",
+              m.sent_at AS "sentAt", m.received_at AS "receivedAt", m.created_at AS "createdAt",
+              (SELECT count(*)::int FROM public.email_attachments a WHERE a.message_id = m.id) AS "attachmentCount"
+         FROM public.email_messages m
+         ${where}
+        ORDER BY COALESCE(m.received_at, m.sent_at, m.created_at) DESC
+        LIMIT $${params.length}`,
+      params,
+    );
+    return res.rows;
+  }
+
+  async getPortfolioMailMessage(id: string): Promise<Record<string, unknown> | null> {
+    const res = await this.pool.query(
+      `SELECT id, thread_id AS "threadId", provider, provider_message_id AS "providerMessageId",
+              direction, from_email AS "fromEmail", to_emails AS "toEmails", reply_to AS "replyTo",
+              subject, body_text AS "bodyText", sanitized_html AS "sanitizedHtml",
+              delivery_status AS "deliveryStatus", is_read AS "isRead", enquiry_id AS "enquiryId",
+              sent_at AS "sentAt", received_at AS "receivedAt", created_at AS "createdAt"
+         FROM public.email_messages
+        WHERE id = $1 AND provider = 'resend'
+        LIMIT 1`,
+      [id],
+    );
+    const msg = res.rows[0];
+    if (!msg) return null;
+
+    const attRes = await this.pool.query(
+      `SELECT a.id, a.message_id AS "messageId", a.provider_attachment_id AS "providerAttachmentId",
+              a.media_asset_id AS "mediaAssetId", a.filename, a.mime_type AS "mimeType",
+              a.size_bytes AS "sizeBytes", a.scan_status AS "scanStatus", a.created_at AS "createdAt"
+         FROM public.email_attachments a
+        WHERE a.message_id = $1
+        ORDER BY a.created_at ASC`,
+      [id],
+    );
+
+    const threadMessagesRes = msg.threadId
+      ? await this.pool.query(
+          `SELECT id, direction, from_email AS "fromEmail", to_emails AS "toEmails",
+                  subject, delivery_status AS "deliveryStatus",
+                  COALESCE(received_at, sent_at, created_at) AS "timestamp"
+             FROM public.email_messages
+            WHERE thread_id = $1
+            ORDER BY COALESCE(received_at, sent_at, created_at) ASC`,
+          [msg.threadId],
+        )
+      : { rows: [] };
+
+    return {
+      ...msg,
+      attachments: attRes.rows,
+      threadMessages: threadMessagesRes.rows,
+    };
+  }
+
+  async markPortfolioMailRead(
+    id: string,
+    isRead: boolean,
+  ): Promise<Record<string, unknown> | null> {
+    const res = await this.pool.query(
+      `UPDATE public.email_messages
+          SET is_read = $2
+        WHERE id = $1 AND provider = 'resend'
+      RETURNING id, is_read AS "isRead"`,
+      [id, isRead],
+    );
+    return res.rows[0] ?? null;
+  }
+
+  async getPortfolioMailAttachmentById(attachmentId: string): Promise<{
+    id: string;
+    messageId: string;
+    providerMessageId: string | null;
+    providerAttachmentId: string | null;
+    filename: string;
+    mimeType: string;
+    sizeBytes: number;
+    mediaAssetId: string | null;
+    bucketScope: string | null;
+    objectKey: string | null;
+  } | null> {
+    const res = await this.pool.query<{
+      id: string;
+      messageId: string;
+      providerMessageId: string | null;
+      providerAttachmentId: string | null;
+      filename: string;
+      mimeType: string;
+      sizeBytes: string;
+      mediaAssetId: string | null;
+      bucketScope: string | null;
+      objectKey: string | null;
+    }>(
+      `SELECT a.id, a.message_id AS "messageId", m.provider_message_id AS "providerMessageId",
+              a.provider_attachment_id AS "providerAttachmentId", a.filename,
+              a.mime_type AS "mimeType", a.size_bytes::text AS "sizeBytes",
+              a.media_asset_id AS "mediaAssetId", ma.bucket_scope AS "bucketScope",
+              ma.object_key AS "objectKey"
+         FROM public.email_attachments a
+         JOIN public.email_messages m ON m.id = a.message_id
+         LEFT JOIN public.media_assets ma ON ma.id = a.media_asset_id
+        WHERE a.id = $1 AND m.provider = 'resend'
+        LIMIT 1`,
+      [attachmentId],
+    );
+    const row = res.rows[0];
+    if (!row) return null;
+    return { ...row, sizeBytes: Number(row.sizeBytes) };
+  }
+
+  async listResendWebhookEvents(limit = 50): Promise<Array<Record<string, unknown>>> {
+    const res = await this.pool.query(
+      `SELECT id, provider, provider_event_id AS "providerEventId", event_type AS "eventType",
+              status, summary_json AS "summaryJson", error_summary AS "errorSummary",
+              received_at AS "receivedAt", processed_at AS "processedAt"
+         FROM public.webhook_events
+        WHERE provider = 'resend'
+        ORDER BY received_at DESC
+        LIMIT $1`,
+      [limit],
+    );
+    return res.rows;
+  }
+
+  async listMailOutboxJobs(limit = 50): Promise<Array<Record<string, unknown>>> {
+    const res = await this.pool.query(
+      `SELECT id, event_type AS "eventType", aggregate_type AS "aggregateType",
+              aggregate_id AS "aggregateId", status, attempt_count AS "attemptCount",
+              max_attempts AS "maxAttempts", last_error AS "lastError",
+              available_at AS "availableAt", processed_at AS "processedAt",
+              created_at AS "createdAt"
+         FROM public.outbox_events
+        WHERE event_type IN ('contact.submitted', 'webhook.resend.process')
+        ORDER BY created_at DESC
+        LIMIT $1`,
+      [limit],
+    );
+    return res.rows;
+  }
+
+  async retryOutboxEvent(id: string): Promise<boolean> {
+    const res = await this.pool.query(
+      `UPDATE public.outbox_events
+          SET status = 'pending',
+              attempt_count = 0,
+              available_at = now(),
+              leased_until = NULL,
+              leased_by = NULL,
+              last_error = NULL
+        WHERE id = $1
+          AND status IN ('dead_letter', 'pending')`,
+      [id],
+    );
+    return (res.rowCount ?? 0) > 0;
+  }
 }
