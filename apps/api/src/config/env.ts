@@ -47,6 +47,9 @@ const envSchema = z.object({
   SESSION_IDLE_MINUTES: z.coerce.number().int().min(5).max(240).default(30),
   SESSION_ABSOLUTE_HOURS: z.coerce.number().int().min(1).max(72).default(12),
   REAUTH_FRESH_MINUTES: z.coerce.number().int().min(1).max(60).default(15),
+
+  // Enable only on single-container free PaaS hosts (e.g. Render Free) without a dedicated worker service.
+  OUTBOX_INLINE_POLLER: z.enum(['true', 'false']).default('false'),
 });
 
 export type ApiEnv = z.infer<typeof envSchema>;
