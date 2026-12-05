@@ -4,6 +4,18 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
+      "env": [
+        "VITE_API_BASE_URL",
+        "VITE_PUBLIC_SITE_URL",
+        "VITE_PUBLIC_WEB_URL",
+        "VITE_MEDIA_BASE_URL",
+        "NEXT_PUBLIC_SITE_URL",
+        "NEXT_PUBLIC_API_BASE_URL",
+        "API_BASE_URL",
+        "REVALIDATE_HMAC_SECRET",
+        "NEXT_PUBLIC_TURNSTILE_SITE_KEY",
+        "NEXT_PUBLIC_BING_SITE_VERIFICATION"
+      ],
       "outputs": [".next/**", "!.next/cache/**", "dist/**"]
     },
     "dev": {
