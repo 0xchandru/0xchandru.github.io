@@ -15,6 +15,9 @@ import type {
   AdminSocialLinksReorder,
   AdminSocialLinkUpdate,
   EnquiryStatus,
+  GmailConnectRequest,
+  GmailDisconnectRequest,
+  GmailSendRequest,
   MediaAssetUpdateRequest,
   MediaResumeActivateRequest,
   MediaUploadCompleteRequest,
@@ -797,6 +800,69 @@ export const adminApi = {
       method: 'POST',
       body: JSON.stringify({}),
     }),
+
+  // Phase 9: Optional Gmail OAuth Connector (strictly separated from Resend Portfolio Mail)
+  getGmailStatus: () => apiRequest<GmailStatusResponse>('/v1/admin/gmail/status'),
+  initiateGmailConnect: (payload: GmailConnectRequest) =>
+    apiRequest<{ authorizeUrl: string; requestedScopes: string[]; expiresAt: string }>(
+      '/v1/admin/gmail/connect',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
+  syncGmail: () =>
+    apiRequest<{ syncedCount: number; historyId: string | null }>('/v1/admin/gmail/sync', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+  listGmailMessages: (
+    filters: { direction?: 'all' | 'inbound' | 'outbound'; search?: string } = {},
+  ) => {
+    const qs = new URLSearchParams();
+    if (filters.direction && filters.direction !== 'all') qs.set('direction', filters.direction);
+    if (filters.search) qs.set('search', filters.search);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<{ items: GmailMessageRecord[] }>(`/v1/admin/gmail/messages${suffix}`);
+  },
+  getGmailMessageDetail: (id: string) =>
+    apiRequest<{ message: GmailMessageDetailRecord }>(`/v1/admin/gmail/messages/${id}`),
+  sendGmailMessage: (payload: GmailSendRequest) =>
+    apiRequest<{ sent: { id: string; threadId: string } }>('/v1/admin/gmail/send', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  modifyGmailRead: (id: string, isRead: boolean) =>
+    apiRequest<{ message: { id: string; isRead: boolean } }>(
+      `/v1/admin/gmail/messages/${id}/read`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify({ isRead }),
+      },
+    ),
+  downloadGmailAttachment: async (attachmentId: string, filename: string) => {
+    const res = await fetch(`${API_BASE_URL}/v1/admin/gmail/attachments/${attachmentId}/download`, {
+      credentials: 'include',
+    });
+    if (!res.ok) {
+      throw new Error(`Attachment download failed (${res.status})`);
+    }
+    const blob = await res.blob();
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename || 'attachment';
+    a.click();
+    URL.revokeObjectURL(url);
+  },
+  disconnectGmail: (payload: GmailDisconnectRequest) =>
+    apiRequest<{ disconnected: boolean; purged: boolean; deletedMessages: number }>(
+      '/v1/admin/gmail/disconnect',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+    ),
 };
 
 export interface EnquiryListItem {
@@ -987,4 +1053,62 @@ export interface SystemOperationsStatusResponse {
   crossSiteCookieMode: boolean;
   inlineOutboxPoller: boolean;
   nodeEnv: string;
+}
+
+export interface GmailStatusResponse {
+  oauthConfigured: boolean;
+  pubsubConfigured: boolean;
+  connected: boolean;
+  accountEmail: string | null;
+  grantedScopes: string[];
+  capabilities: {
+    canRead: boolean;
+    canSend: boolean;
+    canModify: boolean;
+  };
+  syncState: {
+    historyId: string | null;
+    lastSyncedAt: string | null;
+    watchExpiration: string | null;
+    lastErrorSummary: string | null;
+  };
+}
+
+export interface GmailMessageRecord {
+  id: string;
+  threadId: string | null;
+  gmailThreadId: string | null;
+  provider: 'gmail';
+  providerMessageId: string;
+  direction: 'inbound' | 'outbound';
+  fromEmail: string;
+  toEmails: string[];
+  subject: string;
+  previewText: string;
+  deliveryStatus: string;
+  isRead: boolean;
+  sentAt: string | null;
+  receivedAt: string | null;
+  createdAt: string;
+  attachmentCount: number;
+}
+
+export interface GmailMessageDetailRecord extends GmailMessageRecord {
+  bodyText: string;
+  sanitizedHtml: string;
+  attachments: Array<{
+    id: string;
+    providerAttachmentId: string;
+    filename: string;
+    mimeType: string;
+    sizeBytes: number;
+  }>;
+  threadMessages: Array<{
+    id: string;
+    direction: 'inbound' | 'outbound';
+    fromEmail: string;
+    subject: string;
+    isRead: boolean;
+    timestamp: string;
+  }>;
 }

@@ -43,9 +43,11 @@ import { ConflictError, NotFoundError } from '../../observability/errors.js';
 import type { PortfolioStore } from '../../repositories/portfolioStore.js';
 import type { ApiEnv } from '../../config/env.js';
 import type { EmailProvider } from '../../integrations/emailProvider.js';
+import type { GmailProvider } from '../../integrations/gmailProvider.js';
 import type { IdentityProvider } from '../../integrations/identityProvider.js';
 import type { StorageProvider } from '../../integrations/r2Storage.js';
 import type { TurnstileVerifier } from '../../integrations/turnstile.js';
+import { createGmailAdminRoutes } from './gmail.routes.js';
 import { createMailAdminRoutes } from './mail.routes.js';
 import { createMediaAdminRoutes } from './media.routes.js';
 import { createOpsAdminRoutes } from './ops.routes.js';
@@ -55,6 +57,7 @@ export function createAdminRouter(deps: {
   store: PortfolioStore;
   storage: StorageProvider;
   emailProvider: EmailProvider;
+  gmailProvider: GmailProvider;
   identityProvider: IdentityProvider;
   turnstile: TurnstileVerifier;
   authMiddleware: ReturnType<typeof createAuthMiddleware>;
@@ -392,9 +395,18 @@ export function createAdminRouter(deps: {
       store: deps.store,
       storage: deps.storage,
       emailProvider: deps.emailProvider,
+      gmailProvider: deps.gmailProvider,
       identityProvider: deps.identityProvider,
       turnstile: deps.turnstile,
       authMiddleware: deps.authMiddleware,
+    }),
+  );
+
+  router.use(
+    createGmailAdminRoutes({
+      env: deps.env,
+      store: deps.store,
+      gmailProvider: deps.gmailProvider,
     }),
   );
 

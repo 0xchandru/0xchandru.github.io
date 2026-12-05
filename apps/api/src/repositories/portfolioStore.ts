@@ -1,3 +1,4 @@
+import type { GmailParsedMessage } from '../integrations/gmailProvider.js';
 import type {
   AdminCertificationCreate,
   AdminCertificationUpdate,
@@ -78,6 +79,24 @@ export interface AuditLogInput {
   result: 'success' | 'denied' | 'failure';
   requestId?: string | null;
   metadata?: Record<string, unknown>;
+}
+
+export interface EncryptedOAuthTokenRecord {
+  ciphertextB64: string;
+  nonceB64: string;
+  authTagB64: string;
+  keyVersion: number;
+}
+
+export interface GmailConnectionState {
+  status: string;
+  accountEmail: string | null;
+  grantedScopes: string[];
+  hasEncryptedToken: boolean;
+  historyId: string | null;
+  lastSyncedAt: string | null;
+  watchExpiration: string | null;
+  lastErrorSummary: string | null;
 }
 
 export interface PortfolioStore {
@@ -422,4 +441,52 @@ export interface PortfolioStore {
     prunedAnalyticsEvents: number;
   }>;
   exportCmsContentBackup(): Promise<Record<string, unknown>>;
+
+  // Phase 9: Optional Gmail OAuth Connector
+  createGmailOauthPendingState(input: {
+    stateHmac: string;
+    adminId: string;
+    codeVerifier: string;
+    requestedScopes: string[];
+    expiresAt: Date;
+  }): Promise<void>;
+  consumeGmailOauthPendingState(stateHmac: string): Promise<{
+    adminId: string;
+    codeVerifier: string;
+    requestedScopes: string[];
+  } | null>;
+  saveGmailConnectionAndToken(input: {
+    accountEmail: string;
+    grantedScopes: string[];
+    historyId: string;
+    encryptedToken: EncryptedOAuthTokenRecord | null;
+  }): Promise<void>;
+  getGmailConnectionState(): Promise<GmailConnectionState>;
+  getGmailEncryptedRefreshToken(): Promise<EncryptedOAuthTokenRecord | null>;
+  updateGmailSyncCursor(input: {
+    historyId: string | null;
+    lastSyncedAt?: Date;
+    watchExpiration?: string | null;
+    lastErrorSummary?: string | null;
+  }): Promise<void>;
+  upsertSyncedGmailMessages(
+    messages: GmailParsedMessage[],
+    nextHistoryId: string | null,
+  ): Promise<number>;
+  listGmailMessages(filters: {
+    direction?: 'all' | 'inbound' | 'outbound';
+    search?: string;
+    limit?: number;
+  }): Promise<Array<Record<string, unknown>>>;
+  getGmailMessageDetail(id: string): Promise<Record<string, unknown> | null>;
+  updateGmailMessageReadLocal(id: string, isRead: boolean): Promise<Record<string, unknown> | null>;
+  getGmailAttachmentById(attachmentId: string): Promise<{
+    id: string;
+    providerMessageId: string;
+    providerAttachmentId: string;
+    filename: string;
+    mimeType: string;
+    sizeBytes: number;
+  } | null>;
+  disconnectAndWipeGmail(purgeSyncedData: boolean): Promise<{ deletedMessages: number }>;
 }

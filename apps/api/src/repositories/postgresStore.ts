@@ -17,11 +17,14 @@ import type {
   OtpPurpose,
   ProjectMediaAttachRequest,
 } from '@portfolio/shared';
+import type { GmailParsedMessage } from '../integrations/gmailProvider.js';
 import type {
   AdminAllowlistRecord,
   AdminChallengeRecord,
   AdminSessionWithAllowlist,
   AuditLogInput,
+  EncryptedOAuthTokenRecord,
+  GmailConnectionState,
   OutboxEventRecord,
   PortfolioStore,
 } from './portfolioStore.js';
@@ -3122,5 +3125,471 @@ export class PostgresStore implements PortfolioStore {
       socialLinks,
       siteSettings,
     };
+  }
+
+  // Phase 9: Optional Gmail OAuth Connector
+  async createGmailOauthPendingState(input: {
+    stateHmac: string;
+    adminId: string;
+    codeVerifier: string;
+    requestedScopes: string[];
+    expiresAt: Date;
+  }): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO app_private.oauth_pending_states (
+         state_hmac, provider, admin_id, code_verifier, requested_scopes, expires_at
+       )
+       VALUES ($1, 'gmail', $2, $3, $4, $5)`,
+      [input.stateHmac, input.adminId, input.codeVerifier, input.requestedScopes, input.expiresAt],
+    );
+  }
+
+  async consumeGmailOauthPendingState(stateHmac: string): Promise<{
+    adminId: string;
+    codeVerifier: string;
+    requestedScopes: string[];
+  } | null> {
+    const res = await this.pool.query<{
+      admin_id: string;
+      code_verifier: string;
+      requested_scopes: string[];
+    }>(
+      `UPDATE app_private.oauth_pending_states
+          SET consumed_at = now()
+        WHERE state_hmac = $1
+          AND provider = 'gmail'
+          AND consumed_at IS NULL
+          AND expires_at > now()
+      RETURNING admin_id, code_verifier, requested_scopes`,
+      [stateHmac],
+    );
+    const row = res.rows[0];
+    if (!row) return null;
+    return {
+      adminId: row.admin_id,
+      codeVerifier: row.code_verifier,
+      requestedScopes: row.requested_scopes ?? [],
+    };
+  }
+
+  async saveGmailConnectionAndToken(input: {
+    accountEmail: string;
+    grantedScopes: string[];
+    historyId: string;
+    encryptedToken: EncryptedOAuthTokenRecord | null;
+  }): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      if (input.encryptedToken) {
+        await client.query(
+          `INSERT INTO app_private.oauth_tokens (
+             provider, ciphertext_b64, nonce_b64, auth_tag_b64, key_version
+           )
+           VALUES ('gmail', $1, $2, $3, $4)
+           ON CONFLICT (provider) DO UPDATE
+             SET ciphertext_b64 = EXCLUDED.ciphertext_b64,
+                 nonce_b64 = EXCLUDED.nonce_b64,
+                 auth_tag_b64 = EXCLUDED.auth_tag_b64,
+                 key_version = EXCLUDED.key_version`,
+          [
+            input.encryptedToken.ciphertextB64,
+            input.encryptedToken.nonceB64,
+            input.encryptedToken.authTagB64,
+            input.encryptedToken.keyVersion,
+          ],
+        );
+      }
+
+      const meta = {
+        historyId: input.historyId,
+        connectedAt: new Date().toISOString(),
+        lastSyncedAt: null,
+        watchExpiration: null,
+      };
+      await client.query(
+        `INSERT INTO public.integration_connections (
+           provider, status, account_email, granted_scopes, last_checked_at, last_success_at, last_error_summary, metadata_json
+         )
+         VALUES ('gmail', 'connected', $1, $2, now(), now(), NULL, $3::jsonb)
+         ON CONFLICT (provider) DO UPDATE
+           SET status = 'connected',
+               account_email = EXCLUDED.account_email,
+               granted_scopes = EXCLUDED.granted_scopes,
+               last_checked_at = now(),
+               last_success_at = now(),
+               last_error_summary = NULL,
+               metadata_json = EXCLUDED.metadata_json`,
+        [input.accountEmail, input.grantedScopes, JSON.stringify(meta)],
+      );
+
+      await client.query(
+        `INSERT INTO public.email_accounts (provider, account_email, display_name, status)
+         VALUES ('gmail', $1, $1, 'connected')
+         ON CONFLICT (provider, account_email) DO UPDATE SET status = 'connected'`,
+        [input.accountEmail],
+      );
+
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async getGmailConnectionState(): Promise<GmailConnectionState> {
+    const [connRes, tokRes] = await Promise.all([
+      this.pool.query<{
+        status: string;
+        account_email: string | null;
+        granted_scopes: string[];
+        last_error_summary: string | null;
+        metadata_json: Record<string, unknown>;
+      }>(
+        `SELECT status, account_email, granted_scopes, last_error_summary, metadata_json
+           FROM public.integration_connections
+          WHERE provider = 'gmail'
+          LIMIT 1`,
+      ),
+      this.pool.query<{ exists: boolean }>(
+        `SELECT EXISTS(SELECT 1 FROM app_private.oauth_tokens WHERE provider = 'gmail') AS exists`,
+      ),
+    ]);
+
+    const row = connRes.rows[0];
+    const meta = row?.metadata_json ?? {};
+    return {
+      status: row?.status ?? 'disabled',
+      accountEmail: row?.account_email ?? null,
+      grantedScopes: row?.granted_scopes ?? [],
+      hasEncryptedToken: Boolean(tokRes.rows[0]?.exists),
+      historyId: typeof meta.historyId === 'string' ? meta.historyId : null,
+      lastSyncedAt: typeof meta.lastSyncedAt === 'string' ? meta.lastSyncedAt : null,
+      watchExpiration: typeof meta.watchExpiration === 'string' ? meta.watchExpiration : null,
+      lastErrorSummary: row?.last_error_summary ?? null,
+    };
+  }
+
+  async getGmailEncryptedRefreshToken(): Promise<EncryptedOAuthTokenRecord | null> {
+    const res = await this.pool.query<{
+      ciphertext_b64: string;
+      nonce_b64: string;
+      auth_tag_b64: string;
+      key_version: number;
+    }>(
+      `SELECT ciphertext_b64, nonce_b64, auth_tag_b64, key_version
+         FROM app_private.oauth_tokens
+        WHERE provider = 'gmail'
+        LIMIT 1`,
+    );
+    const r = res.rows[0];
+    if (!r) return null;
+    return {
+      ciphertextB64: r.ciphertext_b64,
+      nonceB64: r.nonce_b64,
+      authTagB64: r.auth_tag_b64,
+      keyVersion: r.key_version,
+    };
+  }
+
+  async updateGmailSyncCursor(input: {
+    historyId: string | null;
+    lastSyncedAt?: Date;
+    watchExpiration?: string | null;
+    lastErrorSummary?: string | null;
+  }): Promise<void> {
+    const patch: Record<string, unknown> = {};
+    if (input.historyId) patch.historyId = input.historyId;
+    if (input.lastSyncedAt) patch.lastSyncedAt = input.lastSyncedAt.toISOString();
+    if (input.watchExpiration !== undefined) patch.watchExpiration = input.watchExpiration;
+
+    await this.pool.query(
+      `UPDATE public.integration_connections
+          SET last_checked_at = now(),
+              last_success_at = CASE WHEN $2::text IS NULL THEN now() ELSE last_success_at END,
+              last_error_summary = $2,
+              metadata_json = metadata_json || $1::jsonb
+        WHERE provider = 'gmail'`,
+      [JSON.stringify(patch), input.lastErrorSummary ?? null],
+    );
+  }
+
+  async upsertSyncedGmailMessages(
+    messages: GmailParsedMessage[],
+    nextHistoryId: string | null,
+  ): Promise<number> {
+    if (messages.length === 0) {
+      await this.updateGmailSyncCursor({ historyId: nextHistoryId, lastSyncedAt: new Date() });
+      return 0;
+    }
+
+    const client = await this.pool.connect();
+    let count = 0;
+    try {
+      await client.query('BEGIN');
+
+      for (const msg of messages) {
+        const tRes = await client.query<{ id: string }>(
+          `INSERT INTO public.email_threads (
+             provider, provider_thread_id, subject, last_message_at
+           )
+           VALUES ('gmail', $1, $2, $3)
+           ON CONFLICT (provider, provider_thread_id) WHERE provider_thread_id IS NOT NULL
+           DO UPDATE SET last_message_at = GREATEST(public.email_threads.last_message_at, EXCLUDED.last_message_at)
+           RETURNING id`,
+          [msg.threadId, msg.subject, msg.receivedAt],
+        );
+        const threadId = tRes.rows[0]!.id;
+
+        const mRes = await client.query<{ id: string; inserted: boolean }>(
+          `INSERT INTO public.email_messages (
+             thread_id, provider, provider_message_id, direction, from_email, to_emails,
+             subject, body_text, sanitized_html, delivery_status, is_read, sent_at, received_at
+           )
+           VALUES ($1,'gmail',$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+           ON CONFLICT (provider, provider_message_id) WHERE provider_message_id IS NOT NULL
+           DO UPDATE SET is_read = EXCLUDED.is_read
+           RETURNING id, (xmax = 0) AS inserted`,
+          [
+            threadId,
+            msg.id,
+            msg.direction,
+            msg.fromEmail,
+            msg.toEmails,
+            msg.subject,
+            msg.bodyText,
+            msg.sanitizedHtml,
+            msg.direction === 'outbound' ? 'sent' : 'received',
+            msg.isRead,
+            msg.direction === 'outbound' ? msg.receivedAt : null,
+            msg.direction === 'inbound' ? msg.receivedAt : null,
+          ],
+        );
+        const messageRowId = mRes.rows[0]!.id;
+        if (mRes.rows[0]!.inserted) count += 1;
+
+        for (const att of msg.attachments) {
+          const existsAtt = await client.query(
+            `SELECT 1 FROM public.email_attachments WHERE message_id = $1 AND provider_attachment_id = $2 LIMIT 1`,
+            [messageRowId, att.attachmentId],
+          );
+          if (!existsAtt.rows[0]) {
+            await client.query(
+              `INSERT INTO public.email_attachments (
+                 message_id, provider_attachment_id, filename, mime_type, size_bytes, scan_status
+               )
+               VALUES ($1,$2,$3,$4,$5,'clean')`,
+              [
+                messageRowId,
+                att.attachmentId,
+                att.filename,
+                att.mimeType,
+                Math.max(0, Math.floor(att.sizeBytes)),
+              ],
+            );
+          }
+        }
+      }
+
+      const patch: Record<string, unknown> = { lastSyncedAt: new Date().toISOString() };
+      if (nextHistoryId) patch.historyId = nextHistoryId;
+      await client.query(
+        `UPDATE public.integration_connections
+            SET last_checked_at = now(),
+                last_success_at = now(),
+                last_error_summary = NULL,
+                metadata_json = metadata_json || $1::jsonb
+          WHERE provider = 'gmail'`,
+        [JSON.stringify(patch)],
+      );
+
+      await client.query('COMMIT');
+      return count;
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async listGmailMessages(filters: {
+    direction?: 'all' | 'inbound' | 'outbound';
+    search?: string;
+    limit?: number;
+  }): Promise<Array<Record<string, unknown>>> {
+    const clauses: string[] = [`m.provider = 'gmail'`];
+    const params: unknown[] = [];
+
+    if (filters.direction && filters.direction !== 'all') {
+      params.push(filters.direction);
+      clauses.push(`m.direction = $${params.length}`);
+    }
+    if (filters.search) {
+      params.push(`%${filters.search}%`);
+      const p = `$${params.length}`;
+      clauses.push(`(m.subject ILIKE ${p} OR m.from_email ILIKE ${p} OR m.body_text ILIKE ${p})`);
+    }
+    const where = `WHERE ${clauses.join(' AND ')}`;
+    const limit = Math.min(Math.max(filters.limit ?? 50, 1), 100);
+    params.push(limit);
+
+    const res = await this.pool.query(
+      `SELECT m.id, m.thread_id AS "threadId", t.provider_thread_id AS "gmailThreadId",
+              m.provider, m.provider_message_id AS "providerMessageId",
+              m.direction, m.from_email AS "fromEmail", m.to_emails AS "toEmails",
+              m.subject, left(m.body_text, 240) AS "previewText",
+              m.delivery_status AS "deliveryStatus", m.is_read AS "isRead",
+              m.sent_at AS "sentAt", m.received_at AS "receivedAt", m.created_at AS "createdAt",
+              (SELECT count(*)::int FROM public.email_attachments a WHERE a.message_id = m.id) AS "attachmentCount"
+         FROM public.email_messages m
+         LEFT JOIN public.email_threads t ON t.id = m.thread_id
+         ${where}
+        ORDER BY COALESCE(m.received_at, m.sent_at, m.created_at) DESC
+        LIMIT $${params.length}`,
+      params,
+    );
+    return res.rows;
+  }
+
+  async getGmailMessageDetail(id: string): Promise<Record<string, unknown> | null> {
+    const res = await this.pool.query(
+      `SELECT m.id, m.thread_id AS "threadId", t.provider_thread_id AS "gmailThreadId",
+              m.provider, m.provider_message_id AS "providerMessageId",
+              m.direction, m.from_email AS "fromEmail", m.to_emails AS "toEmails",
+              m.subject, m.body_text AS "bodyText", m.sanitized_html AS "sanitizedHtml",
+              m.delivery_status AS "deliveryStatus", m.is_read AS "isRead",
+              m.sent_at AS "sentAt", m.received_at AS "receivedAt", m.created_at AS "createdAt"
+         FROM public.email_messages m
+         LEFT JOIN public.email_threads t ON t.id = m.thread_id
+        WHERE m.id = $1 AND m.provider = 'gmail'
+        LIMIT 1`,
+      [id],
+    );
+    const msg = res.rows[0];
+    if (!msg) return null;
+
+    const [attRes, threadRes] = await Promise.all([
+      this.pool.query(
+        `SELECT id, provider_attachment_id AS "providerAttachmentId", filename,
+                mime_type AS "mimeType", size_bytes AS "sizeBytes"
+           FROM public.email_attachments
+          WHERE message_id = $1
+          ORDER BY created_at ASC`,
+        [id],
+      ),
+      msg.threadId
+        ? this.pool.query(
+            `SELECT id, direction, from_email AS "fromEmail", subject, is_read AS "isRead",
+                    COALESCE(received_at, sent_at, created_at) AS "timestamp"
+               FROM public.email_messages
+              WHERE thread_id = $1 AND provider = 'gmail'
+              ORDER BY COALESCE(received_at, sent_at, created_at) ASC`,
+            [msg.threadId],
+          )
+        : Promise.resolve({ rows: [] }),
+    ]);
+
+    return {
+      ...msg,
+      attachments: attRes.rows,
+      threadMessages: threadRes.rows,
+    };
+  }
+
+  async updateGmailMessageReadLocal(
+    id: string,
+    isRead: boolean,
+  ): Promise<Record<string, unknown> | null> {
+    const res = await this.pool.query(
+      `UPDATE public.email_messages
+          SET is_read = $2
+        WHERE id = $1 AND provider = 'gmail'
+      RETURNING id, is_read AS "isRead"`,
+      [id, isRead],
+    );
+    return res.rows[0] ?? null;
+  }
+
+  async getGmailAttachmentById(attachmentId: string): Promise<{
+    id: string;
+    providerMessageId: string;
+    providerAttachmentId: string;
+    filename: string;
+    mimeType: string;
+    sizeBytes: number;
+  } | null> {
+    const res = await this.pool.query<{
+      id: string;
+      providerMessageId: string | null;
+      providerAttachmentId: string | null;
+      filename: string;
+      mimeType: string;
+      sizeBytes: string;
+    }>(
+      `SELECT a.id, m.provider_message_id AS "providerMessageId",
+              a.provider_attachment_id AS "providerAttachmentId",
+              a.filename, a.mime_type AS "mimeType", a.size_bytes::text AS "sizeBytes"
+         FROM public.email_attachments a
+         JOIN public.email_messages m ON m.id = a.message_id
+        WHERE a.id = $1 AND m.provider = 'gmail'
+        LIMIT 1`,
+      [attachmentId],
+    );
+    const r = res.rows[0];
+    if (!r || !r.providerMessageId || !r.providerAttachmentId) return null;
+    return {
+      id: r.id,
+      providerMessageId: r.providerMessageId,
+      providerAttachmentId: r.providerAttachmentId,
+      filename: r.filename,
+      mimeType: r.mimeType,
+      sizeBytes: Number(r.sizeBytes),
+    };
+  }
+
+  async disconnectAndWipeGmail(purgeSyncedData: boolean): Promise<{ deletedMessages: number }> {
+    const client = await this.pool.connect();
+    let deletedMessages = 0;
+    try {
+      await client.query('BEGIN');
+
+      await client.query(`DELETE FROM app_private.oauth_tokens WHERE provider = 'gmail'`);
+      await client.query(`DELETE FROM app_private.oauth_pending_states WHERE provider = 'gmail'`);
+
+      await client.query(
+        `UPDATE public.integration_connections
+            SET status = 'revoked',
+                granted_scopes = '{}',
+                account_email = NULL,
+                last_checked_at = now(),
+                last_error_summary = NULL,
+                metadata_json = '{}'::jsonb
+          WHERE provider = 'gmail'`,
+      );
+      await client.query(
+        `UPDATE public.email_accounts SET status = 'disconnected' WHERE provider = 'gmail'`,
+      );
+
+      if (purgeSyncedData) {
+        const delMsg = await client.query(
+          `DELETE FROM public.email_messages WHERE provider = 'gmail'`,
+        );
+        deletedMessages = delMsg.rowCount ?? 0;
+        await client.query(`DELETE FROM public.email_threads WHERE provider = 'gmail'`);
+        await client.query(`DELETE FROM public.email_accounts WHERE provider = 'gmail'`);
+      }
+
+      await client.query('COMMIT');
+      return { deletedMessages };
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 }

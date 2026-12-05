@@ -52,6 +52,18 @@ const envSchema = z.object({
   OUTBOX_INLINE_POLLER: z.enum(['true', 'false']).default('false'),
   // Allow SameSite=None cookies strictly for allowlisted HTTPS origins when Admin and API sit on separate PaaS domains before custom CNAME.
   CORS_CROSS_SITE_COOKIE: z.enum(['true', 'false']).default('false'),
+
+  // Phase 9: Optional Gmail OAuth Connector (strictly separated from Resend Portfolio Mail)
+  OAUTH_TOKEN_ENCRYPTION_KEY: z
+    .string()
+    .default('dev-only-oauth-encryption-key-replace-in-prod-32b'),
+  GMAIL_INTEGRATION_ENABLED: z.enum(['true', 'false']).default('false'),
+  GOOGLE_CLIENT_ID: z.string().optional().default(''),
+  GOOGLE_CLIENT_SECRET: z.string().optional().default(''),
+  GOOGLE_REDIRECT_URI: z.string().optional().default(''),
+  GOOGLE_PUBSUB_AUDIENCE: z.string().optional().default(''),
+  GOOGLE_PUBSUB_SERVICE_ACCOUNT_EMAIL: z.string().optional().default(''),
+  GMAIL_PUBSUB_TOPIC: z.string().optional().default(''),
 });
 
 export type ApiEnv = z.infer<typeof envSchema>;
@@ -73,6 +85,15 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): ApiEnv {
     }
     if (!parsed.SUPABASE_AUTH_ADMIN_USER_ID) {
       throw new Error('SUPABASE_AUTH_ADMIN_USER_ID is required in production');
+    }
+    if (
+      parsed.GMAIL_INTEGRATION_ENABLED === 'true' &&
+      (parsed.OAUTH_TOKEN_ENCRYPTION_KEY.startsWith('dev-only-') ||
+        parsed.OAUTH_TOKEN_ENCRYPTION_KEY.length < 32)
+    ) {
+      throw new Error(
+        'OAUTH_TOKEN_ENCRYPTION_KEY must be a >=32-char CSPRNG secret when Gmail integration is enabled',
+      );
     }
   }
   return parsed;

@@ -6,3 +6,4 @@ export * from './schemas/admin.js';
 export * from './schemas/media.js';
 export * from './schemas/mail.js';
 export * from './schemas/ops.js';
+export * from './schemas/gmail.js';

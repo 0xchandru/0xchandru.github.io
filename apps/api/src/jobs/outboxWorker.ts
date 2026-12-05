@@ -6,6 +6,8 @@ import {
   sanitizeEmailHtml,
   type EmailProvider,
 } from '../integrations/emailProvider.js';
+import type { GmailProvider } from '../integrations/gmailProvider.js';
+import { syncGmailMailbox } from '../integrations/gmailSync.js';
 import type { StorageProvider } from '../integrations/r2Storage.js';
 import type { OutboxEventRecord, PortfolioStore } from '../repositories/portfolioStore.js';
 import { hmacSha256Hex } from '../security/crypto.js';
@@ -30,6 +32,7 @@ export class OutboxWorker {
   private readonly env: ApiEnv;
   private readonly store: PortfolioStore;
   private readonly emailProvider: EmailProvider;
+  private readonly gmailProvider: GmailProvider | null;
   private readonly storage: StorageProvider | null;
   private readonly logger: Logger;
   private readonly workerId: string;
@@ -38,6 +41,7 @@ export class OutboxWorker {
     env: ApiEnv;
     store: PortfolioStore;
     emailProvider: EmailProvider;
+    gmailProvider?: GmailProvider;
     storage?: StorageProvider;
     logger: Logger;
     workerId?: string;
@@ -45,6 +49,7 @@ export class OutboxWorker {
     this.env = deps.env;
     this.store = deps.store;
     this.emailProvider = deps.emailProvider;
+    this.gmailProvider = deps.gmailProvider ?? null;
     this.storage = deps.storage ?? null;
     this.logger = deps.logger;
     this.workerId = deps.workerId ?? `worker-${crypto.randomUUID().slice(0, 8)}`;
@@ -107,6 +112,10 @@ export class OutboxWorker {
       }
       case 'webhook.resend.process': {
         await this.handleResendWebhookProcess(event);
+        return;
+      }
+      case 'webhook.gmail.process': {
+        await this.handleGmailWebhookProcess(event);
         return;
       }
       case 'media.object.delete': {
@@ -379,6 +388,33 @@ export class OutboxWorker {
     } catch (err) {
       if (webhookEventId) {
         const message = err instanceof Error ? err.message : 'Webhook processing failed';
+        await this.store.updateWebhookEventStatus(webhookEventId, 'failed', message);
+      }
+      throw err;
+    }
+  }
+
+  private async handleGmailWebhookProcess(event: OutboxEventRecord): Promise<void> {
+    const webhookEventId = String(event.payload.webhookEventId ?? event.aggregateId ?? '');
+    if (!this.gmailProvider?.isOAuthConfigured()) {
+      if (webhookEventId) {
+        await this.store.updateWebhookEventStatus(webhookEventId, 'ignored');
+      }
+      return;
+    }
+    try {
+      await syncGmailMailbox({
+        env: this.env,
+        store: this.store,
+        gmailProvider: this.gmailProvider,
+        maxMessages: 25,
+      });
+      if (webhookEventId) {
+        await this.store.updateWebhookEventStatus(webhookEventId, 'processed');
+      }
+    } catch (err) {
+      if (webhookEventId) {
+        const message = err instanceof Error ? err.message : 'Gmail sync webhook failed';
         await this.store.updateWebhookEventStatus(webhookEventId, 'failed', message);
       }
       throw err;

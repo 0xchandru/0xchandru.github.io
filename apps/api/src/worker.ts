@@ -1,5 +1,6 @@
 import { loadEnv } from './config/env.js';
 import { ResendEmailProvider } from './integrations/emailProvider.js';
+import { GoogleGmailProvider } from './integrations/gmailProvider.js';
 import { CloudflareR2StorageProvider } from './integrations/r2Storage.js';
 import { OutboxWorker } from './jobs/outboxWorker.js';
 import { createLogger } from './observability/logger.js';
@@ -15,8 +16,9 @@ if (!env.DATABASE_URL) {
 
 const store = new PostgresStore(env.DATABASE_URL);
 const emailProvider = new ResendEmailProvider(env);
+const gmailProvider = new GoogleGmailProvider(env);
 const storage = new CloudflareR2StorageProvider(env);
-const worker = new OutboxWorker({ env, store, emailProvider, storage, logger });
+const worker = new OutboxWorker({ env, store, emailProvider, gmailProvider, storage, logger });
 
 let running = true;
 let pollCount = 0;

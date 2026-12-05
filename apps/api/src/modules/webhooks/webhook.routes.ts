@@ -1,4 +1,5 @@
 import express, { Router, type Request, type Response } from 'express';
+import type { GmailProvider } from '../../integrations/gmailProvider.js';
 import type { EmailProvider } from '../../integrations/emailProvider.js';
 import { ForbiddenError } from '../../observability/errors.js';
 import type { PortfolioStore } from '../../repositories/portfolioStore.js';
@@ -42,7 +43,11 @@ function sanitizeWebhookData(verifiedPayload: Record<string, unknown>): Record<s
   };
 }
 
-export function createWebhookRouter(deps: { store: PortfolioStore; emailProvider: EmailProvider }) {
+export function createWebhookRouter(deps: {
+  store: PortfolioStore;
+  emailProvider: EmailProvider;
+  gmailProvider?: GmailProvider;
+}) {
   const router = Router();
 
   // Raw bytes preserved exclusively on webhook route for cryptographic signature verification.
@@ -102,6 +107,108 @@ export function createWebhookRouter(deps: { store: PortfolioStore; emailProvider
       });
     },
   );
+
+  router.post('/gmail', express.json({ limit: '128kb' }), async (req: Request, res: Response) => {
+    if (!deps.gmailProvider?.isPubSubConfigured()) {
+      res.status(404).json({ data: { error: 'Gmail Pub/Sub disabled' } });
+      return;
+    }
+
+    const authHeader = req.header('authorization') || '';
+    if (!authHeader.startsWith('Bearer ') || authHeader.length < 20) {
+      throw new ForbiddenError('GMAIL_WEBHOOK_UNAUTHORIZED', 'Missing Pub/Sub bearer token');
+    }
+
+    const body = (req.body ?? {}) as {
+      message?: { messageId?: string; data?: string };
+    };
+    const messageId = String(body.message?.messageId || '');
+    const rawData = body.message?.data
+      ? Buffer.from(body.message.data, 'base64').toString('utf8')
+      : '{}';
+
+    let decoded: Record<string, unknown> = {};
+    try {
+      decoded = JSON.parse(rawData) as Record<string, unknown>;
+    } catch {
+      decoded = {};
+    }
+
+    const deduped = await deps.store.recordWebhookEventIfNew({
+      provider: 'gmail',
+      providerEventId: messageId || `gmail-push-${Date.now()}`,
+      eventType: 'gmail.push',
+      summaryJson: {
+        historyId: decoded.historyId ? String(decoded.historyId) : null,
+      },
+    });
+
+    if (deduped.inserted && deduped.id) {
+      await deps.store.enqueueOutboxEvent({
+        eventType: 'webhook.gmail.process',
+        aggregateType: 'webhook_events',
+        aggregateId: deduped.id,
+        idempotencyKey: `webhook:gmail:${messageId || deduped.id}`,
+        payload: {
+          webhookEventId: deduped.id,
+          historyId: decoded.historyId ? String(decoded.historyId) : null,
+        },
+      });
+    }
+
+    res.status(200).json({ data: { received: true, duplicate: !deduped.inserted } });
+  });
+
+  router.post('/gmail', express.json({ limit: '128kb' }), async (req: Request, res: Response) => {
+    if (!deps.gmailProvider?.isPubSubConfigured()) {
+      res.status(404).json({ data: { error: 'Gmail Pub/Sub disabled' } });
+      return;
+    }
+
+    const authHeader = req.header('authorization') || '';
+    if (!authHeader.startsWith('Bearer ') || authHeader.length < 20) {
+      throw new ForbiddenError('GMAIL_WEBHOOK_UNAUTHORIZED', 'Missing Pub/Sub bearer token');
+    }
+
+    const body = (req.body ?? {}) as {
+      message?: { messageId?: string; data?: string };
+    };
+    const messageId = String(body.message?.messageId || '');
+    const rawData = body.message?.data
+      ? Buffer.from(body.message.data, 'base64').toString('utf8')
+      : '{}';
+
+    let decoded: Record<string, unknown> = {};
+    try {
+      decoded = JSON.parse(rawData) as Record<string, unknown>;
+    } catch {
+      decoded = {};
+    }
+
+    const deduped = await deps.store.recordWebhookEventIfNew({
+      provider: 'gmail',
+      providerEventId: messageId || `gmail-push-${Date.now()}`,
+      eventType: 'gmail.push',
+      summaryJson: {
+        historyId: decoded.historyId ? String(decoded.historyId) : null,
+      },
+    });
+
+    if (deduped.inserted && deduped.id) {
+      await deps.store.enqueueOutboxEvent({
+        eventType: 'webhook.gmail.process',
+        aggregateType: 'webhook_events',
+        aggregateId: deduped.id,
+        idempotencyKey: `webhook:gmail:${messageId || deduped.id}`,
+        payload: {
+          webhookEventId: deduped.id,
+          historyId: decoded.historyId ? String(decoded.historyId) : null,
+        },
+      });
+    }
+
+    res.status(200).json({ data: { received: true, duplicate: !deduped.inserted } });
+  });
 
   return router;
 }

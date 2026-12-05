@@ -46,3 +46,64 @@ export function hashClientIp(hmacKey: string, ip: string | undefined): string | 
   if (!ip) return null;
   return hmacSha256Hex(hmacKey, `ip:${ip}`);
 }
+
+export function generatePkceVerifier(): string {
+  return crypto.randomBytes(32).toString('base64url');
+}
+
+export function derivePkceChallengeS256(verifier: string): string {
+  return crypto.createHash('sha256').update(verifier, 'ascii').digest('base64url');
+}
+
+function deriveAes256Key(keyMaterial: string): Buffer {
+  if (/^[0-9a-f]{64}$/i.test(keyMaterial)) {
+    return Buffer.from(keyMaterial, 'hex');
+  }
+  return crypto.createHash('sha256').update(`oauth-token-key:${keyMaterial}`, 'utf8').digest();
+}
+
+export function encryptSecretAesGcm(
+  keyMaterial: string,
+  plaintext: string,
+  keyVersion = 1,
+): {
+  ciphertextB64: string;
+  nonceB64: string;
+  authTagB64: string;
+  keyVersion: number;
+} {
+  const key = deriveAes256Key(keyMaterial);
+  const iv = crypto.randomBytes(12);
+  const cipher = crypto.createCipheriv('aes-256-gcm', key, iv);
+  const ciphertext = Buffer.concat([cipher.update(plaintext, 'utf8'), cipher.final()]);
+  const authTag = cipher.getAuthTag();
+
+  return {
+    ciphertextB64: ciphertext.toString('base64'),
+    nonceB64: iv.toString('base64'),
+    authTagB64: authTag.toString('base64'),
+    keyVersion,
+  };
+}
+
+export function decryptSecretAesGcm(
+  keyMaterial: string,
+  encrypted: {
+    ciphertextB64: string;
+    nonceB64: string;
+    authTagB64: string;
+  },
+): string {
+  const key = deriveAes256Key(keyMaterial);
+  const decipher = crypto.createDecipheriv(
+    'aes-256-gcm',
+    key,
+    Buffer.from(encrypted.nonceB64, 'base64'),
+  );
+  decipher.setAuthTag(Buffer.from(encrypted.authTagB64, 'base64'));
+  const plaintext = Buffer.concat([
+    decipher.update(Buffer.from(encrypted.ciphertextB64, 'base64')),
+    decipher.final(),
+  ]);
+  return plaintext.toString('utf8');
+}

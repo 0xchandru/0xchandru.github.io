@@ -7,6 +7,7 @@ import { pinoHttp } from 'pino-http';
 import { healthResponseSchema } from '@portfolio/shared';
 import { loadEnv, type ApiEnv } from './config/env.js';
 import { ResendEmailProvider, type EmailProvider } from './integrations/emailProvider.js';
+import { GoogleGmailProvider, type GmailProvider } from './integrations/gmailProvider.js';
 import {
   SupabaseIdentityProvider,
   type IdentityProvider,
@@ -17,6 +18,7 @@ import { createAuthMiddleware } from './middleware/auth.js';
 import { createAdminRouter } from './modules/admin/admin.routes.js';
 import { createAuthRouter } from './modules/auth/auth.routes.js';
 import { AuthService } from './modules/auth/auth.service.js';
+import { createGmailIntegrationRouter } from './modules/integrations/gmailCallback.routes.js';
 import { createPublicRouter } from './modules/public/public.routes.js';
 import { buildOpenApiDocument } from './modules/system/openapi.js';
 import { createWebhookRouter } from './modules/webhooks/webhook.routes.js';
@@ -30,6 +32,7 @@ export interface AppDeps {
   store?: PortfolioStore;
   identityProvider?: IdentityProvider;
   emailProvider?: EmailProvider;
+  gmailProvider?: GmailProvider;
   storage?: StorageProvider;
   turnstile?: TurnstileVerifier;
 }
@@ -48,6 +51,7 @@ export function createApp(deps: AppDeps = {}) {
 
   const identityProvider = deps.identityProvider ?? new SupabaseIdentityProvider(env);
   const emailProvider = deps.emailProvider ?? new ResendEmailProvider(env);
+  const gmailProvider = deps.gmailProvider ?? new GoogleGmailProvider(env);
   const storage = deps.storage ?? new CloudflareR2StorageProvider(env);
   const turnstile = deps.turnstile ?? new CloudflareTurnstileVerifier(env);
 
@@ -93,7 +97,7 @@ export function createApp(deps: AppDeps = {}) {
   );
 
   // Mount raw-body webhooks BEFORE express.json() so signature verification receives exact bytes.
-  app.use('/v1/webhooks', createWebhookRouter({ store, emailProvider }));
+  app.use('/v1/webhooks', createWebhookRouter({ store, emailProvider, gmailProvider }));
 
   app.use(express.json({ limit: '1mb' }));
   app.use(cookieParser());
@@ -161,6 +165,15 @@ export function createApp(deps: AppDeps = {}) {
   );
 
   app.use(
+    '/v1/integrations',
+    createGmailIntegrationRouter({
+      env,
+      store,
+      gmailProvider,
+    }),
+  );
+
+  app.use(
     '/v1/public',
     createPublicRouter({
       env,
@@ -176,6 +189,7 @@ export function createApp(deps: AppDeps = {}) {
       store,
       storage,
       emailProvider,
+      gmailProvider,
       identityProvider,
       turnstile,
       authMiddleware,

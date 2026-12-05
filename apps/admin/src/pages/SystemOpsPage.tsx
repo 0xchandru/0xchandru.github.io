@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { Badge, Button, Card, StatePanel } from '../components/ui/Primitives.js';
 import { useToast } from '../components/ui/ToastProvider.js';
 import { adminApi } from '../lib/apiClient.js';
@@ -180,15 +181,32 @@ export function SystemOpsPage() {
           })}
         </div>
 
-        <div className="mt-4 flex items-center justify-between rounded-xl border border-[var(--border-subtle)] px-4 py-3 text-xs">
+        <div className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] px-4 py-3 text-xs">
           <div>
-            <p className="font-semibold">Gmail OAuth Connector (Phase 9)</p>
+            <p className="font-semibold">Gmail OAuth Connector</p>
             <p className="text-[var(--text-muted)]">
-              Strictly isolated from Resend Portfolio Mail. Disabled until Google OAuth scopes and
-              verification are configured.
+              Strictly isolated from Resend Portfolio Mail with AES-256-GCM encrypted refresh
+              tokens.
             </p>
           </div>
-          <Badge tone="neutral">{ops.providers.gmail.status}</Badge>
+          <div className="flex items-center gap-2">
+            <Badge
+              tone={
+                ops.providers.gmail.status === 'connected'
+                  ? 'success'
+                  : ops.providers.gmail.enabled
+                    ? 'info'
+                    : 'neutral'
+              }
+            >
+              {ops.providers.gmail.status}
+            </Badge>
+            <Link to="/gmail">
+              <Button size="sm" variant="secondary">
+                Open Gmail Module
+              </Button>
+            </Link>
+          </div>
         </div>
       </Card>
 

@@ -90,6 +90,12 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
         action: () => navigate('/mail'),
       },
       {
+        id: 'gmail',
+        label: 'Open Gmail OAuth Connector',
+        hint: '/gmail',
+        action: () => navigate('/gmail'),
+      },
+      {
         id: 'settings',
         label: 'Site Controls & Job Availability Toggle',
         hint: '/settings',

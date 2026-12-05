@@ -9,6 +9,7 @@ import {
 } from '@portfolio/shared';
 import type { ApiEnv } from '../../config/env.js';
 import type { EmailProvider } from '../../integrations/emailProvider.js';
+import type { GmailProvider } from '../../integrations/gmailProvider.js';
 import type { IdentityProvider } from '../../integrations/identityProvider.js';
 import type { StorageProvider } from '../../integrations/r2Storage.js';
 import type { TurnstileVerifier } from '../../integrations/turnstile.js';
@@ -22,6 +23,7 @@ export function createOpsAdminRoutes(deps: {
   store: PortfolioStore;
   storage: StorageProvider;
   emailProvider: EmailProvider;
+  gmailProvider: GmailProvider;
   identityProvider: IdentityProvider;
   turnstile: TurnstileVerifier;
   authMiddleware: ReturnType<typeof createAuthMiddleware>;
@@ -49,7 +51,10 @@ export function createOpsAdminRoutes(deps: {
 
   // Operations Health, Integration Status, Maintenance & Audited CMS Export
   router.get('/operations/status', async (_req: Request, res: Response) => {
-    const dbSummary = await deps.store.getSystemOperationsSummary();
+    const [dbSummary, gmailState] = await Promise.all([
+      deps.store.getSystemOperationsSummary(),
+      deps.store.getGmailConnectionState(),
+    ]);
     res.status(200).json({
       data: {
         ...dbSummary,
@@ -73,8 +78,12 @@ export function createOpsAdminRoutes(deps: {
             configured: deps.turnstile.isConfigured(),
           },
           gmail: {
-            enabled: false,
-            status: 'disabled',
+            enabled: deps.gmailProvider.isOAuthConfigured(),
+            status: !deps.gmailProvider.isOAuthConfigured()
+              ? 'disabled'
+              : gmailState.status === 'connected' && gmailState.hasEncryptedToken
+                ? 'connected'
+                : 'configured',
           },
         },
         crossSiteCookieMode: deps.env.CORS_CROSS_SITE_COOKIE === 'true',

@@ -10,6 +10,7 @@ import { AuditLogPage } from '../pages/AuditLogPage.js';
 import { CertificationsPage } from '../pages/CertificationsPage.js';
 import { EnquiriesPage } from '../pages/EnquiriesPage.js';
 import { ExperiencePage } from '../pages/ExperiencePage.js';
+import { GmailPage } from '../pages/GmailPage.js';
 import { LoginPage } from '../pages/LoginPage.js';
 import { MediaLibraryPage } from '../pages/MediaLibraryPage.js';
 import { OverviewPage } from '../pages/OverviewPage.js';
@@ -87,6 +88,7 @@ function AdminGate() {
         <Route path="/resume" element={<ResumeManagerPage />} />
         <Route path="/enquiries" element={<EnquiriesPage />} />
         <Route path="/mail" element={<PortfolioMailPage />} />
+        <Route path="/gmail" element={<GmailPage />} />
         <Route path="/settings" element={<SiteControlsPage />} />
         <Route path="/security" element={<SecurityPage />} />
         <Route path="/operations" element={<SystemOpsPage />} />

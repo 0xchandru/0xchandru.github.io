@@ -1,6 +1,7 @@
 import { createApp } from './app.js';
 import { loadEnv } from './config/env.js';
 import { ResendEmailProvider } from './integrations/emailProvider.js';
+import { GoogleGmailProvider } from './integrations/gmailProvider.js';
 import { CloudflareR2StorageProvider } from './integrations/r2Storage.js';
 import { OutboxWorker } from './jobs/outboxWorker.js';
 import { createLogger } from './observability/logger.js';
@@ -10,12 +11,20 @@ const env = loadEnv();
 const logger = createLogger(env.LOG_LEVEL);
 const store = new PostgresStore(env.DATABASE_URL);
 const emailProvider = new ResendEmailProvider(env);
+const gmailProvider = new GoogleGmailProvider(env);
 const storage = new CloudflareR2StorageProvider(env);
-const app = createApp({ env, store, emailProvider, storage });
+const app = createApp({ env, store, emailProvider, gmailProvider, storage });
 
 let inlineInterval: ReturnType<typeof setInterval> | null = null;
 if (env.OUTBOX_INLINE_POLLER === 'true') {
-  const inlineWorker = new OutboxWorker({ env, store, emailProvider, storage, logger });
+  const inlineWorker = new OutboxWorker({
+    env,
+    store,
+    emailProvider,
+    gmailProvider,
+    storage,
+    logger,
+  });
   const tick = async () => {
     try {
       await inlineWorker.runBatch(10);
