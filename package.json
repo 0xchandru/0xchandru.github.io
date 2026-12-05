@@ -27,6 +27,8 @@
     "db:lint": "npx supabase db lint",
     "db:test": "npx supabase test db",
     "db:verify": "node scripts/verify-db.mjs",
+    "db:rehearse-restore": "node scripts/rehearse-restore.mjs",
+    "smoke:prod": "node scripts/smoke-prod.mjs",
     "db:types": "npx supabase gen types typescript --local > supabase/types/database.ts",
     "db:push": "node scripts/db-guard.mjs push",
     "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm secret-scan"
