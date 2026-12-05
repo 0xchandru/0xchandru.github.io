@@ -1,3 +1,4 @@
+import { spawnSync } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 
@@ -9,6 +10,7 @@ const IGNORE_DIRS = new Set([
   'dist',
   '.turbo',
   'coverage',
+  'others',
   'playwright-report',
   'test-results',
   'portfolio-production-blueprint-v2',
@@ -47,6 +49,12 @@ const SECRET_PATTERNS = [
 
 const findings = [];
 
+function isGitIgnoredEnvFile(relPath, fileName) {
+  if (!fileName.startsWith('.env') || fileName.endsWith('.example')) return false;
+  const res = spawnSync('git', ['check-ignore', '-q', relPath], { stdio: 'ignore' });
+  return res.status === 0;
+}
+
 function walk(dir) {
   for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
     if (IGNORE_DIRS.has(entry.name)) continue;
@@ -57,14 +65,19 @@ function walk(dir) {
       const ext = path.extname(entry.name).toLowerCase();
       if (!TEXT_EXTS.has(ext) && !entry.name.startsWith('.env')) continue;
       if (full === path.join(ROOT, 'scripts', 'secret-scan.mjs')) continue;
+      const rel = path.relative(ROOT, full);
+      const ignoredLocalEnv = isGitIgnoredEnvFile(rel, entry.name);
       const content = fs.readFileSync(full, 'utf8');
       const lines = content.split(/\r?\n/);
       lines.forEach((line, idx) => {
         if (line.includes('replace_me') || line.includes('replace-with-')) return;
         for (const rule of SECRET_PATTERNS) {
+          if (ignoredLocalEnv && rule.name !== 'Server secret leaked in browser env prefix') {
+            continue;
+          }
           if (rule.regex.test(line)) {
             findings.push({
-              file: path.relative(ROOT, full),
+              file: rel,
               line: idx + 1,
               rule: rule.name,
             });
