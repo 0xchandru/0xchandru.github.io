@@ -116,7 +116,6 @@ export function BootPreloader() {
 
       <div className="preloader-brand">
         <div className="preloader-brand-main">
-          <span className="preloader-brand-name">Chandra</span>
           <span className="preloader-brand-accent">0xchandru</span>
         </div>
         <div className="preloader-brand-subtitle">

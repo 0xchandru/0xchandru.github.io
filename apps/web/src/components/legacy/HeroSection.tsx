@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 
 interface HeroSectionProps {
   fullName: string;
-  handle: string;
+  handle?: string;
   primaryRole: string;
   tagline: string;
   availability: { enabled: boolean; label: string };
@@ -16,7 +16,6 @@ const TYPING_WORDS = ['DEVELOPER', 'FULL-STACK', 'ENGINEER', 'BUILDER', 'CODER']
 
 export function HeroSection({
   fullName,
-  handle,
   primaryRole,
   tagline,
   availability,
@@ -107,7 +106,7 @@ export function HeroSection({
 
         <h1 className="main-title">
           <span className="sr-only">
-            {fullName} ({handle}) — {primaryRole} Portfolio
+            {fullName} — {primaryRole} Portfolio
           </span>
           <span className="purple-text" id="typing-text" aria-hidden="true">
             {displayWord || '\u00A0'}
@@ -115,7 +114,7 @@ export function HeroSection({
         </h1>
 
         <p className="year">
-          {fullName} ({handle}) | {primaryRole}
+          {fullName} | {primaryRole}
         </p>
 
         <div className="hero-buttons">

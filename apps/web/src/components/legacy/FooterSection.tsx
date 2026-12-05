@@ -29,7 +29,7 @@ export function FooterSection({ tagline, hasExperience, socialLinks }: FooterSec
       <div className="footer-container">
         <div className="footer-brand">
           <h2 className="footer-logo">
-            Chandra <span className="purple-text">0xchandru</span>
+            <span className="purple-text">0xchandru</span>
           </h2>
           <p className="footer-tagline">{tagline}</p>
         </div>
