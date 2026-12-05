@@ -13,7 +13,9 @@ import type {
   AdminSocialLinkUpdate,
   AnalyticsEventRequest,
   ContactSubmissionRequest,
+  MediaAssetUpdateRequest,
   OtpPurpose,
+  ProjectMediaAttachRequest,
 } from '@portfolio/shared';
 import type {
   AdminAllowlistRecord,
@@ -1631,5 +1633,541 @@ export class PostgresStore implements PortfolioStore {
         JSON.stringify(input.payload),
       ],
     );
+  }
+
+  // Phase 6: R2 Media Library & Resume Versioning
+  async getMediaUsageSummary(): Promise<{
+    totalReadyBytes: number;
+    publicBytes: number;
+    privateBytes: number;
+    totalAssets: number;
+    abandonedIntents: number;
+  }> {
+    const res = await this.pool.query<{
+      totalReadyBytes: string;
+      publicBytes: string;
+      privateBytes: string;
+      totalAssets: number;
+      abandonedIntents: number;
+    }>(
+      `SELECT
+         COALESCE(sum(size_bytes) FILTER (WHERE status = 'ready'), 0)::text AS "totalReadyBytes",
+         COALESCE(sum(size_bytes) FILTER (WHERE status = 'ready' AND bucket_scope = 'public'), 0)::text AS "publicBytes",
+         COALESCE(sum(size_bytes) FILTER (WHERE status = 'ready' AND bucket_scope = 'private'), 0)::text AS "privateBytes",
+         count(*) FILTER (WHERE status IN ('ready', 'trashed'))::int AS "totalAssets",
+         (SELECT count(*)::int FROM public.media_upload_intents WHERE status IN ('initiated', 'uploading') AND expires_at < now()) AS "abandonedIntents"
+       FROM public.media_assets`,
+    );
+    const row = res.rows[0]!;
+    return {
+      totalReadyBytes: Number(row.totalReadyBytes),
+      publicBytes: Number(row.publicBytes),
+      privateBytes: Number(row.privateBytes),
+      totalAssets: row.totalAssets,
+      abandonedIntents: row.abandonedIntents,
+    };
+  }
+
+  async listMediaAssets(filters: {
+    bucketScope?: 'public' | 'private';
+    kind?: string;
+    status?: string;
+    search?: string;
+    limit?: number;
+  }): Promise<Array<Record<string, unknown>>> {
+    const conditions: string[] = [];
+    const params: unknown[] = [];
+
+    if (filters.bucketScope) {
+      params.push(filters.bucketScope);
+      conditions.push(`bucket_scope = $${params.length}`);
+    }
+    if (filters.kind) {
+      params.push(filters.kind);
+      conditions.push(`kind = $${params.length}`);
+    }
+    if (filters.status) {
+      params.push(filters.status);
+      conditions.push(`status = $${params.length}`);
+    } else {
+      conditions.push(`status IN ('ready', 'trashed')`);
+    }
+    if (filters.search) {
+      params.push(`%${filters.search}%`);
+      conditions.push(
+        `(display_filename ILIKE $${params.length} OR alt_text ILIKE $${params.length})`,
+      );
+    }
+
+    params.push(filters.limit ?? 100);
+    const whereSql = conditions.length ? `WHERE ${conditions.join(' AND ')}` : '';
+    const res = await this.pool.query(
+      `SELECT id, bucket_scope AS "bucketScope", bucket_name AS "bucketName",
+              object_key AS "objectKey", public_url AS "publicUrl",
+              original_filename AS "originalFilename", display_filename AS "displayFilename",
+              declared_mime AS "declaredMime", detected_mime AS "detectedMime",
+              kind, size_bytes::bigint AS "sizeBytes", original_bytes::bigint AS "originalBytes",
+              checksum_sha256 AS "checksumSha256", width, height,
+              duration_seconds::float8 AS "durationSeconds",
+              alt_text AS "altText", compression_preset AS "compressionPreset",
+              status, trashed_at AS "trashedAt", purge_after AS "purgeAfter",
+              created_at AS "createdAt", updated_at AS "updatedAt"
+         FROM public.media_assets
+         ${whereSql}
+        ORDER BY created_at DESC
+        LIMIT $${params.length}`,
+      params,
+    );
+    return res.rows.map((r) => ({
+      ...r,
+      sizeBytes: Number(r.sizeBytes),
+      originalBytes: r.originalBytes !== null ? Number(r.originalBytes) : null,
+    }));
+  }
+
+  async getMediaAssetById(id: string): Promise<Record<string, unknown> | null> {
+    const res = await this.pool.query(
+      `SELECT id, bucket_scope AS "bucketScope", bucket_name AS "bucketName",
+              object_key AS "objectKey", public_url AS "publicUrl",
+              original_filename AS "originalFilename", display_filename AS "displayFilename",
+              declared_mime AS "declaredMime", detected_mime AS "detectedMime",
+              kind, size_bytes::bigint AS "sizeBytes", original_bytes::bigint AS "originalBytes",
+              checksum_sha256 AS "checksumSha256", width, height,
+              duration_seconds::float8 AS "durationSeconds",
+              alt_text AS "altText", compression_preset AS "compressionPreset",
+              status, trashed_at AS "trashedAt", purge_after AS "purgeAfter",
+              created_at AS "createdAt", updated_at AS "updatedAt"
+         FROM public.media_assets
+        WHERE id = $1
+        LIMIT 1`,
+      [id],
+    );
+    const row = res.rows[0];
+    if (!row) return null;
+    return {
+      ...row,
+      sizeBytes: Number(row.sizeBytes),
+      originalBytes: row.originalBytes !== null ? Number(row.originalBytes) : null,
+    };
+  }
+
+  async getMediaAssetReferences(id: string): Promise<{
+    projectLinks: number;
+    profileAvatars: number;
+    experienceLogos: number;
+    certifications: number;
+    resumeVersions: number;
+    total: number;
+  }> {
+    const res = await this.pool.query<{
+      projectLinks: number;
+      profileAvatars: number;
+      experienceLogos: number;
+      certifications: number;
+      resumeVersions: number;
+    }>(
+      `SELECT
+         (SELECT count(*)::int FROM public.project_media WHERE media_asset_id = $1) AS "projectLinks",
+         (SELECT count(*)::int FROM public.profile WHERE avatar_media_id = $1) AS "profileAvatars",
+         (SELECT count(*)::int FROM public.experiences WHERE logo_media_id = $1) AS "experienceLogos",
+         (SELECT count(*)::int FROM public.certifications WHERE media_asset_id = $1) AS "certifications",
+         (SELECT count(*)::int FROM public.resume_versions WHERE media_asset_id = $1) AS "resumeVersions"`,
+      [id],
+    );
+    const row = res.rows[0]!;
+    return {
+      ...row,
+      total:
+        row.projectLinks +
+        row.profileAvatars +
+        row.experienceLogos +
+        row.certifications +
+        row.resumeVersions,
+    };
+  }
+
+  async createMediaUploadIntent(input: {
+    bucketScope: 'public' | 'private';
+    objectKey: string;
+    category: string;
+    expectedMime: string;
+    maxSizeBytes: number;
+    checksumSha256: string;
+    compressionPreset: string | null;
+    isMultipart: boolean;
+    r2UploadId: string | null;
+    expiresAt: Date;
+    createdBySessionId: string;
+  }): Promise<Record<string, unknown>> {
+    const res = await this.pool.query(
+      `INSERT INTO public.media_upload_intents (
+         bucket_scope, object_key, category, expected_mime, max_size_bytes,
+         checksum_sha256, compression_preset, is_multipart, r2_upload_id,
+         status, expires_at, created_by_session_id
+       )
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,'initiated',$10,$11)
+       RETURNING id, bucket_scope AS "bucketScope", object_key AS "objectKey",
+                 category, expected_mime AS "expectedMime", max_size_bytes::bigint AS "maxSizeBytes",
+                 checksum_sha256 AS "checksumSha256", compression_preset AS "compressionPreset",
+                 is_multipart AS "isMultipart", r2_upload_id AS "r2UploadId",
+                 status, expires_at AS "expiresAt", created_at AS "createdAt"`,
+      [
+        input.bucketScope,
+        input.objectKey,
+        input.category,
+        input.expectedMime,
+        input.maxSizeBytes,
+        input.checksumSha256,
+        input.compressionPreset,
+        input.isMultipart,
+        input.r2UploadId,
+        input.expiresAt.toISOString(),
+        input.createdBySessionId,
+      ],
+    );
+    const row = res.rows[0]!;
+    return { ...row, maxSizeBytes: Number(row.maxSizeBytes) };
+  }
+
+  async getMediaUploadIntentById(id: string): Promise<Record<string, unknown> | null> {
+    const res = await this.pool.query(
+      `SELECT id, bucket_scope AS "bucketScope", object_key AS "objectKey",
+              category, expected_mime AS "expectedMime", max_size_bytes::bigint AS "maxSizeBytes",
+              actual_size_bytes::bigint AS "actualSizeBytes", checksum_sha256 AS "checksumSha256",
+              compression_preset AS "compressionPreset", is_multipart AS "isMultipart",
+              r2_upload_id AS "r2UploadId", status, expires_at AS "expiresAt",
+              completed_asset_id AS "completedAssetId", created_at AS "createdAt"
+         FROM public.media_upload_intents
+        WHERE id = $1
+        LIMIT 1`,
+      [id],
+    );
+    const row = res.rows[0];
+    if (!row) return null;
+    return {
+      ...row,
+      maxSizeBytes: Number(row.maxSizeBytes),
+      actualSizeBytes: row.actualSizeBytes !== null ? Number(row.actualSizeBytes) : null,
+    };
+  }
+
+  async updateMediaUploadIntentStatus(
+    id: string,
+    status: 'expired' | 'aborted' | 'failed',
+  ): Promise<void> {
+    await this.pool.query(`UPDATE public.media_upload_intents SET status = $2 WHERE id = $1`, [
+      id,
+      status,
+    ]);
+  }
+
+  async completeMediaUploadIntentAtomic(input: {
+    intentId: string;
+    bucketScope: 'public' | 'private';
+    bucketName: string;
+    objectKey: string;
+    publicUrl: string | null;
+    originalFilename: string;
+    displayFilename: string;
+    declaredMime: string;
+    detectedMime: string;
+    kind: string;
+    sizeBytes: number;
+    originalBytes: number | null;
+    checksumSha256: string;
+    width: number | null;
+    height: number | null;
+    durationSeconds: number | null;
+    altText: string;
+    compressionPreset: string | null;
+    uploadedBy: string;
+  }): Promise<Record<string, unknown>> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const assetRes = await client.query(
+        `INSERT INTO public.media_assets (
+           bucket_scope, bucket_name, object_key, public_url,
+           original_filename, display_filename, declared_mime, detected_mime,
+           kind, size_bytes, original_bytes, checksum_sha256,
+           width, height, duration_seconds, alt_text, compression_preset,
+           status, uploaded_by
+         )
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,'ready',$18)
+         RETURNING id, bucket_scope AS "bucketScope", bucket_name AS "bucketName",
+                   object_key AS "objectKey", public_url AS "publicUrl",
+                   original_filename AS "originalFilename", display_filename AS "displayFilename",
+                   declared_mime AS "declaredMime", detected_mime AS "detectedMime",
+                   kind, size_bytes::bigint AS "sizeBytes", original_bytes::bigint AS "originalBytes",
+                   checksum_sha256 AS "checksumSha256", width, height,
+                   duration_seconds::float8 AS "durationSeconds",
+                   alt_text AS "altText", compression_preset AS "compressionPreset",
+                   status, created_at AS "createdAt", updated_at AS "updatedAt"`,
+        [
+          input.bucketScope,
+          input.bucketName,
+          input.objectKey,
+          input.bucketScope === 'public' ? input.publicUrl : null,
+          input.originalFilename,
+          input.displayFilename,
+          input.declaredMime,
+          input.detectedMime,
+          input.kind,
+          input.sizeBytes,
+          input.originalBytes,
+          input.checksumSha256,
+          input.width,
+          input.height,
+          input.durationSeconds,
+          input.altText,
+          input.compressionPreset,
+          input.uploadedBy,
+        ],
+      );
+      const asset = assetRes.rows[0]!;
+      await client.query(
+        `UPDATE public.media_upload_intents
+            SET status = 'completed',
+                actual_size_bytes = $2,
+                completed_asset_id = $3
+          WHERE id = $1`,
+        [input.intentId, input.sizeBytes, asset.id],
+      );
+      await client.query('COMMIT');
+      return {
+        ...asset,
+        sizeBytes: Number(asset.sizeBytes),
+        originalBytes: asset.originalBytes !== null ? Number(asset.originalBytes) : null,
+      };
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async updateMediaAssetMetadata(
+    id: string,
+    input: MediaAssetUpdateRequest,
+  ): Promise<Record<string, unknown> | null> {
+    const res = await this.pool.query(
+      `UPDATE public.media_assets
+          SET alt_text = COALESCE($2, alt_text),
+              display_filename = COALESCE($3, display_filename)
+        WHERE id = $1
+        RETURNING id, bucket_scope AS "bucketScope", bucket_name AS "bucketName",
+                  object_key AS "objectKey", public_url AS "publicUrl",
+                  display_filename AS "displayFilename", kind,
+                  size_bytes::bigint AS "sizeBytes", alt_text AS "altText", status`,
+      [id, input.altText ?? null, input.displayFilename ?? null],
+    );
+    const row = res.rows[0];
+    if (!row) return null;
+    return { ...row, sizeBytes: Number(row.sizeBytes) };
+  }
+
+  async trashMediaAsset(id: string): Promise<Record<string, unknown> | null> {
+    const res = await this.pool.query(
+      `UPDATE public.media_assets
+          SET status = 'trashed',
+              trashed_at = now(),
+              purge_after = now() + interval '14 days'
+        WHERE id = $1 AND status = 'ready'
+        RETURNING id, status, trashed_at AS "trashedAt", purge_after AS "purgeAfter"`,
+      [id],
+    );
+    return res.rows[0] ?? null;
+  }
+
+  async restoreMediaAsset(id: string): Promise<Record<string, unknown> | null> {
+    const res = await this.pool.query(
+      `UPDATE public.media_assets
+          SET status = 'ready',
+              trashed_at = NULL,
+              purge_after = NULL
+        WHERE id = $1 AND status = 'trashed'
+        RETURNING id, status`,
+      [id],
+    );
+    return res.rows[0] ?? null;
+  }
+
+  async purgeMediaAsset(id: string): Promise<boolean> {
+    const res = await this.pool.query(`DELETE FROM public.media_assets WHERE id = $1`, [id]);
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  async listProjectMedia(projectId: string): Promise<Array<Record<string, unknown>>> {
+    const res = await this.pool.query(
+      `SELECT pm.id, pm.project_id AS "projectId", pm.media_asset_id AS "mediaAssetId",
+              pm.role, pm.caption, pm.alt_text AS "altText", pm.sort_order AS "sortOrder",
+              m.public_url AS "publicUrl", m.display_filename AS "displayFilename",
+              m.kind, m.status
+         FROM public.project_media pm
+         JOIN public.media_assets m ON m.id = pm.media_asset_id
+        WHERE pm.project_id = $1
+        ORDER BY pm.sort_order ASC, pm.created_at ASC`,
+      [projectId],
+    );
+    return res.rows;
+  }
+
+  async attachProjectMedia(
+    projectId: string,
+    input: ProjectMediaAttachRequest,
+  ): Promise<Record<string, unknown>> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      if (input.role === 'cover') {
+        await client.query(
+          `DELETE FROM public.project_media WHERE project_id = $1 AND role = 'cover'`,
+          [projectId],
+        );
+      }
+      const res = await client.query(
+        `INSERT INTO public.project_media (
+           project_id, media_asset_id, role, caption, alt_text, sort_order
+         )
+         VALUES ($1,$2,$3,$4,$5,$6)
+         ON CONFLICT (project_id, media_asset_id, role) DO UPDATE
+           SET caption = EXCLUDED.caption,
+               alt_text = EXCLUDED.alt_text,
+               sort_order = EXCLUDED.sort_order
+         RETURNING id, project_id AS "projectId", media_asset_id AS "mediaAssetId",
+                   role, caption, alt_text AS "altText", sort_order AS "sortOrder"`,
+        [projectId, input.mediaAssetId, input.role, input.caption, input.altText, input.sortOrder],
+      );
+      await client.query('COMMIT');
+      return res.rows[0]!;
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async detachProjectMedia(
+    projectId: string,
+    mediaAssetId: string,
+    role: string,
+  ): Promise<boolean> {
+    const res = await this.pool.query(
+      `DELETE FROM public.project_media
+        WHERE project_id = $1 AND media_asset_id = $2 AND role = $3`,
+      [projectId, mediaAssetId, role],
+    );
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  async listResumeVersions(): Promise<Array<Record<string, unknown>>> {
+    const res = await this.pool.query(
+      `SELECT rv.id, rv.media_asset_id AS "mediaAssetId", rv.version_label AS "versionLabel",
+              rv.is_active AS "isActive", rv.published_at AS "publishedAt", rv.created_at AS "createdAt",
+              m.display_filename AS "displayFilename", m.public_url AS "publicUrl",
+              m.size_bytes::bigint AS "sizeBytes"
+         FROM public.resume_versions rv
+         JOIN public.media_assets m ON m.id = rv.media_asset_id
+        ORDER BY rv.created_at DESC`,
+    );
+    return res.rows.map((r) => ({ ...r, sizeBytes: Number(r.sizeBytes) }));
+  }
+
+  async activateResumeVersion(input: {
+    mediaAssetId: string;
+    versionLabel: string;
+    actorAdminId: string;
+  }): Promise<Record<string, unknown>> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const assetRes = await client.query<{
+        id: string;
+        bucket_scope: string;
+        kind: string;
+        status: string;
+        public_url: string | null;
+      }>(
+        `SELECT id, bucket_scope, kind, status, public_url
+           FROM public.media_assets
+          WHERE id = $1
+          LIMIT 1`,
+        [input.mediaAssetId],
+      );
+      const asset = assetRes.rows[0];
+      if (
+        !asset ||
+        asset.bucket_scope !== 'public' ||
+        asset.kind !== 'pdf' ||
+        asset.status !== 'ready'
+      ) {
+        throw new Error('RESUME_ASSET_INVALID');
+      }
+
+      await client.query(
+        `UPDATE public.resume_versions SET is_active = false WHERE is_active = true`,
+      );
+
+      const rvRes = await client.query(
+        `INSERT INTO public.resume_versions (
+           media_asset_id, version_label, is_active, uploaded_by, published_at
+         )
+         VALUES ($1,$2,true,$3,now())
+         RETURNING id, media_asset_id AS "mediaAssetId", version_label AS "versionLabel",
+                   is_active AS "isActive", published_at AS "publishedAt", created_at AS "createdAt"`,
+        [input.mediaAssetId, input.versionLabel, input.actorAdminId],
+      );
+      const rv = rvRes.rows[0]!;
+
+      const resumeSetting = {
+        activeMediaId: asset.id,
+        url: asset.public_url,
+        versionLabel: input.versionLabel,
+        updatedAt: rv.publishedAt,
+      };
+      await client.query(
+        `INSERT INTO public.site_settings (key, value_json)
+         VALUES ('resume', $1::jsonb)
+         ON CONFLICT (key) DO UPDATE SET value_json = EXCLUDED.value_json, version = public.site_settings.version + 1`,
+        [JSON.stringify(resumeSetting)],
+      );
+
+      await client.query(
+        `INSERT INTO public.outbox_events (
+           event_type, aggregate_type, aggregate_id, idempotency_key, payload
+         )
+         VALUES ('cms.revalidated', 'resume', $1, $2, $3::jsonb)`,
+        [
+          rv.id,
+          `cms.revalidated:resume:${rv.id}`,
+          JSON.stringify({ scope: 'resume', versionLabel: input.versionLabel }),
+        ],
+      );
+
+      await client.query('COMMIT');
+      return { ...rv, url: asset.public_url };
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async listExpiredMediaIntents(limit: number): Promise<Array<Record<string, unknown>>> {
+    const res = await this.pool.query(
+      `SELECT id, bucket_scope AS "bucketScope", object_key AS "objectKey",
+              is_multipart AS "isMultipart", r2_upload_id AS "r2UploadId",
+              expires_at AS "expiresAt"
+         FROM public.media_upload_intents
+        WHERE status IN ('initiated', 'uploading')
+          AND expires_at < now()
+        ORDER BY expires_at ASC
+        LIMIT $1`,
+      [limit],
+    );
+    return res.rows;
   }
 }

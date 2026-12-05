@@ -14,6 +14,8 @@
     "start:worker": "node dist/worker.js"
   },
   "dependencies": {
+    "@aws-sdk/client-s3": "^3.1184.0",
+    "@aws-sdk/s3-request-presigner": "^3.1184.0",
     "@portfolio/shared": "workspace:*",
     "@supabase/supabase-js": "2.120.0",
     "cookie-parser": "1.4.7",

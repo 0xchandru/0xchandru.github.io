@@ -27,6 +27,13 @@ const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
+    label: 'Media & Resume',
+    items: [
+      { to: '/media', label: 'Media Library' },
+      { to: '/resume', label: 'Resume Manager' },
+    ],
+  },
+  {
     label: 'Control & Security',
     items: [
       { to: '/settings', label: 'Site Controls' },

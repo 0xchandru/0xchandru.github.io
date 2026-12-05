@@ -60,6 +60,18 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
         action: () => navigate('/social-links'),
       },
       {
+        id: 'media',
+        label: 'Open R2 Media Library & Uploader',
+        hint: '/media',
+        action: () => navigate('/media'),
+      },
+      {
+        id: 'resume',
+        label: 'Manage Resume PDF Versions',
+        hint: '/resume',
+        action: () => navigate('/resume'),
+      },
+      {
         id: 'settings',
         label: 'Site Controls & Job Availability Toggle',
         hint: '/settings',

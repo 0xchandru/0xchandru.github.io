@@ -1,5 +1,6 @@
 import { loadEnv } from './config/env.js';
 import { ResendEmailProvider } from './integrations/emailProvider.js';
+import { CloudflareR2StorageProvider } from './integrations/r2Storage.js';
 import { OutboxWorker } from './jobs/outboxWorker.js';
 import { createLogger } from './observability/logger.js';
 import { PostgresStore } from './repositories/postgresStore.js';
@@ -14,7 +15,8 @@ if (!env.DATABASE_URL) {
 
 const store = new PostgresStore(env.DATABASE_URL);
 const emailProvider = new ResendEmailProvider(env);
-const worker = new OutboxWorker({ env, store, emailProvider, logger });
+const storage = new CloudflareR2StorageProvider(env);
+const worker = new OutboxWorker({ env, store, emailProvider, storage, logger });
 
 let running = true;
 
@@ -22,8 +24,9 @@ async function poll() {
   if (!running) return;
   try {
     const processed = await worker.runBatch(10);
-    if (processed > 0) {
-      logger.info({ processed }, 'Processed outbox batch');
+    const cleaned = await worker.cleanupExpiredMediaIntents(20);
+    if (processed > 0 || cleaned > 0) {
+      logger.info({ processed, cleaned }, 'Processed outbox batch');
     }
   } catch (err) {
     logger.error({ err }, 'Outbox poll error');

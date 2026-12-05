@@ -34,6 +34,51 @@ export function ProjectsPage() {
     enabled: Boolean(selectedId),
   });
 
+  const projectMediaQuery = useQuery({
+    queryKey: ['admin', 'projects', 'media', selectedId],
+    queryFn: () => adminApi.listProjectMedia(selectedId!),
+    enabled: Boolean(selectedId),
+  });
+
+  const readyPublicImagesQuery = useQuery({
+    queryKey: ['admin', 'media', 'public', 'image'],
+    queryFn: () => adminApi.listMedia({ bucketScope: 'public', kind: 'image', status: 'ready' }),
+    enabled: Boolean(selectedId),
+  });
+
+  const attachCoverMutation = useMutation({
+    mutationFn: ({
+      projectId,
+      mediaAssetId,
+      altText,
+    }: {
+      projectId: string;
+      mediaAssetId: string;
+      altText: string;
+    }) =>
+      adminApi.attachProjectMedia(projectId, {
+        mediaAssetId,
+        role: 'cover',
+        caption: '',
+        altText,
+        sortOrder: 0,
+      }),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ['admin', 'projects', 'media', selectedId] });
+      pushToast({ tone: 'success', title: 'Cover media attached' });
+    },
+    onError: (err) => pushToast({ tone: 'error', title: 'Attach failed', detail: err.message }),
+  });
+
+  const detachCoverMutation = useMutation({
+    mutationFn: ({ projectId, mediaAssetId }: { projectId: string; mediaAssetId: string }) =>
+      adminApi.detachProjectMedia(projectId, mediaAssetId, 'cover'),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ['admin', 'projects', 'media', selectedId] });
+      pushToast({ tone: 'info', title: 'Cover media detached' });
+    },
+  });
+
   const [projectDraft, setProjectDraft] = useState<{
     id: string;
     version: number;
@@ -498,6 +543,70 @@ export function ProjectsPage() {
                   </div>
                 </div>
               )}
+            </Card>
+
+            <Card
+              title="Project Media Picker (Ready Public Assets)"
+              description="Only verified public assets marked ready appear here. Referenced assets cannot be deleted until detached."
+            >
+              <div className="space-y-3 text-xs">
+                {projectMediaQuery.data?.items.length ? (
+                  <ul className="space-y-2">
+                    {projectMediaQuery.data.items.map((pm) => (
+                      <li
+                        key={pm.id}
+                        className="flex items-center justify-between rounded-lg border border-[var(--border-subtle)] p-2"
+                      >
+                        <div>
+                          <span className="font-mono font-medium uppercase">{pm.role}</span> ·{' '}
+                          <span>{pm.displayFilename}</span>
+                        </div>
+                        <Button
+                          size="sm"
+                          variant="danger"
+                          disabled={detachCoverMutation.isPending}
+                          onClick={() =>
+                            detachCoverMutation.mutate({
+                              projectId: draftForm.id,
+                              mediaAssetId: pm.mediaAssetId,
+                            })
+                          }
+                        >
+                          Detach
+                        </Button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="text-[var(--text-muted)]">No media attached to this project.</p>
+                )}
+
+                {readyPublicImagesQuery.data?.items.length ? (
+                  <div className="flex flex-wrap gap-2 pt-2">
+                    {readyPublicImagesQuery.data.items.map((asset) => (
+                      <Button
+                        key={asset.id}
+                        size="sm"
+                        variant="secondary"
+                        disabled={attachCoverMutation.isPending}
+                        onClick={() =>
+                          attachCoverMutation.mutate({
+                            projectId: draftForm.id,
+                            mediaAssetId: asset.id,
+                            altText: asset.altText || draftForm.title,
+                          })
+                        }
+                      >
+                        Set Cover: {asset.displayFilename}
+                      </Button>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="text-[var(--text-muted)]">
+                    Upload public images in Media Library to attach a cover.
+                  </p>
+                )}
+              </div>
             </Card>
 
             <Card title="Revision History" description="Immutable snapshots created on publish.">

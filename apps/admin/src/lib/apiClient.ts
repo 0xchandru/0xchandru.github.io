@@ -11,6 +11,11 @@ import type {
   AdminSkillUpdate,
   AdminSocialLinksReorder,
   AdminSocialLinkUpdate,
+  MediaAssetUpdateRequest,
+  MediaResumeActivateRequest,
+  MediaUploadCompleteRequest,
+  MediaUploadIntentRequest,
+  ProjectMediaAttachRequest,
 } from '@portfolio/shared';
 
 export interface ApiProblemDetails {
@@ -319,6 +324,95 @@ export interface AuditLogRecord {
   createdAt: string;
 }
 
+export interface MediaAssetRecord {
+  id: string;
+  bucketScope: 'public' | 'private';
+  bucketName: string;
+  objectKey: string;
+  publicUrl: string | null;
+  originalFilename: string;
+  displayFilename: string;
+  declaredMime: string;
+  detectedMime: string;
+  kind: 'image' | 'video' | 'pdf' | 'attachment' | 'other';
+  sizeBytes: number;
+  originalBytes: number | null;
+  checksumSha256: string;
+  width: number | null;
+  height: number | null;
+  durationSeconds: number | null;
+  altText: string;
+  compressionPreset: string | null;
+  status: 'pending' | 'ready' | 'trashed' | 'deleted';
+  trashedAt: string | null;
+  purgeAfter: string | null;
+  createdAt: string;
+  updatedAt: string;
+}
+
+export interface MediaUsageSummary {
+  totalReadyBytes: number;
+  publicBytes: number;
+  privateBytes: number;
+  totalAssets: number;
+  abandonedIntents: number;
+  quotaBytes: number;
+}
+
+export interface MediaListResponse {
+  items: MediaAssetRecord[];
+  usage: MediaUsageSummary;
+  storageConfigured: boolean;
+  publicBaseUrl: string;
+}
+
+export interface MediaUploadIntentResponse {
+  intent: {
+    id: string;
+    bucketScope: 'public' | 'private';
+    objectKey: string;
+    expectedMime: string;
+    maxSizeBytes: number;
+    expiresAt: string;
+  };
+  upload: {
+    mode: 'single' | 'multipart';
+    url: string | null;
+    multipart: {
+      uploadId: string;
+      partUrls: Array<{ partNumber: number; url: string }>;
+    } | null;
+    requiredHeaders: Record<string, string>;
+    expiresAt: string;
+  };
+}
+
+export interface ResumeVersionRecord {
+  id: string;
+  mediaAssetId: string;
+  versionLabel: string;
+  isActive: boolean;
+  publishedAt: string | null;
+  createdAt: string;
+  displayFilename: string;
+  publicUrl: string | null;
+  sizeBytes: number;
+}
+
+export interface ProjectMediaLinkRecord {
+  id: string;
+  projectId: string;
+  mediaAssetId: string;
+  role: 'cover' | 'gallery' | 'demo_video' | 'attachment';
+  caption: string;
+  altText: string;
+  sortOrder: number;
+  publicUrl: string | null;
+  displayFilename: string;
+  kind: string;
+  status: string;
+}
+
 export const adminApi = {
   // Health
   getHealth: () => apiRequest<{ status: string; timestamp: string }>('/v1/health'),
@@ -520,4 +614,72 @@ export const adminApi = {
   revokeAllSessions: () =>
     apiRequest<{ revokedCount: number }>('/v1/admin/sessions/revoke-all', { method: 'POST' }),
   listAuditLogs: () => apiRequest<{ items: AuditLogRecord[] }>('/v1/admin/audit-logs'),
+
+  // Phase 6: Media Library, Project Media & Resume Versions
+  listMedia: (
+    filters: {
+      bucketScope?: 'public' | 'private';
+      kind?: string;
+      status?: string;
+      search?: string;
+    } = {},
+  ) => {
+    const qs = new URLSearchParams();
+    if (filters.bucketScope) qs.set('bucketScope', filters.bucketScope);
+    if (filters.kind) qs.set('kind', filters.kind);
+    if (filters.status) qs.set('status', filters.status);
+    if (filters.search) qs.set('search', filters.search);
+    const suffix = qs.toString() ? `?${qs.toString()}` : '';
+    return apiRequest<MediaListResponse>(`/v1/admin/media${suffix}`);
+  },
+  createMediaUploadIntent: (payload: MediaUploadIntentRequest) =>
+    apiRequest<MediaUploadIntentResponse>('/v1/admin/media/upload-intents', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  completeMediaUploadIntent: (intentId: string, payload: MediaUploadCompleteRequest) =>
+    apiRequest<{ asset: MediaAssetRecord }>(`/v1/admin/media/upload-intents/${intentId}/complete`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  abortMediaUploadIntent: (intentId: string) =>
+    apiRequest<{ aborted: boolean }>(`/v1/admin/media/upload-intents/${intentId}/abort`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+  updateMediaMetadata: (id: string, payload: MediaAssetUpdateRequest) =>
+    apiRequest<{ asset: MediaAssetRecord }>(`/v1/admin/media/${id}`, {
+      method: 'PATCH',
+      body: JSON.stringify(payload),
+    }),
+  getMediaDownloadUrl: (id: string) =>
+    apiRequest<{ url: string; expiresAt: string }>(`/v1/admin/media/${id}/download-url`),
+  deleteMediaAsset: (id: string, purge = false) =>
+    apiRequest<{ purged?: boolean; asset?: MediaAssetRecord }>(
+      `/v1/admin/media/${id}${purge ? '?purge=true' : ''}`,
+      { method: 'DELETE' },
+    ),
+  restoreMediaAsset: (id: string) =>
+    apiRequest<{ asset: MediaAssetRecord }>(`/v1/admin/media/${id}/restore`, {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+  listProjectMedia: (projectId: string) =>
+    apiRequest<{ items: ProjectMediaLinkRecord[] }>(`/v1/admin/projects/${projectId}/media`),
+  attachProjectMedia: (projectId: string, payload: ProjectMediaAttachRequest) =>
+    apiRequest<{ projectMedia: ProjectMediaLinkRecord }>(`/v1/admin/projects/${projectId}/media`, {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  detachProjectMedia: (projectId: string, mediaAssetId: string, role = 'cover') =>
+    apiRequest<{ detached: boolean }>(
+      `/v1/admin/projects/${projectId}/media/${mediaAssetId}?role=${encodeURIComponent(role)}`,
+      { method: 'DELETE' },
+    ),
+  listResumes: () => apiRequest<{ items: ResumeVersionRecord[] }>('/v1/admin/resumes'),
+  activateResume: (payload: MediaResumeActivateRequest) =>
+    apiRequest<{ version: ResumeVersionRecord }>('/v1/admin/resumes/activate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
 };

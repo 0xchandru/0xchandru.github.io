@@ -139,6 +139,26 @@ describe('Admin Phase 5 Auth Gate & Connected CMS', () => {
           },
         });
       }
+      if (url.includes('/v1/admin/media')) {
+        return makeJsonResponse({
+          data: {
+            items: [],
+            usage: {
+              totalReadyBytes: 0,
+              publicBytes: 0,
+              privateBytes: 0,
+              totalAssets: 0,
+              abandonedIntents: 0,
+              quotaBytes: 1024 * 1024 * 1024,
+            },
+            storageConfigured: false,
+            publicBaseUrl: 'https://media.chandraprakash.me',
+          },
+        });
+      }
+      if (url.endsWith('/v1/admin/resumes')) {
+        return makeJsonResponse({ data: { items: [] } });
+      }
       return makeJsonResponse({ data: {} });
     });
     vi.stubGlobal('fetch', fetchMock);
@@ -164,5 +184,12 @@ describe('Admin Phase 5 Auth Gate & Connected CMS', () => {
     await waitFor(() => {
       expect(screen.getByText(/Public Pill Active/i)).toBeTruthy();
     });
+
+    // Navigate to Media Library and verify honest unconfigured R2 notice
+    fireEvent.click(screen.getAllByRole('link', { name: /Media Library/i })[0]!);
+    await waitFor(() => {
+      expect(screen.getByText(/Cloudflare R2 credentials not configured/i)).toBeTruthy();
+    });
+    expect(screen.getByText(/R2 Disabled/i)).toBeTruthy();
   });
 });

@@ -11,6 +11,7 @@ import {
   SupabaseIdentityProvider,
   type IdentityProvider,
 } from './integrations/identityProvider.js';
+import { CloudflareR2StorageProvider, type StorageProvider } from './integrations/r2Storage.js';
 import { CloudflareTurnstileVerifier, type TurnstileVerifier } from './integrations/turnstile.js';
 import { createAuthMiddleware } from './middleware/auth.js';
 import { createAdminRouter } from './modules/admin/admin.routes.js';
@@ -29,6 +30,7 @@ export interface AppDeps {
   store?: PortfolioStore;
   identityProvider?: IdentityProvider;
   emailProvider?: EmailProvider;
+  storage?: StorageProvider;
   turnstile?: TurnstileVerifier;
 }
 
@@ -46,6 +48,7 @@ export function createApp(deps: AppDeps = {}) {
 
   const identityProvider = deps.identityProvider ?? new SupabaseIdentityProvider(env);
   const emailProvider = deps.emailProvider ?? new ResendEmailProvider(env);
+  const storage = deps.storage ?? new CloudflareR2StorageProvider(env);
   const turnstile = deps.turnstile ?? new CloudflareTurnstileVerifier(env);
 
   const app = express();
@@ -162,6 +165,7 @@ export function createApp(deps: AppDeps = {}) {
     createAdminRouter({
       env,
       store,
+      storage,
       authMiddleware,
     }),
   );

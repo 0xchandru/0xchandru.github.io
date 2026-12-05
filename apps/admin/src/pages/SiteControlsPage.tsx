@@ -1,5 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
+import { Link } from 'react-router-dom';
 import { adminApi, type SiteSettingsRecord } from '../lib/apiClient.js';
 import { Badge, Button, Card, StatePanel } from '../components/ui/Primitives.js';
 import { useToast } from '../components/ui/ToastProvider.js';
@@ -167,8 +168,19 @@ export function SiteControlsPage() {
 
       <Card
         title="Resume PDF Management"
-        description="Managed via Cloudflare R2 Media Library pipeline (scheduled in Phase 6). No synthetic or placeholder resume URL is set."
-        actions={<Badge tone="neutral">No Active PDF</Badge>}
+        description="Managed via Cloudflare R2 Media Library pipeline. No synthetic or placeholder resume URL is set."
+        actions={
+          <div className="flex items-center gap-2">
+            <Badge tone={form.resume?.url ? 'success' : 'neutral'}>
+              {form.resume?.url ? 'Active PDF Live' : 'No Active PDF'}
+            </Badge>
+            <Link to="/resume">
+              <Button size="sm" variant="secondary">
+                Open Resume Manager
+              </Button>
+            </Link>
+          </div>
+        }
       >
         <p className="text-xs text-[var(--text-secondary)]">
           Current public resume URL:{' '}

@@ -12,7 +12,9 @@ import type {
   AdminSocialLinkUpdate,
   AnalyticsEventRequest,
   ContactSubmissionRequest,
+  MediaAssetUpdateRequest,
   OtpPurpose,
+  ProjectMediaAttachRequest,
 } from '@portfolio/shared';
 
 export interface AdminAllowlistRecord {
@@ -202,6 +204,90 @@ export interface PortfolioStore {
     emailAck?: { enabled: boolean } | undefined;
     announcement?: { enabled: boolean; text: string; href: string } | undefined;
   }): Promise<Record<string, unknown>>;
+
+  // Phase 6: R2 Media Library & Resume Versioning
+  getMediaUsageSummary(): Promise<{
+    totalReadyBytes: number;
+    publicBytes: number;
+    privateBytes: number;
+    totalAssets: number;
+    abandonedIntents: number;
+  }>;
+  listMediaAssets(filters: {
+    bucketScope?: 'public' | 'private';
+    kind?: string;
+    status?: string;
+    search?: string;
+    limit?: number;
+  }): Promise<Array<Record<string, unknown>>>;
+  getMediaAssetById(id: string): Promise<Record<string, unknown> | null>;
+  getMediaAssetReferences(id: string): Promise<{
+    projectLinks: number;
+    profileAvatars: number;
+    experienceLogos: number;
+    certifications: number;
+    resumeVersions: number;
+    total: number;
+  }>;
+  createMediaUploadIntent(input: {
+    bucketScope: 'public' | 'private';
+    objectKey: string;
+    category: string;
+    expectedMime: string;
+    maxSizeBytes: number;
+    checksumSha256: string;
+    compressionPreset: string | null;
+    isMultipart: boolean;
+    r2UploadId: string | null;
+    expiresAt: Date;
+    createdBySessionId: string;
+  }): Promise<Record<string, unknown>>;
+  getMediaUploadIntentById(id: string): Promise<Record<string, unknown> | null>;
+  updateMediaUploadIntentStatus(
+    id: string,
+    status: 'expired' | 'aborted' | 'failed',
+  ): Promise<void>;
+  completeMediaUploadIntentAtomic(input: {
+    intentId: string;
+    bucketScope: 'public' | 'private';
+    bucketName: string;
+    objectKey: string;
+    publicUrl: string | null;
+    originalFilename: string;
+    displayFilename: string;
+    declaredMime: string;
+    detectedMime: string;
+    kind: string;
+    sizeBytes: number;
+    originalBytes: number | null;
+    checksumSha256: string;
+    width: number | null;
+    height: number | null;
+    durationSeconds: number | null;
+    altText: string;
+    compressionPreset: string | null;
+    uploadedBy: string;
+  }): Promise<Record<string, unknown>>;
+  updateMediaAssetMetadata(
+    id: string,
+    input: MediaAssetUpdateRequest,
+  ): Promise<Record<string, unknown> | null>;
+  trashMediaAsset(id: string): Promise<Record<string, unknown> | null>;
+  restoreMediaAsset(id: string): Promise<Record<string, unknown> | null>;
+  purgeMediaAsset(id: string): Promise<boolean>;
+  listProjectMedia(projectId: string): Promise<Array<Record<string, unknown>>>;
+  attachProjectMedia(
+    projectId: string,
+    input: ProjectMediaAttachRequest,
+  ): Promise<Record<string, unknown>>;
+  detachProjectMedia(projectId: string, mediaAssetId: string, role: string): Promise<boolean>;
+  listResumeVersions(): Promise<Array<Record<string, unknown>>>;
+  activateResumeVersion(input: {
+    mediaAssetId: string;
+    versionLabel: string;
+    actorAdminId: string;
+  }): Promise<Record<string, unknown>>;
+  listExpiredMediaIntents(limit: number): Promise<Array<Record<string, unknown>>>;
 
   // Webhooks & Outbox Worker
   recordWebhookEventIfNew(input: {

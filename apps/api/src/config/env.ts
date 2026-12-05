@@ -31,6 +31,14 @@ const envSchema = z.object({
   REVALIDATE_HMAC_SECRET: z.string().optional().default(''),
   TURNSTILE_SECRET_KEY: z.string().optional().default(''),
 
+  R2_ACCOUNT_ID: z.string().optional().default(''),
+  R2_ACCESS_KEY_ID: z.string().optional().default(''),
+  R2_SECRET_ACCESS_KEY: z.string().optional().default(''),
+  R2_PUBLIC_BUCKET: z.string().default('portfolio-public'),
+  R2_PRIVATE_BUCKET: z.string().default('portfolio-private'),
+  R2_PUBLIC_BASE_URL: z.string().default('https://media.chandraprakash.me'),
+  R2_PRESIGN_TTL_SECONDS: z.coerce.number().int().min(60).max(300).default(180),
+
   OTP_TTL_SECONDS: z.coerce.number().int().min(60).max(900).default(300),
   OTP_MAX_ATTEMPTS: z.coerce.number().int().min(3).max(10).default(5),
   OTP_RESEND_COOLDOWN_SECONDS: z.coerce.number().int().min(15).max(300).default(45),

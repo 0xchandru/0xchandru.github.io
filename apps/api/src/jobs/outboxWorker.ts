@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type { Logger } from 'pino';
 import type { ApiEnv } from '../config/env.js';
 import type { EmailProvider } from '../integrations/emailProvider.js';
+import type { StorageProvider } from '../integrations/r2Storage.js';
 import type { OutboxEventRecord, PortfolioStore } from '../repositories/portfolioStore.js';
 import { hmacSha256Hex } from '../security/crypto.js';
 
@@ -15,6 +16,7 @@ export class OutboxWorker {
   private readonly env: ApiEnv;
   private readonly store: PortfolioStore;
   private readonly emailProvider: EmailProvider;
+  private readonly storage: StorageProvider | null;
   private readonly logger: Logger;
   private readonly workerId: string;
 
@@ -22,14 +24,33 @@ export class OutboxWorker {
     env: ApiEnv;
     store: PortfolioStore;
     emailProvider: EmailProvider;
+    storage?: StorageProvider;
     logger: Logger;
     workerId?: string;
   }) {
     this.env = deps.env;
     this.store = deps.store;
     this.emailProvider = deps.emailProvider;
+    this.storage = deps.storage ?? null;
     this.logger = deps.logger;
     this.workerId = deps.workerId ?? `worker-${crypto.randomUUID().slice(0, 8)}`;
+  }
+
+  async cleanupExpiredMediaIntents(limit = 20): Promise<number> {
+    const expired = await this.store.listExpiredMediaIntents(limit);
+    for (const intent of expired) {
+      if (intent.isMultipart && intent.r2UploadId && this.storage?.isConfigured()) {
+        await this.storage
+          .abortMultipartUpload({
+            scope: intent.bucketScope as 'public' | 'private',
+            objectKey: String(intent.objectKey),
+            uploadId: String(intent.r2UploadId),
+          })
+          .catch(() => {});
+      }
+      await this.store.updateMediaUploadIntentStatus(String(intent.id), 'expired');
+    }
+    return expired.length;
   }
 
   async runBatch(limit = 10): Promise<number> {
@@ -72,6 +93,21 @@ export class OutboxWorker {
       }
       case 'webhook.resend.process': {
         this.logger.info({ aggregateId: event.aggregateId }, 'Processed Resend webhook event');
+        return;
+      }
+      case 'media.object.delete': {
+        if (!this.storage?.isConfigured()) {
+          this.logger.info(
+            { outboxId: event.id },
+            'Storage not configured; skipping R2 object delete',
+          );
+          return;
+        }
+        const scope = event.payload.bucketScope === 'private' ? 'private' : 'public';
+        const objectKey = String(event.payload.objectKey || '');
+        if (objectKey) {
+          await this.storage.deleteObject({ scope, objectKey });
+        }
         return;
       }
       default: {

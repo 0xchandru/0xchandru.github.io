@@ -14,6 +14,7 @@ import {
   adminSkillUpdateSchema,
   adminSocialLinksReorderSchema,
   adminSocialLinkUpdateSchema,
+  projectMediaAttachSchema,
   uuidSchema,
   type AdminCertificationCreate,
   type AdminCertificationUpdate,
@@ -27,6 +28,7 @@ import {
   type AdminSkillUpdate,
   type AdminSocialLinksReorder,
   type AdminSocialLinkUpdate,
+  type ProjectMediaAttachRequest,
 } from '@portfolio/shared';
 import { z } from 'zod';
 import {
@@ -38,10 +40,13 @@ import { validateBody, validateParams } from '../../middleware/validate.js';
 import { ConflictError, NotFoundError } from '../../observability/errors.js';
 import type { PortfolioStore } from '../../repositories/portfolioStore.js';
 import type { ApiEnv } from '../../config/env.js';
+import type { StorageProvider } from '../../integrations/r2Storage.js';
+import { createMediaAdminRoutes } from './media.routes.js';
 
 export function createAdminRouter(deps: {
   env: ApiEnv;
   store: PortfolioStore;
+  storage: StorageProvider;
   authMiddleware: ReturnType<typeof createAuthMiddleware>;
 }) {
   const router = Router();
@@ -282,6 +287,73 @@ export function createAdminRouter(deps: {
       });
       res.status(200).json({ data: published });
     },
+  );
+
+  router.get(
+    '/projects/:id/media',
+    validateParams(z.object({ id: uuidSchema })),
+    async (_req: Request, res: Response) => {
+      const { id } = res.locals.validatedParams as { id: string };
+      const items = await deps.store.listProjectMedia(id);
+      res.status(200).json({ data: { items } });
+    },
+  );
+
+  router.post(
+    '/projects/:id/media',
+    validateParams(z.object({ id: uuidSchema })),
+    validateBody(projectMediaAttachSchema),
+    async (_req: Request, res: Response) => {
+      const ctx = res.locals.adminContext as AuthenticatedAdminContext;
+      const { id } = res.locals.validatedParams as { id: string };
+      const body = res.locals.validatedBody as ProjectMediaAttachRequest;
+      const link = await deps.store.attachProjectMedia(id, body);
+      await deps.store.appendAuditLog({
+        actorAdminId: ctx.adminId,
+        sessionId: ctx.sessionId,
+        action: 'admin.project_media.attached',
+        targetType: 'project_media',
+        targetId: String(link.id),
+        result: 'success',
+        requestId: (res.locals.requestId as string) ?? null,
+      });
+      res.status(201).json({ data: { projectMedia: link } });
+    },
+  );
+
+  router.delete(
+    '/projects/:id/media/:mediaAssetId',
+    validateParams(z.object({ id: uuidSchema, mediaAssetId: uuidSchema })),
+    async (req: Request, res: Response) => {
+      const ctx = res.locals.adminContext as AuthenticatedAdminContext;
+      const { id, mediaAssetId } = res.locals.validatedParams as {
+        id: string;
+        mediaAssetId: string;
+      };
+      const role = typeof req.query.role === 'string' && req.query.role ? req.query.role : 'cover';
+      const deleted = await deps.store.detachProjectMedia(id, mediaAssetId, role);
+      if (!deleted) {
+        throw new NotFoundError('PROJECT_MEDIA_NOT_FOUND', 'Project media link not found');
+      }
+      await deps.store.appendAuditLog({
+        actorAdminId: ctx.adminId,
+        sessionId: ctx.sessionId,
+        action: 'admin.project_media.detached',
+        targetType: 'project_media',
+        targetId: mediaAssetId,
+        result: 'success',
+        requestId: (res.locals.requestId as string) ?? null,
+      });
+      res.status(200).json({ data: { detached: true } });
+    },
+  );
+
+  router.use(
+    createMediaAdminRoutes({
+      env: deps.env,
+      store: deps.store,
+      storage: deps.storage,
+    }),
   );
 
   // Experience CMS
