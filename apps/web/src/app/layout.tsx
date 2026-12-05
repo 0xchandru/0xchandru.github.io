@@ -12,6 +12,8 @@ const inter = Inter({
   display: 'swap',
 });
 
+const bingVerification = (process.env.NEXT_PUBLIC_BING_SITE_VERIFICATION || '').trim();
+
 export const viewport: Viewport = {
   themeColor: '#0b0b0b',
 };
@@ -24,6 +26,15 @@ export const metadata: Metadata = {
   alternates: {
     canonical: '/',
   },
+  ...(bingVerification
+    ? {
+        verification: {
+          other: {
+            'msvalidate.01': bingVerification,
+          },
+        },
+      }
+    : {}),
   icons: {
     icon: [
       { url: '/favicon.ico', sizes: 'any' },
