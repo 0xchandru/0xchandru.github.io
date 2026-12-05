@@ -1,0 +1,39 @@
+{
+  "name": "devhq-portfolio",
+  "version": "1.0.0",
+  "private": true,
+  "description": "DevHQ Personal Portfolio Website by Aakarsh Bibhaw - Featuring 3D WebGL Starfield, GSAP Animations, and Serverless Email API",
+  "main": "index.html",
+  "scripts": {
+    "dev": "vercel dev",
+    "serve": "npx http-server -p 3000",
+    "validate": "node -c script.js && node -c api/submit.js",
+    "test": "npm run validate"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/arshbibhaw/DevHQ-Personal-Portfolio-Website.git"
+  },
+  "keywords": [
+    "portfolio",
+    "threejs",
+    "webgl",
+    "gsap",
+    "developer-portfolio",
+    "aakarsh-bibhaw",
+    "fastapi",
+    "react",
+    "resend-api",
+    "vercel-serverless"
+  ],
+  "author": "Aakarsh Bibhaw <cse.arsh@gmail.com> (https://aakarsh-devhq.vercel.app/)",
+  "license": "UNLICENSED",
+  "bugs": {
+    "url": "https://github.com/arshbibhaw/DevHQ-Personal-Portfolio-Website/issues"
+  },
+  "homepage": "https://github.com/arshbibhaw/DevHQ-Personal-Portfolio-Website#readme",
+  "dependencies": {
+    "@vercel/analytics": "^2.0.1",
+    "@vercel/speed-insights": "^2.0.0"
+  }
+}

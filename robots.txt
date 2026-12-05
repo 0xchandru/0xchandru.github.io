@@ -1,0 +1,28 @@
+# Allow search engines and modern AI search crawlers (SEO & GEO)
+User-agent: *
+Allow: /
+
+User-agent: Googlebot
+Allow: /
+
+User-agent: Bingbot
+Allow: /
+
+User-agent: GPTBot
+Allow: /
+
+User-agent: PerplexityBot
+Allow: /
+
+User-agent: ClaudeBot
+Allow: /
+
+User-agent: Google-Extended
+Allow: /
+
+User-agent: Applebot
+Allow: /
+
+# Canonical Sitemaps & Machine-Readable Knowledge
+Sitemap: https://aakarsh-devhq.vercel.app/sitemap.xml
+# LLM Context Standard: https://aakarsh-devhq.vercel.app/llms.txt

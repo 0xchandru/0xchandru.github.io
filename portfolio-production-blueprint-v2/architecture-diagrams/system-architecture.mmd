@@ -1,0 +1,17 @@
+flowchart TB
+  visitor[Public visitor] --> web[apps/web<br/>Next.js]
+  owner[Chandraprakash<br/>single Super Admin] --> admin[apps/admin<br/>React + Vite]
+  web -->|public versioned API| api[apps/api<br/>Express modular monolith]
+  admin -->|same-site API cookie + CSRF| api
+  api -->|public reads / privileged writes| db[(Supabase PostgreSQL)]
+  api --> auth[Supabase Auth<br/>password verification]
+  api --> resend[Resend<br/>OTP + portfolio email]
+  api --> r2pub[(R2 public bucket)]
+  api --> r2priv[(R2 private bucket)]
+  api --> outbox[(Transactional outbox)]
+  outbox --> worker[apps/api worker]
+  worker --> resend
+  worker --> web
+  admin -. optional later .-> gmail[Gmail API / OAuth]
+  web --> cdn[media.chandraprakash.me]
+  r2pub --> cdn

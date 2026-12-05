@@ -1,0 +1,20 @@
+sequenceDiagram
+  participant A as Admin SPA
+  participant API as Express API
+  participant S as Supabase Auth
+  participant R as Resend
+  participant DB as Supabase DB
+  A->>API: POST credentials
+  API->>DB: Check single-admin allowlist / rate limit
+  API->>S: Verify password with server-side client
+  S-->>API: Verified identity
+  API->>DB: Create pending OTP challenge (HMAC only)
+  API->>R: Send one-time code
+  R-->>A: Email reaches verified admin mailbox
+  A->>API: Submit code + pending challenge
+  API->>DB: Atomic verify, consume challenge
+  API->>DB: Create hashed opaque application session
+  API-->>A: Set Secure HttpOnly host-only session cookie
+  A->>API: Authenticated request + CSRF token
+  API->>DB: Validate session + allowlist + action scope
+  API-->>A: Protected response
