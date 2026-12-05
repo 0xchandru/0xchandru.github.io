@@ -83,6 +83,7 @@ export function ProjectsSection({ projects }: ProjectsSectionProps) {
                 </div>
                 <div className="mockup-img-container">
                   {project.coverImageUrl ? (
+                    // eslint-disable-next-line @next/next/no-img-element -- Dynamic R2/external project covers
                     <img
                       src={project.coverImageUrl}
                       alt={project.coverImageAlt || `${project.title} preview`}

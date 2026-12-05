@@ -50,6 +50,7 @@ export function ProfilesSection({ fullName, handle, socialLinks }: ProfilesSecti
 
       <div className="profile-header">
         <div className="profile-img-main">
+          {/* eslint-disable-next-line @next/next/no-img-element -- Preserves exact legacy circular crop */}
           <img
             src="/images/profile.webp"
             alt={fullName}

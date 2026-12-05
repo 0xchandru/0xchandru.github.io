@@ -148,7 +148,11 @@ describe('API Phase 3 Security, Auth/OTP, CMS, Outbox & Webhook Integration', ()
 
   afterAll(async () => {
     await store?.close();
-    runPsql(['-d', 'postgres', '-c', `DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE);`]);
+    try {
+      runPsql(['-d', 'postgres', '-c', `DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE);`]);
+    } catch {
+      // Ignore teardown cleanup errors if Postgres setup failed
+    }
   });
 
   it('denies anonymous and password-only bearer access to admin routes', async () => {

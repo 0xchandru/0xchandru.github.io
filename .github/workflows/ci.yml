@@ -13,6 +13,19 @@ jobs:
   quality:
     name: Format, Lint, Typecheck, Test, Build, Secret Scan
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_HOST_AUTH_METHOD: trust
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd pg_isready
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 5
     steps:
       - uses: actions/checkout@v4
 
@@ -39,6 +52,9 @@ jobs:
 
       - name: Typecheck
         run: pnpm typecheck
+
+      - name: Install PostgreSQL client for API integration tests
+        run: sudo apt-get update && sudo apt-get install -y postgresql-client
 
       - name: Unit and integration tests
         run: pnpm test

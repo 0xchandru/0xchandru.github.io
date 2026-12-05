@@ -239,8 +239,12 @@ describe('API Phase 6 R2 Media Pipeline & Reference Protection', () => {
   }, 30_000);
 
   afterAll(async () => {
-    await store.close();
-    runPsql(['-d', 'postgres', '-c', `DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE);`]);
+    await store?.close();
+    try {
+      runPsql(['-d', 'postgres', '-c', `DROP DATABASE IF EXISTS ${TEST_DB} WITH (FORCE);`]);
+    } catch {
+      // Ignore teardown cleanup errors if Postgres setup failed
+    }
   });
 
   it('rejects disallowed MIME types, oversized payloads, and detects magic bytes accurately', async () => {
