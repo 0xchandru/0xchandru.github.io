@@ -1,4 +1,5 @@
 import { createContext, useCallback, useContext, useState, type ReactNode } from 'react';
+import { CloseIcon } from './Icons.js';
 
 export interface ToastItem {
   id: string;
@@ -40,29 +41,41 @@ export function ToastProvider({ children }: { children: ReactNode }) {
         {toasts.map((toast) => {
           const borderTone =
             toast.tone === 'error'
-              ? 'border-rose-500/40'
+              ? 'border-rose-500/45'
               : toast.tone === 'success'
-                ? 'border-emerald-500/40'
-                : 'border-sky-500/40';
+                ? 'border-emerald-500/45'
+                : 'border-blue-500/45';
+          const dotTone =
+            toast.tone === 'error'
+              ? 'bg-rose-500'
+              : toast.tone === 'success'
+                ? 'bg-emerald-500'
+                : 'bg-blue-500';
           return (
             <div
               key={toast.id}
               role="status"
-              className={`admin-overlay pointer-events-auto flex items-start justify-between gap-3 rounded-lg border p-3 shadow-lg ${borderTone}`}
+              className={`admin-overlay pointer-events-auto flex items-start justify-between gap-3 rounded-xl border p-3.5 shadow-xl ${borderTone}`}
             >
-              <div className="min-w-0">
-                <p className="text-sm font-medium">{toast.title}</p>
-                {toast.detail ? (
-                  <p className="mt-0.5 text-xs text-[var(--text-secondary)]">{toast.detail}</p>
-                ) : null}
+              <div className="flex min-w-0 items-start gap-2.5">
+                <span
+                  className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${dotTone}`}
+                  aria-hidden="true"
+                />
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-[var(--text-primary)]">{toast.title}</p>
+                  {toast.detail ? (
+                    <p className="mt-0.5 text-xs text-[var(--text-secondary)]">{toast.detail}</p>
+                  ) : null}
+                </div>
               </div>
               <button
                 type="button"
                 onClick={() => dismiss(toast.id)}
-                className="rounded p-1 text-xs text-[var(--text-muted)] hover:text-[var(--text-primary)]"
+                className="rounded-lg p-1 text-[var(--text-muted)] transition hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]"
                 aria-label="Dismiss notification"
               >
-                ×
+                <CloseIcon className="h-3.5 w-3.5" />
               </button>
             </div>
           );

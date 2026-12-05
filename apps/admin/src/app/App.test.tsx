@@ -185,11 +185,22 @@ describe('Admin Phase 5 Auth Gate & Connected CMS', () => {
       expect(screen.getByText(/Public Pill Active/i)).toBeTruthy();
     });
 
-    // Navigate to Media Library and verify honest unconfigured R2 notice
+    // Verify instant Light / Dark theme toggle button updates data-theme
+    const themeToggle = screen.getByRole('button', { name: /Switch to (light|dark) mode/i });
+    const initialTheme = document.documentElement.dataset.theme;
+    fireEvent.click(themeToggle);
+    expect(document.documentElement.dataset.theme).not.toBe(initialTheme);
+
+    // Navigate to Media Library and verify honest unconfigured R2 notice + FormSheet drawer
     fireEvent.click(screen.getAllByRole('link', { name: /Media Library/i })[0]!);
     await waitFor(() => {
       expect(screen.getByText(/Cloudflare R2 credentials not configured/i)).toBeTruthy();
     });
     expect(screen.getByText(/R2 Disabled/i)).toBeTruthy();
+
+    fireEvent.click(screen.getAllByRole('button', { name: /Upload Media/i })[0]!);
+    await waitFor(() => {
+      expect(screen.getByRole('dialog', { name: /Upload Media to R2/i })).toBeTruthy();
+    });
   });
 });

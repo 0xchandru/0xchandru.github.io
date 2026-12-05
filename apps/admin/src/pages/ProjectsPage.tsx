@@ -5,15 +5,27 @@ import {
   Badge,
   Button,
   Card,
+  FormSheet,
   SafeMarkdownPreview,
   StatePanel,
+  ToggleSwitch,
 } from '../components/ui/Primitives.js';
+import {
+  ChevronDownIcon,
+  ChevronUpIcon,
+  ImageIcon,
+  PlusIcon,
+  SearchIcon,
+  TrashIcon,
+} from '../components/ui/Icons.js';
 import { useToast } from '../components/ui/ToastProvider.js';
 
 export function ProjectsPage() {
   const qc = useQueryClient();
   const { pushToast } = useToast();
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [mobileEditorOpen, setMobileEditorOpen] = useState(false);
+  const [mediaPickerOpen, setMediaPickerOpen] = useState(false);
   const [search, setSearch] = useState('');
   const [previewMode, setPreviewMode] = useState(false);
 
@@ -65,6 +77,7 @@ export function ProjectsPage() {
       }),
     onSuccess: async () => {
       await qc.invalidateQueries({ queryKey: ['admin', 'projects', 'media', selectedId] });
+      setMediaPickerOpen(false);
       pushToast({ tone: 'success', title: 'Cover media attached' });
     },
     onError: (err) => pushToast({ tone: 'error', title: 'Attach failed', detail: err.message }),
@@ -140,6 +153,7 @@ export function ProjectsPage() {
     onSuccess: async (res) => {
       await invalidate();
       setSelectedId(res.project.id);
+      setMobileEditorOpen(true);
       pushToast({ tone: 'success', title: 'Draft project created' });
     },
     onError: (err) => {
@@ -252,6 +266,314 @@ export function ProjectsPage() {
     reorderMutation.mutate(copy.map((item, idx) => ({ id: item.id, sortOrder: idx })));
   };
 
+  const renderEditorForm = (form: AdminProjectRecord) => (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center rounded-xl bg-[var(--bg-muted)] p-1 text-xs">
+          <button
+            type="button"
+            onClick={() => setPreviewMode(false)}
+            className={`rounded-lg px-2.5 py-1 font-medium transition ${
+              !previewMode
+                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                : 'text-[var(--text-secondary)]'
+            }`}
+          >
+            Edit Fields
+          </button>
+          <button
+            type="button"
+            onClick={() => setPreviewMode(true)}
+            className={`rounded-lg px-2.5 py-1 font-medium transition ${
+              previewMode
+                ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                : 'text-[var(--text-secondary)]'
+            }`}
+          >
+            Preview Markdown
+          </button>
+        </div>
+
+        <div className="flex flex-wrap gap-2">
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={duplicateMutation.isPending}
+            onClick={() => duplicateMutation.mutate(form.id)}
+          >
+            Duplicate
+          </Button>
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={saveMutation.isPending}
+            onClick={() => saveMutation.mutate(form)}
+          >
+            {saveMutation.isPending ? 'Saving...' : 'Save Draft'}
+          </Button>
+          <Button
+            size="sm"
+            variant="primary"
+            disabled={publishMutation.isPending}
+            onClick={() => publishMutation.mutate(form.id)}
+          >
+            {publishMutation.isPending ? 'Publishing...' : 'Publish'}
+          </Button>
+        </div>
+      </div>
+
+      {previewMode ? (
+        <div className="admin-muted space-y-4 rounded-xl p-5">
+          <h3 className="text-lg font-semibold text-[var(--text-primary)]">{form.title}</h3>
+          <p className="text-sm text-[var(--text-secondary)]">{form.summary}</p>
+          <SafeMarkdownPreview
+            markdown={[
+              form.problemMd && `## Problem\n${form.problemMd}`,
+              form.solutionMd && `## Solution\n${form.solutionMd}`,
+              form.architectureMd && `## Architecture\n${form.architectureMd}`,
+              form.securityMd && `## Security\n${form.securityMd}`,
+              form.caseStudyMd,
+            ]
+              .filter(Boolean)
+              .join('\n\n')}
+          />
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              Title
+            </label>
+            <input
+              className="admin-input"
+              value={form.title}
+              onChange={(e) => setDraftForm({ ...form, title: e.target.value })}
+            />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              Slug
+            </label>
+            <input
+              className="admin-input font-mono"
+              value={form.slug}
+              onChange={(e) => setDraftForm({ ...form, slug: e.target.value })}
+            />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              Category
+            </label>
+            <input
+              className="admin-input"
+              value={form.category}
+              onChange={(e) => setDraftForm({ ...form, category: e.target.value })}
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+                Project Status
+              </label>
+              <select
+                className="admin-input"
+                value={form.status}
+                onChange={(e) =>
+                  setDraftForm({
+                    ...form,
+                    status: e.target.value as AdminProjectRecord['status'],
+                  })
+                }
+              >
+                <option value="completed">completed</option>
+                <option value="ongoing">ongoing</option>
+                <option value="lab">lab</option>
+              </select>
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+                Editorial
+              </label>
+              <select
+                className="admin-input"
+                value={form.editorialState}
+                onChange={(e) =>
+                  setDraftForm({
+                    ...form,
+                    editorialState: e.target.value as AdminProjectRecord['editorialState'],
+                  })
+                }
+              >
+                <option value="draft">draft</option>
+                <option value="review">review</option>
+                <option value="published">published</option>
+                <option value="archived">archived</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="sm:col-span-2">
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              Summary
+            </label>
+            <textarea
+              rows={2}
+              className="admin-input"
+              value={form.summary}
+              onChange={(e) => setDraftForm({ ...form, summary: e.target.value })}
+            />
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              GitHub URL
+            </label>
+            <input
+              className="admin-input font-mono"
+              value={form.githubUrl ?? ''}
+              onChange={(e) => setDraftForm({ ...form, githubUrl: e.target.value })}
+            />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              Live URL
+            </label>
+            <input
+              className="admin-input font-mono"
+              value={form.liveUrl ?? ''}
+              onChange={(e) => setDraftForm({ ...form, liveUrl: e.target.value })}
+            />
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              Tech Stack (comma separated)
+            </label>
+            <input
+              className="admin-input"
+              value={form.techStack.join(', ')}
+              onChange={(e) =>
+                setDraftForm({
+                  ...form,
+                  techStack: e.target.value
+                    .split(',')
+                    .map((s) => s.trim())
+                    .filter(Boolean),
+                })
+              }
+            />
+          </div>
+
+          <div className="flex items-end pb-1">
+            <ToggleSwitch
+              id="project-featured-chk"
+              checked={form.featured}
+              onChange={(featured) => setDraftForm({ ...form, featured })}
+              label="Feature in Showcase"
+            />
+          </div>
+
+          <div className="sm:col-span-2">
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              Case Study Markdown
+            </label>
+            <textarea
+              rows={5}
+              className="admin-input font-mono text-xs"
+              value={form.caseStudyMd ?? ''}
+              onChange={(e) => setDraftForm({ ...form, caseStudyMd: e.target.value })}
+            />
+          </div>
+        </div>
+      )}
+
+      {/* Cover media block */}
+      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+              Project Cover Media (Cloudflare R2)
+            </h3>
+            <p className="mt-0.5 text-[11px] text-[var(--text-muted)]">
+              Only verified public assets marked ready can be attached.
+            </p>
+          </div>
+          <Button size="sm" variant="secondary" onClick={() => setMediaPickerOpen(true)}>
+            <ImageIcon className="h-3.5 w-3.5" />
+            <span>Select R2 Media</span>
+          </Button>
+        </div>
+
+        {projectMediaQuery.data?.items.length ? (
+          <ul className="mt-3 space-y-2 text-xs">
+            {projectMediaQuery.data.items.map((pm) => (
+              <li
+                key={pm.id}
+                className="admin-surface flex items-center justify-between gap-2 rounded-lg p-2.5"
+              >
+                <div className="min-w-0">
+                  <span className="font-mono font-semibold uppercase text-[var(--accent)]">
+                    {pm.role}
+                  </span>{' '}
+                  · <span className="truncate font-medium">{pm.displayFilename}</span>
+                </div>
+                <Button
+                  size="sm"
+                  variant="danger"
+                  disabled={detachCoverMutation.isPending}
+                  onClick={() =>
+                    detachCoverMutation.mutate({
+                      projectId: form.id,
+                      mediaAssetId: pm.mediaAssetId,
+                    })
+                  }
+                >
+                  <TrashIcon className="h-3.5 w-3.5" />
+                  <span>Detach</span>
+                </Button>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-3 text-xs text-[var(--text-muted)]">No media attached yet.</p>
+        )}
+      </div>
+
+      {/* Revisions block */}
+      <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-4">
+        <h3 className="text-xs font-semibold uppercase tracking-wider text-[var(--text-secondary)]">
+          Revision History
+        </h3>
+        {revisionsQuery.isLoading ? (
+          <p className="mt-2 text-xs text-[var(--text-muted)]">Loading revisions...</p>
+        ) : revisionsQuery.data?.items.length ? (
+          <ul className="mt-3 space-y-2 text-xs">
+            {revisionsQuery.data.items.map((rev) => (
+              <li
+                key={rev.id}
+                className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2 last:border-b-0 last:pb-0"
+              >
+                <div>
+                  <span className="font-mono font-semibold">v{rev.version}</span>{' '}
+                  <span className="text-[var(--text-secondary)]">
+                    {rev.changeSummary || rev.editorialState}
+                  </span>
+                </div>
+                <span className="font-mono text-[var(--text-muted)]">
+                  {new Date(rev.createdAt).toLocaleString()}
+                </span>
+              </li>
+            ))}
+          </ul>
+        ) : (
+          <p className="mt-2 text-xs text-[var(--text-muted)]">
+            No published revisions recorded yet.
+          </p>
+        )}
+      </div>
+    </div>
+  );
+
   return (
     <div className="grid grid-cols-1 gap-6 xl:grid-cols-12">
       <div className="xl:col-span-5">
@@ -265,18 +587,22 @@ export function ProjectsPage() {
               disabled={createMutation.isPending}
               onClick={() => createMutation.mutate()}
             >
-              + New Draft
+              <PlusIcon className="h-3.5 w-3.5" />
+              <span>New Draft</span>
             </Button>
           }
         >
-          <input
-            type="search"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Filter by title or slug..."
-            className="admin-input mb-4"
-            aria-label="Filter projects"
-          />
+          <div className="relative mb-4">
+            <SearchIcon className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
+            <input
+              type="search"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Filter by title or slug..."
+              className="admin-input pl-9"
+              aria-label="Filter projects"
+            />
+          </div>
 
           {projects.length === 0 ? (
             <StatePanel kind="empty" title="No matching projects" />
@@ -287,42 +613,46 @@ export function ProjectsPage() {
                 return (
                   <li
                     key={project.id}
-                    className={`rounded-lg border p-3 transition ${
+                    className={`rounded-xl border p-3.5 transition ${
                       active
                         ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
-                        : 'border-[var(--border-subtle)] hover:border-[var(--border-strong)]'
+                        : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] hover:border-[var(--border-strong)]'
                     }`}
                   >
                     <div className="flex items-start justify-between gap-2">
                       <button
                         type="button"
-                        onClick={() => setSelectedId(project.id)}
+                        onClick={() => {
+                          setSelectedId(project.id);
+                          setMobileEditorOpen(true);
+                        }}
                         className="min-w-0 flex-1 text-left"
                       >
-                        <p className="truncate text-sm font-medium">{project.title}</p>
-                        <p className="truncate font-mono text-xs text-[var(--text-muted)]">
+                        <p className="truncate text-sm font-semibold text-[var(--text-primary)]">
+                          {project.title}
+                        </p>
+                        <p className="mt-0.5 truncate font-mono text-xs text-[var(--text-muted)]">
                           /{project.slug} · v{project.version}
                         </p>
                       </button>
 
-                      <div className="flex shrink-0 items-center gap-1">
-                        <Badge
-                          tone={
-                            project.editorialState === 'published'
-                              ? 'success'
-                              : project.editorialState === 'review'
-                                ? 'info'
-                                : 'warning'
-                          }
-                        >
-                          {project.editorialState}
-                        </Badge>
-                      </div>
+                      <Badge
+                        dot
+                        tone={
+                          project.editorialState === 'published'
+                            ? 'success'
+                            : project.editorialState === 'review'
+                              ? 'info'
+                              : 'warning'
+                        }
+                      >
+                        {project.editorialState}
+                      </Badge>
                     </div>
 
-                    <div className="mt-2 flex items-center justify-between text-xs text-[var(--text-muted)]">
-                      <span>{project.status}</span>
-                      <div className="flex gap-1">
+                    <div className="mt-2.5 flex items-center justify-between text-xs text-[var(--text-muted)]">
+                      <span className="capitalize">{project.status}</span>
+                      <div className="flex items-center gap-1">
                         <Button
                           size="sm"
                           variant="ghost"
@@ -330,7 +660,7 @@ export function ProjectsPage() {
                           onClick={() => moveProject(idx, -1)}
                           aria-label={`Move ${project.title} up`}
                         >
-                          ↑
+                          <ChevronUpIcon className="h-3.5 w-3.5" />
                         </Button>
                         <Button
                           size="sm"
@@ -339,7 +669,7 @@ export function ProjectsPage() {
                           onClick={() => moveProject(idx, 1)}
                           aria-label={`Move ${project.title} down`}
                         >
-                          ↓
+                          <ChevronDownIcon className="h-3.5 w-3.5" />
                         </Button>
                       </div>
                     </div>
@@ -351,295 +681,96 @@ export function ProjectsPage() {
         </Card>
       </div>
 
-      <div className="xl:col-span-7">
+      {/* Desktop project editor pane */}
+      <div className="hidden xl:col-span-7 xl:block">
         {!selectedId || !draftForm ? (
           <StatePanel
             kind="empty"
             title="Select a project to edit"
-            message="Choose a project from the list to inspect Markdown fields, publish state, or revision history."
+            message="Choose a project from the list to inspect Markdown fields, publish state, cover media, or revision history."
           />
         ) : (
-          <div className="space-y-6">
-            <Card
-              title={`Editing: ${draftForm.title}`}
-              description={`Optimistic version ${draftForm.version} · Changing a published slug automatically creates a redirect record.`}
-              actions={
-                <>
-                  <Button size="sm" variant="secondary" onClick={() => setPreviewMode((p) => !p)}>
-                    {previewMode ? 'Edit Fields' : 'Preview Markdown'}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={duplicateMutation.isPending}
-                    onClick={() => duplicateMutation.mutate(draftForm.id)}
-                  >
-                    Duplicate
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    disabled={saveMutation.isPending}
-                    onClick={() => saveMutation.mutate(draftForm)}
-                  >
-                    {saveMutation.isPending ? 'Saving...' : 'Save Draft'}
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="primary"
-                    disabled={publishMutation.isPending}
-                    onClick={() => publishMutation.mutate(draftForm.id)}
-                  >
-                    {publishMutation.isPending ? 'Publishing...' : 'Publish'}
-                  </Button>
-                </>
-              }
-            >
-              {previewMode ? (
-                <div className="space-y-4">
-                  <h3 className="text-lg font-semibold">{draftForm.title}</h3>
-                  <p className="text-sm text-[var(--text-secondary)]">{draftForm.summary}</p>
-                  <SafeMarkdownPreview
-                    markdown={[
-                      draftForm.problemMd && `## Problem\n${draftForm.problemMd}`,
-                      draftForm.solutionMd && `## Solution\n${draftForm.solutionMd}`,
-                      draftForm.architectureMd && `## Architecture\n${draftForm.architectureMd}`,
-                      draftForm.securityMd && `## Security\n${draftForm.securityMd}`,
-                      draftForm.caseStudyMd,
-                    ]
-                      .filter(Boolean)
-                      .join('\n\n')}
-                  />
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-xs font-medium">Title</label>
-                    <input
-                      className="admin-input"
-                      value={draftForm.title}
-                      onChange={(e) => setDraftForm({ ...draftForm, title: e.target.value })}
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium">Slug</label>
-                    <input
-                      className="admin-input font-mono"
-                      value={draftForm.slug}
-                      onChange={(e) => setDraftForm({ ...draftForm, slug: e.target.value })}
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium">Category</label>
-                    <input
-                      className="admin-input"
-                      value={draftForm.category}
-                      onChange={(e) => setDraftForm({ ...draftForm, category: e.target.value })}
-                    />
-                  </div>
-                  <div className="grid grid-cols-2 gap-2">
-                    <div>
-                      <label className="mb-1 block text-xs font-medium">Project Status</label>
-                      <select
-                        className="admin-input"
-                        value={draftForm.status}
-                        onChange={(e) =>
-                          setDraftForm({
-                            ...draftForm,
-                            status: e.target.value as AdminProjectRecord['status'],
-                          })
-                        }
-                      >
-                        <option value="completed">completed</option>
-                        <option value="ongoing">ongoing</option>
-                        <option value="lab">lab</option>
-                      </select>
-                    </div>
-                    <div>
-                      <label className="mb-1 block text-xs font-medium">Editorial</label>
-                      <select
-                        className="admin-input"
-                        value={draftForm.editorialState}
-                        onChange={(e) =>
-                          setDraftForm({
-                            ...draftForm,
-                            editorialState: e.target.value as AdminProjectRecord['editorialState'],
-                          })
-                        }
-                      >
-                        <option value="draft">draft</option>
-                        <option value="review">review</option>
-                        <option value="published">published</option>
-                        <option value="archived">archived</option>
-                      </select>
-                    </div>
-                  </div>
-
-                  <div className="sm:col-span-2">
-                    <label className="mb-1 block text-xs font-medium">Summary</label>
-                    <textarea
-                      rows={2}
-                      className="admin-input"
-                      value={draftForm.summary}
-                      onChange={(e) => setDraftForm({ ...draftForm, summary: e.target.value })}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block text-xs font-medium">GitHub URL</label>
-                    <input
-                      className="admin-input font-mono"
-                      value={draftForm.githubUrl ?? ''}
-                      onChange={(e) => setDraftForm({ ...draftForm, githubUrl: e.target.value })}
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-medium">Live URL</label>
-                    <input
-                      className="admin-input font-mono"
-                      value={draftForm.liveUrl ?? ''}
-                      onChange={(e) => setDraftForm({ ...draftForm, liveUrl: e.target.value })}
-                    />
-                  </div>
-
-                  <div>
-                    <label className="mb-1 block text-xs font-medium">
-                      Tech Stack (comma separated)
-                    </label>
-                    <input
-                      className="admin-input"
-                      value={draftForm.techStack.join(', ')}
-                      onChange={(e) =>
-                        setDraftForm({
-                          ...draftForm,
-                          techStack: e.target.value
-                            .split(',')
-                            .map((s) => s.trim())
-                            .filter(Boolean),
-                        })
-                      }
-                    />
-                  </div>
-                  <div className="flex items-center gap-2 pt-5">
-                    <input
-                      id="project-featured-chk"
-                      type="checkbox"
-                      checked={draftForm.featured}
-                      onChange={(e) => setDraftForm({ ...draftForm, featured: e.target.checked })}
-                    />
-                    <label htmlFor="project-featured-chk" className="text-xs font-medium">
-                      Feature in Showcase
-                    </label>
-                  </div>
-
-                  <div className="sm:col-span-2">
-                    <label className="mb-1 block text-xs font-medium">Case Study Markdown</label>
-                    <textarea
-                      rows={5}
-                      className="admin-input font-mono text-xs"
-                      value={draftForm.caseStudyMd ?? ''}
-                      onChange={(e) => setDraftForm({ ...draftForm, caseStudyMd: e.target.value })}
-                    />
-                  </div>
-                </div>
-              )}
-            </Card>
-
-            <Card
-              title="Project Media Picker (Ready Public Assets)"
-              description="Only verified public assets marked ready appear here. Referenced assets cannot be deleted until detached."
-            >
-              <div className="space-y-3 text-xs">
-                {projectMediaQuery.data?.items.length ? (
-                  <ul className="space-y-2">
-                    {projectMediaQuery.data.items.map((pm) => (
-                      <li
-                        key={pm.id}
-                        className="flex items-center justify-between rounded-lg border border-[var(--border-subtle)] p-2"
-                      >
-                        <div>
-                          <span className="font-mono font-medium uppercase">{pm.role}</span> ·{' '}
-                          <span>{pm.displayFilename}</span>
-                        </div>
-                        <Button
-                          size="sm"
-                          variant="danger"
-                          disabled={detachCoverMutation.isPending}
-                          onClick={() =>
-                            detachCoverMutation.mutate({
-                              projectId: draftForm.id,
-                              mediaAssetId: pm.mediaAssetId,
-                            })
-                          }
-                        >
-                          Detach
-                        </Button>
-                      </li>
-                    ))}
-                  </ul>
-                ) : (
-                  <p className="text-[var(--text-muted)]">No media attached to this project.</p>
-                )}
-
-                {readyPublicImagesQuery.data?.items.length ? (
-                  <div className="flex flex-wrap gap-2 pt-2">
-                    {readyPublicImagesQuery.data.items.map((asset) => (
-                      <Button
-                        key={asset.id}
-                        size="sm"
-                        variant="secondary"
-                        disabled={attachCoverMutation.isPending}
-                        onClick={() =>
-                          attachCoverMutation.mutate({
-                            projectId: draftForm.id,
-                            mediaAssetId: asset.id,
-                            altText: asset.altText || draftForm.title,
-                          })
-                        }
-                      >
-                        Set Cover: {asset.displayFilename}
-                      </Button>
-                    ))}
-                  </div>
-                ) : (
-                  <p className="text-[var(--text-muted)]">
-                    Upload public images in Media Library to attach a cover.
-                  </p>
-                )}
-              </div>
-            </Card>
-
-            <Card title="Revision History" description="Immutable snapshots created on publish.">
-              {revisionsQuery.isLoading ? (
-                <p className="text-xs text-[var(--text-muted)]">Loading revisions...</p>
-              ) : revisionsQuery.data?.items.length ? (
-                <ul className="space-y-2 text-xs">
-                  {revisionsQuery.data.items.map((rev) => (
-                    <li
-                      key={rev.id}
-                      className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2 last:border-b-0"
-                    >
-                      <div>
-                        <span className="font-mono font-semibold">v{rev.version}</span>{' '}
-                        <span className="text-[var(--text-secondary)]">
-                          {rev.changeSummary || rev.editorialState}
-                        </span>
-                      </div>
-                      <span className="font-mono text-[var(--text-muted)]">
-                        {new Date(rev.createdAt).toLocaleString()}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="text-xs text-[var(--text-muted)]">
-                  No published revisions recorded yet.
-                </p>
-              )}
-            </Card>
-          </div>
+          <Card
+            title={`Editing: ${draftForm.title}`}
+            description={`Optimistic version ${draftForm.version} · Changing a published slug automatically creates a redirect record.`}
+          >
+            {renderEditorForm(draftForm)}
+          </Card>
         )}
       </div>
+
+      {/* Mobile bottom-to-top project editor drawer */}
+      <div className="xl:hidden">
+        <FormSheet
+          open={Boolean(selectedId && draftForm && mobileEditorOpen)}
+          onClose={() => setMobileEditorOpen(false)}
+          title={draftForm ? `Edit: ${draftForm.title}` : 'Edit Project'}
+          description={draftForm ? `Version ${draftForm.version} · /${draftForm.slug}` : undefined}
+          maxWidthClass="sm:max-w-2xl"
+        >
+          {draftForm ? renderEditorForm(draftForm) : null}
+        </FormSheet>
+      </div>
+
+      {/* Responsive Cover Media Picker Modal / Bottom Sheet (matching reference image 8) */}
+      <FormSheet
+        open={Boolean(draftForm && mediaPickerOpen)}
+        onClose={() => setMediaPickerOpen(false)}
+        title="Select or Attach Media (Cloudflare R2)"
+        description="Ready public image assets from Media Library."
+        maxWidthClass="sm:max-w-2xl"
+      >
+        {readyPublicImagesQuery.isLoading ? (
+          <StatePanel kind="loading" title="Loading public R2 images..." />
+        ) : readyPublicImagesQuery.data?.items.length && draftForm ? (
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+            {readyPublicImagesQuery.data.items.map((asset) => {
+              const publicBase =
+                readyPublicImagesQuery.data?.publicBaseUrl?.replace(/\/+$/, '') ?? '';
+              const thumbUrl = publicBase ? `${publicBase}/${asset.objectKey}` : '';
+              return (
+                <button
+                  key={asset.id}
+                  type="button"
+                  disabled={attachCoverMutation.isPending}
+                  onClick={() =>
+                    attachCoverMutation.mutate({
+                      projectId: draftForm.id,
+                      mediaAssetId: asset.id,
+                      altText: asset.altText || draftForm.title,
+                    })
+                  }
+                  className="admin-surface group overflow-hidden rounded-xl text-left transition hover:border-[var(--accent)]"
+                >
+                  <div className="relative aspect-[4/3] w-full bg-[var(--bg-muted)]">
+                    {thumbUrl ? (
+                      <img
+                        src={thumbUrl}
+                        alt={asset.altText || asset.displayFilename}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : null}
+                    <span className="absolute top-2 left-2 rounded-md bg-black/70 px-1.5 py-0.5 font-mono text-[10px] text-white">
+                      {asset.bucketScope}
+                    </span>
+                  </div>
+                  <div className="p-2.5">
+                    <p className="truncate text-xs font-medium text-[var(--text-primary)] group-hover:text-[var(--accent)]">
+                      {asset.displayFilename}
+                    </p>
+                  </div>
+                </button>
+              );
+            })}
+          </div>
+        ) : (
+          <StatePanel
+            kind="empty"
+            title="No ready public images"
+            message="Upload public images in Media Library first to attach a project cover."
+          />
+        )}
+      </FormSheet>
     </div>
   );
 }

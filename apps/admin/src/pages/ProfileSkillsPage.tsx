@@ -5,15 +5,18 @@ import {
   Badge,
   Button,
   Card,
+  FormSheet,
   SafeMarkdownPreview,
   StatePanel,
 } from '../components/ui/Primitives.js';
+import { CloseIcon, PlusIcon } from '../components/ui/Icons.js';
 import { useToast } from '../components/ui/ToastProvider.js';
 
 export function ProfileSkillsPage() {
   const qc = useQueryClient();
   const { pushToast } = useToast();
   const [previewAbout, setPreviewAbout] = useState(false);
+  const [skillSheetOpen, setSkillSheetOpen] = useState(false);
 
   const bundleQuery = useQuery({
     queryKey: ['admin', 'profile'],
@@ -70,6 +73,7 @@ export function ProfileSkillsPage() {
       }),
     onSuccess: async () => {
       setSkillName('');
+      setSkillSheetOpen(false);
       await invalidate();
       pushToast({ tone: 'success', title: 'Skill added' });
     },
@@ -105,12 +109,33 @@ export function ProfileSkillsPage() {
     <div className="space-y-6">
       <Card
         title="Canonical Profile & Copy"
-        description="Requires preview check before saving public copy updates."
+        description="Review public narrative and preview Markdown before saving updates."
         actions={
-          <>
-            <Button size="sm" variant="secondary" onClick={() => setPreviewAbout((p) => !p)}>
-              {previewAbout ? 'Edit Copy' : 'Preview Before Saving'}
-            </Button>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="flex items-center rounded-xl bg-[var(--bg-muted)] p-1 text-xs">
+              <button
+                type="button"
+                onClick={() => setPreviewAbout(false)}
+                className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                  !previewAbout
+                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                    : 'text-[var(--text-secondary)]'
+                }`}
+              >
+                Edit Copy
+              </button>
+              <button
+                type="button"
+                onClick={() => setPreviewAbout(true)}
+                className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                  previewAbout
+                    ? 'bg-[var(--bg-surface)] text-[var(--text-primary)] shadow-xs'
+                    : 'text-[var(--text-secondary)]'
+                }`}
+              >
+                Preview Before Saving
+              </button>
+            </div>
             <Button
               size="sm"
               variant="primary"
@@ -119,12 +144,12 @@ export function ProfileSkillsPage() {
             >
               {saveProfileMutation.isPending ? 'Saving...' : 'Save Profile'}
             </Button>
-          </>
+          </div>
         }
       >
         {previewAbout ? (
-          <div className="space-y-3">
-            <h3 className="text-base font-semibold">
+          <div className="admin-muted space-y-3 rounded-xl p-5">
+            <h3 className="text-base font-semibold text-[var(--text-primary)]">
               {profileForm.fullName} ({profileForm.handle}) — {profileForm.primaryRole}
             </h3>
             <p className="text-xs text-[var(--text-muted)]">{profileForm.tagline}</p>
@@ -133,7 +158,9 @@ export function ProfileSkillsPage() {
         ) : (
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
-              <label className="mb-1 block text-xs font-medium">Primary Role</label>
+              <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+                Primary Role
+              </label>
               <input
                 className="admin-input"
                 value={profileForm.primaryRole}
@@ -141,7 +168,9 @@ export function ProfileSkillsPage() {
               />
             </div>
             <div>
-              <label className="mb-1 block text-xs font-medium">Location</label>
+              <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+                Location
+              </label>
               <input
                 className="admin-input"
                 value={profileForm.location}
@@ -149,7 +178,9 @@ export function ProfileSkillsPage() {
               />
             </div>
             <div className="sm:col-span-2">
-              <label className="mb-1 block text-xs font-medium">Tagline</label>
+              <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+                Tagline
+              </label>
               <input
                 className="admin-input"
                 value={profileForm.tagline}
@@ -157,9 +188,11 @@ export function ProfileSkillsPage() {
               />
             </div>
             <div className="sm:col-span-2">
-              <label className="mb-1 block text-xs font-medium">About Markdown</label>
+              <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+                About Markdown
+              </label>
               <textarea
-                rows={4}
+                rows={5}
                 className="admin-input font-mono text-xs"
                 value={profileForm.aboutMarkdown}
                 onChange={(e) => setProfileForm({ ...profileForm, aboutMarkdown: e.target.value })}
@@ -174,17 +207,17 @@ export function ProfileSkillsPage() {
           {education.map((edu) => (
             <li
               key={edu.id}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-[var(--border-subtle)] p-3 text-sm"
+              className="admin-muted flex flex-wrap items-center justify-between gap-3 rounded-xl p-4 text-sm"
             >
               <div>
-                <p className="font-medium">
+                <p className="font-semibold text-[var(--text-primary)]">
                   {edu.degree} · CGPA {edu.cgpa}
                 </p>
-                <p className="text-xs text-[var(--text-secondary)]">
+                <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
                   {edu.institution}, {edu.university} ({edu.startYear}–{edu.endYear})
                 </p>
               </div>
-              <Badge tone={edu.published ? 'success' : 'neutral'}>
+              <Badge dot tone={edu.published ? 'success' : 'neutral'}>
                 {edu.published ? 'Published' : 'Hidden'}
               </Badge>
             </li>
@@ -195,77 +228,37 @@ export function ProfileSkillsPage() {
       <Card
         title="Technical Skills (Capability Groups)"
         description="Displayed without fake percentage sliders or arbitrary proficiency ratings."
-      >
-        <form
-          onSubmit={(e: FormEvent) => {
-            e.preventDefault();
-            createSkillMutation.mutate();
-          }}
-          className="mb-6 grid grid-cols-1 gap-3 sm:grid-cols-5"
-        >
-          <input
-            required
-            placeholder="Skill name (e.g. Docker)"
-            className="admin-input sm:col-span-1"
-            value={skillName}
-            onChange={(e) => setSkillName(e.target.value)}
-          />
-          <select
-            className="admin-input"
-            value={activeGroupId}
-            onChange={(e) => setSkillGroupId(e.target.value)}
-            aria-label="Skill group"
-          >
-            {skillGroups.map((g) => (
-              <option key={g.id} value={g.id}>
-                {g.name}
-              </option>
-            ))}
-          </select>
-          <select
-            className="admin-input"
-            value={skillCategory}
-            onChange={(e) => setSkillCategory(e.target.value as typeof skillCategory)}
-            aria-label="Filter category"
-          >
-            <option value="languages">languages</option>
-            <option value="frontend">frontend</option>
-            <option value="backend">backend</option>
-            <option value="databases">databases</option>
-            <option value="tools">tools</option>
-          </select>
-          <input
-            className="admin-input font-mono text-xs"
-            value={skillIcon}
-            onChange={(e) => setSkillIcon(e.target.value)}
-            aria-label="Icon class"
-          />
-          <Button type="submit" variant="primary" disabled={createSkillMutation.isPending}>
-            Add Skill
+        actions={
+          <Button size="sm" variant="primary" onClick={() => setSkillSheetOpen(true)}>
+            <PlusIcon className="h-3.5 w-3.5" />
+            <span>Add Skill</span>
           </Button>
-        </form>
-
+        }
+      >
         <div className="space-y-4">
           {skillGroups.map((group) => (
-            <div key={group.id} className="rounded-lg border border-[var(--border-subtle)] p-4">
+            <div
+              key={group.id}
+              className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-4"
+            >
               <div className="mb-3 flex items-center justify-between">
-                <h3 className="text-sm font-semibold">{group.name}</h3>
+                <h3 className="text-sm font-semibold text-[var(--text-primary)]">{group.name}</h3>
                 {group.isSecondaryEdge ? <Badge tone="info">Security Edge</Badge> : null}
               </div>
               <div className="flex flex-wrap gap-2">
                 {group.skills.map((skill) => (
                   <span
                     key={skill.id}
-                    className="admin-muted inline-flex items-center gap-2 rounded-full px-3 py-1 text-xs"
+                    className="admin-surface inline-flex items-center gap-2 rounded-full px-3 py-1.5 text-xs font-medium text-[var(--text-primary)]"
                   >
                     <span>{skill.name}</span>
                     <button
                       type="button"
                       onClick={() => deleteSkillMutation.mutate(skill.id)}
-                      className="text-[var(--text-muted)] hover:text-rose-500"
+                      className="rounded-full p-0.5 text-[var(--text-muted)] transition hover:bg-rose-500/15 hover:text-rose-500"
                       aria-label={`Remove ${skill.name}`}
                     >
-                      ×
+                      <CloseIcon className="h-3 w-3" />
                     </button>
                   </span>
                 ))}
@@ -274,6 +267,92 @@ export function ProfileSkillsPage() {
           ))}
         </div>
       </Card>
+
+      <FormSheet
+        open={skillSheetOpen}
+        onClose={() => setSkillSheetOpen(false)}
+        title="Add Technical Skill"
+        description="Adds a verified technology chip to a portfolio capability group."
+      >
+        <form
+          onSubmit={(e: FormEvent) => {
+            e.preventDefault();
+            createSkillMutation.mutate();
+          }}
+          className="space-y-4"
+        >
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              Skill Name
+            </label>
+            <input
+              required
+              placeholder="e.g. Docker"
+              className="admin-input"
+              value={skillName}
+              onChange={(e) => setSkillName(e.target.value)}
+            />
+          </div>
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+                Capability Group
+              </label>
+              <select
+                className="admin-input"
+                value={activeGroupId}
+                onChange={(e) => setSkillGroupId(e.target.value)}
+                aria-label="Skill group"
+              >
+                {skillGroups.map((g) => (
+                  <option key={g.id} value={g.id}>
+                    {g.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+                Filter Category
+              </label>
+              <select
+                className="admin-input"
+                value={skillCategory}
+                onChange={(e) => setSkillCategory(e.target.value as typeof skillCategory)}
+                aria-label="Filter category"
+              >
+                <option value="languages">languages</option>
+                <option value="frontend">frontend</option>
+                <option value="backend">backend</option>
+                <option value="databases">databases</option>
+                <option value="tools">tools</option>
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              Icon Class
+            </label>
+            <input
+              className="admin-input font-mono text-xs"
+              value={skillIcon}
+              onChange={(e) => setSkillIcon(e.target.value)}
+              aria-label="Icon class"
+            />
+          </div>
+
+          <div className="flex flex-wrap justify-end gap-2 border-t border-[var(--border-subtle)] pt-4">
+            <Button type="button" variant="ghost" onClick={() => setSkillSheetOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" disabled={createSkillMutation.isPending}>
+              {createSkillMutation.isPending ? 'Adding...' : 'Add Skill'}
+            </Button>
+          </div>
+        </form>
+      </FormSheet>
     </div>
   );
 }

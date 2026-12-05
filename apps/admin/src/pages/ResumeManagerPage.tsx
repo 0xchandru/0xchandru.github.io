@@ -2,12 +2,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type ChangeEvent } from 'react';
 import { adminApi, type MediaAssetRecord } from '../lib/apiClient.js';
 import { prepareMediaForUpload } from '../lib/imageOptimizer.js';
-import { Badge, Button, Card, StatePanel } from '../components/ui/Primitives.js';
+import { Badge, Button, Card, FormSheet, StatePanel } from '../components/ui/Primitives.js';
+import { DownloadIcon, FileTextIcon, PlusIcon, UploadIcon } from '../components/ui/Icons.js';
 import { useToast } from '../components/ui/ToastProvider.js';
 
 export function ResumeManagerPage() {
   const qc = useQueryClient();
   const { pushToast } = useToast();
+  const [uploadOpen, setUploadOpen] = useState(false);
   const [versionLabel, setVersionLabel] = useState('2026.1');
   const [selectedPdf, setSelectedPdf] = useState<File | null>(null);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
@@ -71,6 +73,7 @@ export function ResumeManagerPage() {
     },
     onSuccess: async () => {
       setSelectedPdf(null);
+      setUploadOpen(false);
       await invalidate();
       pushToast({
         tone: 'success',
@@ -117,43 +120,24 @@ export function ResumeManagerPage() {
   return (
     <div className="space-y-6">
       <Card
-        title="Upload New Resume Version (PDF)"
+        title="Resume PDF Management"
         description="Preserves exact PDF bytes on Cloudflare R2 and updates the public portfolio View Resume CTA atomically."
         actions={
-          <Badge tone={storageConfigured ? 'success' : 'warning'}>
-            {storageConfigured ? 'R2 Ready' : 'R2 Disabled'}
-          </Badge>
-        }
-      >
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-          <div>
-            <label className="mb-1 block text-xs font-medium">Version Label</label>
-            <input
-              className="admin-input"
-              value={versionLabel}
-              onChange={(e) => setVersionLabel(e.target.value)}
-            />
-          </div>
-          <div className="sm:col-span-2 flex flex-wrap items-end gap-3">
-            <input
-              type="file"
-              accept="application/pdf"
-              onChange={(e: ChangeEvent<HTMLInputElement>) =>
-                setSelectedPdf(e.target.files?.[0] ?? null)
-              }
-              className="text-xs"
-              aria-label="Choose resume PDF"
-            />
-            <Button
-              variant="primary"
-              size="sm"
-              disabled={!selectedPdf || !storageConfigured || uploadAndActivateMutation.isPending}
-              onClick={() => selectedPdf && uploadAndActivateMutation.mutate(selectedPdf)}
-            >
-              {uploadAndActivateMutation.isPending ? 'Uploading...' : 'Upload & Set Active'}
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge dot tone={storageConfigured ? 'success' : 'warning'}>
+              {storageConfigured ? 'R2 Ready' : 'R2 Disabled'}
+            </Badge>
+            <Button variant="primary" size="sm" onClick={() => setUploadOpen(true)}>
+              <PlusIcon className="h-3.5 w-3.5" />
+              <span>Upload Resume PDF</span>
             </Button>
           </div>
-        </div>
+        }
+      >
+        <p className="text-xs text-[var(--text-secondary)]">
+          Upload a verified <code className="font-mono">.pdf</code> file or activate an existing PDF
+          stored in your R2 public bucket.
+        </p>
       </Card>
 
       <Card
@@ -173,19 +157,26 @@ export function ResumeManagerPage() {
             {resumesQuery.data?.items.map((rv) => (
               <div
                 key={rv.id}
-                className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[var(--border-subtle)] p-4 text-xs"
+                className="admin-muted flex flex-wrap items-center justify-between gap-3 rounded-xl p-4 text-xs"
               >
-                <div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-sm font-semibold">{rv.displayFilename}</span>
-                    <Badge tone={rv.isActive ? 'success' : 'neutral'}>
-                      {rv.isActive ? `Active · ${rv.versionLabel}` : rv.versionLabel}
-                    </Badge>
+                <div className="flex items-center gap-3">
+                  <span className="admin-surface flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--accent)]">
+                    <FileTextIcon className="h-4 w-4" />
+                  </span>
+                  <div>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold text-[var(--text-primary)]">
+                        {rv.displayFilename}
+                      </span>
+                      <Badge dot tone={rv.isActive ? 'success' : 'neutral'}>
+                        {rv.isActive ? `Active · ${rv.versionLabel}` : rv.versionLabel}
+                      </Badge>
+                    </div>
+                    <p className="mt-1 font-mono text-[11px] text-[var(--text-muted)]">
+                      Published:{' '}
+                      {rv.publishedAt ? new Date(rv.publishedAt).toLocaleString() : 'Not published'}
+                    </p>
                   </div>
-                  <p className="mt-1 font-mono text-[var(--text-muted)]">
-                    Published:{' '}
-                    {rv.publishedAt ? new Date(rv.publishedAt).toLocaleString() : 'Not published'}
-                  </p>
                 </div>
                 <Button
                   size="sm"
@@ -193,7 +184,8 @@ export function ResumeManagerPage() {
                   disabled={downloadingId === rv.mediaAssetId || !storageConfigured}
                   onClick={() => void handleDownload(rv.mediaAssetId)}
                 >
-                  {downloadingId === rv.mediaAssetId ? 'Downloading...' : 'Download'}
+                  <DownloadIcon className="h-3.5 w-3.5" />
+                  <span>{downloadingId === rv.mediaAssetId ? 'Downloading...' : 'Download'}</span>
                 </Button>
               </div>
             ))}
@@ -210,9 +202,11 @@ export function ResumeManagerPage() {
             {pdfAssetsQuery.data.items.map((asset) => (
               <div
                 key={asset.id}
-                className="flex items-center justify-between rounded-lg border border-[var(--border-subtle)] p-3 text-xs"
+                className="admin-muted flex items-center justify-between gap-3 rounded-xl px-4 py-3 text-xs"
               >
-                <span className="font-medium">{asset.displayFilename}</span>
+                <span className="truncate font-medium text-[var(--text-primary)]">
+                  {asset.displayFilename}
+                </span>
                 <Button
                   size="sm"
                   variant="secondary"
@@ -226,6 +220,56 @@ export function ResumeManagerPage() {
           </div>
         </Card>
       ) : null}
+
+      <FormSheet
+        open={uploadOpen}
+        onClose={() => setUploadOpen(false)}
+        title="Upload New Resume Version (PDF)"
+        description="Uploads directly to Cloudflare R2 and switches the live public resume CTA."
+      >
+        <div className="space-y-4">
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              Version Label
+            </label>
+            <input
+              className="admin-input"
+              value={versionLabel}
+              onChange={(e) => setVersionLabel(e.target.value)}
+            />
+          </div>
+
+          <label className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[var(--border-strong)] bg-[var(--bg-canvas)] px-4 py-7 text-center transition hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]">
+            <input
+              type="file"
+              accept="application/pdf"
+              onChange={(e: ChangeEvent<HTMLInputElement>) =>
+                setSelectedPdf(e.target.files?.[0] ?? null)
+              }
+              className="sr-only"
+              aria-label="Choose resume PDF"
+            />
+            <UploadIcon className="mb-2 h-6 w-6 text-[var(--accent)]" />
+            <p className="text-sm font-semibold text-[var(--text-primary)]">
+              {selectedPdf ? selectedPdf.name : 'Select Resume PDF'}
+            </p>
+            <p className="mt-1 text-xs text-[var(--text-muted)]">application/pdf only</p>
+          </label>
+
+          <div className="flex flex-wrap justify-end gap-2 border-t border-[var(--border-subtle)] pt-4">
+            <Button type="button" variant="ghost" onClick={() => setUploadOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              disabled={!selectedPdf || !storageConfigured || uploadAndActivateMutation.isPending}
+              onClick={() => selectedPdf && uploadAndActivateMutation.mutate(selectedPdf)}
+            >
+              {uploadAndActivateMutation.isPending ? 'Uploading...' : 'Upload & Set Active'}
+            </Button>
+          </div>
+        </div>
+      </FormSheet>
     </div>
   );
 }

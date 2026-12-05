@@ -1,12 +1,21 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { adminApi, type ExperienceRecord } from '../lib/apiClient.js';
-import { Badge, Button, Card, StatePanel } from '../components/ui/Primitives.js';
+import {
+  Badge,
+  Button,
+  Card,
+  FormSheet,
+  StatePanel,
+  ToggleSwitch,
+} from '../components/ui/Primitives.js';
+import { BriefcaseIcon, PlusIcon, TrashIcon } from '../components/ui/Icons.js';
 import { useToast } from '../components/ui/ToastProvider.js';
 
 export function ExperiencePage() {
   const qc = useQueryClient();
   const { pushToast } = useToast();
+  const [formOpen, setFormOpen] = useState(false);
   const [role, setRole] = useState('');
   const [employer, setEmployer] = useState('');
   const [startDate, setStartDate] = useState('2026-01-01');
@@ -48,6 +57,8 @@ export function ExperiencePage() {
       setEmployer('');
       setEndDate('');
       setSummary('');
+      setIsCurrent(false);
+      setFormOpen(false);
       await invalidate();
       pushToast({ tone: 'success', title: 'Experience saved as draft' });
     },
@@ -88,71 +99,21 @@ export function ExperiencePage() {
   return (
     <div className="space-y-6">
       <Card
-        title="Add Verified Experience"
+        title="Verified Experience"
         description="Starts empty unless verified employment, internship, or fellowship records exist."
+        actions={
+          <Button variant="primary" size="sm" onClick={() => setFormOpen(true)}>
+            <PlusIcon className="h-3.5 w-3.5" />
+            <span>Add Experience</span>
+          </Button>
+        }
       >
-        <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-          <div>
-            <label className="mb-1 block text-xs font-medium">Role Title</label>
-            <input
-              required
-              className="admin-input"
-              value={role}
-              onChange={(e) => setRole(e.target.value)}
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium">Employer / Organization</label>
-            <input
-              required
-              className="admin-input"
-              value={employer}
-              onChange={(e) => setEmployer(e.target.value)}
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium">Start Date</label>
-            <input
-              type="date"
-              required
-              className="admin-input"
-              value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-            />
-          </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium">End Date</label>
-            <input
-              type="date"
-              disabled={isCurrent}
-              className="admin-input disabled:opacity-50"
-              value={isCurrent ? '' : endDate}
-              onChange={(e) => setEndDate(e.target.value)}
-            />
-            <label className="mt-2 flex items-center gap-2 text-xs text-[var(--text-secondary)]">
-              <input
-                type="checkbox"
-                checked={isCurrent}
-                onChange={(e) => setIsCurrent(e.target.checked)}
-              />
-              Currently active role
-            </label>
-          </div>
-          <div className="sm:col-span-2">
-            <label className="mb-1 block text-xs font-medium">Summary</label>
-            <textarea
-              rows={2}
-              className="admin-input"
-              value={summary}
-              onChange={(e) => setSummary(e.target.value)}
-            />
-          </div>
-          <div className="sm:col-span-2 flex justify-end">
-            <Button type="submit" variant="primary" disabled={createMutation.isPending}>
-              {createMutation.isPending ? 'Saving...' : 'Save Draft'}
-            </Button>
-          </div>
-        </form>
+        <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
+          <Badge tone="neutral">{listQuery.data?.items.length ?? 0} total record(s)</Badge>
+          <span>
+            Unpublished drafts remain hidden from the public timeline until explicitly published.
+          </span>
+        </div>
       </Card>
 
       {listQuery.isLoading ? (
@@ -168,6 +129,12 @@ export function ExperiencePage() {
           kind="empty"
           title="No experience records yet"
           message="The public portfolio omits the experience section cleanly until a published verified record exists."
+          action={
+            <Button variant="primary" size="sm" onClick={() => setFormOpen(true)}>
+              <PlusIcon className="h-3.5 w-3.5" />
+              <span>Add Experience</span>
+            </Button>
+          }
         />
       ) : (
         <div className="space-y-3">
@@ -179,6 +146,7 @@ export function ExperiencePage() {
               actions={
                 <>
                   <Badge
+                    dot
                     tone={exp.visible && exp.editorialState === 'published' ? 'success' : 'warning'}
                   >
                     {exp.visible && exp.editorialState === 'published'
@@ -193,16 +161,109 @@ export function ExperiencePage() {
                     {exp.visible && exp.editorialState === 'published' ? 'Hide' : 'Publish'}
                   </Button>
                   <Button size="sm" variant="danger" onClick={() => deleteMutation.mutate(exp.id)}>
-                    Delete
+                    <TrashIcon className="h-3.5 w-3.5" />
+                    <span>Delete</span>
                   </Button>
                 </>
               }
             >
-              <p className="text-sm text-[var(--text-secondary)]">{exp.summary || 'No summary'}</p>
+              <div className="flex items-start gap-3">
+                <span className="admin-muted mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--accent)]">
+                  <BriefcaseIcon className="h-4 w-4" />
+                </span>
+                <p className="text-sm leading-relaxed text-[var(--text-secondary)]">
+                  {exp.summary || 'No summary'}
+                </p>
+              </div>
             </Card>
           ))}
         </div>
       )}
+
+      <FormSheet
+        open={formOpen}
+        onClose={() => setFormOpen(false)}
+        title="Add Verified Experience"
+        description="Starts as a draft until reviewed and published to the public timeline."
+      >
+        <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              Role Title
+            </label>
+            <input
+              required
+              className="admin-input"
+              placeholder="e.g. Full-Stack Engineering Intern"
+              value={role}
+              onChange={(e) => setRole(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              Employer / Organization
+            </label>
+            <input
+              required
+              className="admin-input"
+              placeholder="Organization name"
+              value={employer}
+              onChange={(e) => setEmployer(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              Start Date
+            </label>
+            <input
+              type="date"
+              required
+              className="admin-input"
+              value={startDate}
+              onChange={(e) => setStartDate(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              End Date
+            </label>
+            <input
+              type="date"
+              disabled={isCurrent}
+              className="admin-input disabled:opacity-50"
+              value={isCurrent ? '' : endDate}
+              onChange={(e) => setEndDate(e.target.value)}
+            />
+          </div>
+          <div className="sm:col-span-2 admin-muted rounded-xl p-3">
+            <ToggleSwitch
+              checked={isCurrent}
+              onChange={setIsCurrent}
+              label="Currently active role"
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              Summary
+            </label>
+            <textarea
+              rows={3}
+              className="admin-input"
+              placeholder="Concise summary of verified scope and outcomes..."
+              value={summary}
+              onChange={(e) => setSummary(e.target.value)}
+            />
+          </div>
+          <div className="sm:col-span-2 flex flex-wrap justify-end gap-2 border-t border-[var(--border-subtle)] pt-4">
+            <Button type="button" variant="ghost" onClick={() => setFormOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" disabled={createMutation.isPending}>
+              {createMutation.isPending ? 'Saving...' : 'Save Draft'}
+            </Button>
+          </div>
+        </form>
+      </FormSheet>
     </div>
   );
 }

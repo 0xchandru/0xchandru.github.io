@@ -4,10 +4,20 @@ import {
   type MediaUploadIntentRequest,
 } from '@portfolio/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type ChangeEvent } from 'react';
+import { useState, type ChangeEvent, type ClipboardEvent, type DragEvent } from 'react';
 import { adminApi, type MediaAssetRecord } from '../lib/apiClient.js';
 import { prepareMediaForUpload, type PreparedMediaFile } from '../lib/imageOptimizer.js';
-import { Badge, Button, Card, StatePanel } from '../components/ui/Primitives.js';
+import { Badge, Button, Card, FormSheet, StatePanel } from '../components/ui/Primitives.js';
+import {
+  DownloadIcon,
+  FileTextIcon,
+  ImageIcon,
+  PlusIcon,
+  RefreshIcon,
+  SearchIcon,
+  TrashIcon,
+  UploadIcon,
+} from '../components/ui/Icons.js';
 import { useToast } from '../components/ui/ToastProvider.js';
 
 function formatBytes(bytes: number) {
@@ -25,6 +35,7 @@ export function MediaLibraryPage() {
   const [statusFilter, setStatusFilter] = useState<string>('ready');
   const [search, setSearch] = useState('');
 
+  const [uploadOpen, setUploadOpen] = useState(false);
   const [uploadScope, setUploadScope] = useState<'public' | 'private'>('public');
   const [uploadCategory, setUploadCategory] =
     useState<MediaUploadIntentRequest['category']>('project_cover');
@@ -33,6 +44,7 @@ export function MediaLibraryPage() {
   const [prepared, setPrepared] = useState<PreparedMediaFile | null>(null);
   const [preparing, setPreparing] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
 
   const mediaQuery = useQuery({
     queryKey: ['admin', 'media', bucketScope, kindFilter, statusFilter, search],
@@ -47,9 +59,7 @@ export function MediaLibraryPage() {
 
   const invalidate = () => qc.invalidateQueries({ queryKey: ['admin', 'media'] });
 
-  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
+  const processSelectedFile = async (file: File) => {
     if (prepared?.previewUrl) URL.revokeObjectURL(prepared.previewUrl);
 
     setPreparing(true);
@@ -65,6 +75,23 @@ export function MediaLibraryPage() {
     } finally {
       setPreparing(false);
     }
+  };
+
+  const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    await processSelectedFile(file);
+  };
+
+  const handleDrop = async (e: DragEvent<HTMLLabelElement>) => {
+    e.preventDefault();
+    const file = e.dataTransfer.files?.[0];
+    if (file) await processSelectedFile(file);
+  };
+
+  const handlePaste = async (e: ClipboardEvent<HTMLDivElement>) => {
+    const file = Array.from(e.clipboardData.files)[0];
+    if (file) await processSelectedFile(file);
   };
 
   const uploadMutation = useMutation({
@@ -108,6 +135,7 @@ export function MediaLibraryPage() {
       if (prepared?.previewUrl) URL.revokeObjectURL(prepared.previewUrl);
       setPrepared(null);
       setAltText('');
+      setUploadOpen(false);
       await invalidate();
       pushToast({ tone: 'success', title: 'Media verified and stored in R2' });
     },
@@ -164,13 +192,14 @@ export function MediaLibraryPage() {
   }
 
   const data = mediaQuery.data!;
+  const publicBase = data.publicBaseUrl?.replace(/\/+$/, '') ?? '';
 
   return (
     <div className="space-y-6">
       {!data.storageConfigured ? (
         <div
           role="status"
-          className="rounded-xl border border-amber-500/35 bg-amber-500/10 p-4 text-xs text-amber-700 dark:text-amber-300"
+          className="rounded-2xl border border-amber-500/35 bg-amber-500/10 p-4 text-xs text-amber-700 dark:text-amber-300"
         >
           <strong>Cloudflare R2 credentials not configured:</strong> Set{' '}
           <code className="font-mono">R2_ACCOUNT_ID</code>,{' '}
@@ -180,86 +209,292 @@ export function MediaLibraryPage() {
         </div>
       ) : null}
 
-      <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
-        <div className="admin-surface rounded-xl p-4">
-          <p className="text-xs text-[var(--text-secondary)]">Public R2 Usage</p>
-          <p className="tabular-nums mt-1 text-lg font-semibold">
+      {/* Storage usage stats */}
+      <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-4">
+        <div className="admin-surface rounded-2xl p-4">
+          <p className="text-xs font-medium text-[var(--text-secondary)]">Public R2 Usage</p>
+          <p className="tabular-nums mt-1.5 font-mono text-xl font-bold">
             {formatBytes(data.usage.publicBytes)}
           </p>
         </div>
-        <div className="admin-surface rounded-xl p-4">
-          <p className="text-xs text-[var(--text-secondary)]">Private R2 Usage</p>
-          <p className="tabular-nums mt-1 text-lg font-semibold">
+        <div className="admin-surface rounded-2xl p-4">
+          <p className="text-xs font-medium text-[var(--text-secondary)]">Private R2 Usage</p>
+          <p className="tabular-nums mt-1.5 font-mono text-xl font-bold">
             {formatBytes(data.usage.privateBytes)}
           </p>
         </div>
-        <div className="admin-surface rounded-xl p-4">
-          <p className="text-xs text-[var(--text-secondary)]">Tracked Assets</p>
-          <p className="tabular-nums mt-1 text-lg font-semibold">{data.usage.totalAssets}</p>
+        <div className="admin-surface rounded-2xl p-4">
+          <p className="text-xs font-medium text-[var(--text-secondary)]">Tracked Assets</p>
+          <p className="tabular-nums mt-1.5 font-mono text-xl font-bold">
+            {data.usage.totalAssets}
+          </p>
         </div>
-        <div className="admin-surface rounded-xl p-4">
-          <p className="text-xs text-[var(--text-secondary)]">Storage Quota</p>
-          <p className="tabular-nums mt-1 text-lg font-semibold">
+        <div className="admin-surface rounded-2xl p-4">
+          <p className="text-xs font-medium text-[var(--text-secondary)]">Storage Quota</p>
+          <p className="tabular-nums mt-1.5 font-mono text-xl font-bold">
             {formatBytes(data.usage.quotaBytes)}
           </p>
         </div>
       </div>
 
+      {/* Filter & Upload Toolbar matching Reference Image 5 */}
+      <div className="admin-surface rounded-2xl p-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="relative min-w-[200px] flex-1">
+            <SearchIcon className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
+            <input
+              type="search"
+              placeholder="Search filename or alt text..."
+              className="admin-input pl-9"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <select
+              className="admin-input w-auto"
+              value={bucketScope}
+              onChange={(e) => setBucketScope(e.target.value as typeof bucketScope)}
+              aria-label="Filter scope"
+            >
+              <option value="all">All scopes</option>
+              <option value="public">Public bucket</option>
+              <option value="private">Private bucket</option>
+            </select>
+            <select
+              className="admin-input w-auto"
+              value={kindFilter}
+              onChange={(e) => setKindFilter(e.target.value)}
+              aria-label="Filter media kind"
+            >
+              <option value="">All Types</option>
+              <option value="image">Images</option>
+              <option value="video">Videos</option>
+              <option value="pdf">PDFs</option>
+            </select>
+            <select
+              className="admin-input w-auto"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              aria-label="Filter status"
+            >
+              <option value="ready">Ready</option>
+              <option value="trashed">Trash</option>
+            </select>
+
+            <Badge tone={data.storageConfigured ? 'success' : 'warning'} dot>
+              {data.storageConfigured ? 'R2 Ready' : 'R2 Disabled'}
+            </Badge>
+
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => void mediaQuery.refetch()}
+              aria-label="Refresh media library"
+            >
+              <RefreshIcon
+                className={`h-3.5 w-3.5 ${mediaQuery.isFetching ? 'animate-spin' : ''}`}
+              />
+            </Button>
+
+            <Button size="sm" variant="primary" onClick={() => setUploadOpen(true)}>
+              <PlusIcon className="h-3.5 w-3.5" />
+              <span>Upload Media</span>
+            </Button>
+          </div>
+        </div>
+      </div>
+
+      {/* Media Cards Grid matching Reference Image 5 */}
       <Card
-        title="Direct-to-R2 Upload & Client Optimizer"
-        description="Images optimize locally before presigned upload without upscaling; server HEAD + magic-byte checks reject spoofed files and checksum mismatches."
-        actions={
-          <Badge tone={data.storageConfigured ? 'success' : 'warning'}>
-            {data.storageConfigured ? 'R2 Ready' : 'R2 Disabled'}
-          </Badge>
-        }
+        title="Media Assets"
+        description="Published project or resume references are strictly protected from deletion."
       >
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-4">
-          <div>
-            <label className="mb-1 block text-xs font-medium">Bucket Scope</label>
-            <select
-              className="admin-input"
-              value={uploadScope}
-              onChange={(e) => setUploadScope(e.target.value as 'public' | 'private')}
-            >
-              <option value="public">Public (media CDN)</option>
-              <option value="private">Private (signed reads only)</option>
-            </select>
+        {data.items.length === 0 ? (
+          <StatePanel
+            kind="empty"
+            title="No media assets match current filters"
+            action={
+              <Button size="sm" variant="primary" onClick={() => setUploadOpen(true)}>
+                <PlusIcon className="h-3.5 w-3.5" />
+                <span>Upload Media</span>
+              </Button>
+            }
+          />
+        ) : (
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+            {data.items.map((asset) => {
+              const showImageThumb =
+                asset.bucketScope === 'public' &&
+                asset.kind === 'image' &&
+                Boolean(publicBase) &&
+                !brokenImages[asset.id];
+
+              return (
+                <article
+                  key={asset.id}
+                  className="admin-surface flex flex-col overflow-hidden rounded-2xl transition hover:border-[var(--border-strong)]"
+                >
+                  <div className="relative aspect-[16/10] w-full overflow-hidden bg-[var(--bg-muted)]">
+                    {showImageThumb ? (
+                      <img
+                        src={`${publicBase}/${asset.objectKey}`}
+                        alt={asset.altText || asset.displayFilename}
+                        onError={() => setBrokenImages((prev) => ({ ...prev, [asset.id]: true }))}
+                        className="h-full w-full object-cover"
+                      />
+                    ) : (
+                      <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-[var(--text-muted)]">
+                        {asset.kind === 'pdf' ? (
+                          <FileTextIcon className="h-7 w-7" />
+                        ) : (
+                          <ImageIcon className="h-7 w-7" />
+                        )}
+                        <span className="font-mono text-[10px] uppercase">{asset.kind}</span>
+                      </div>
+                    )}
+                    <span className="absolute top-2.5 left-2.5 rounded-md bg-black/75 px-2 py-0.5 font-mono text-[10px] font-medium text-white backdrop-blur-xs">
+                      R2/{asset.bucketScope}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-1 flex-col justify-between p-4 text-xs">
+                    <div>
+                      <p className="truncate text-sm font-semibold text-[var(--text-primary)]">
+                        {asset.displayFilename}
+                      </p>
+                      <p className="mt-0.5 font-mono text-[11px] text-[var(--text-muted)]">
+                        {formatBytes(asset.sizeBytes)} · {asset.kind}
+                      </p>
+                      {asset.altText ? (
+                        <p className="mt-1.5 line-clamp-1 text-[var(--text-secondary)]">
+                          {asset.altText}
+                        </p>
+                      ) : null}
+                    </div>
+
+                    <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={downloadingId === asset.id || !data.storageConfigured}
+                        onClick={() => void handleDownload(asset)}
+                      >
+                        <DownloadIcon className="h-3.5 w-3.5" />
+                        <span>{downloadingId === asset.id ? 'Opening...' : 'Download'}</span>
+                      </Button>
+
+                      {asset.status === 'trashed' ? (
+                        <div className="flex items-center gap-1.5">
+                          <Button
+                            size="sm"
+                            variant="secondary"
+                            onClick={() => restoreMutation.mutate(asset.id)}
+                          >
+                            Restore
+                          </Button>
+                          <Button
+                            size="sm"
+                            variant="danger"
+                            onClick={() => deleteMutation.mutate({ id: asset.id, purge: true })}
+                          >
+                            Purge
+                          </Button>
+                        </div>
+                      ) : (
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          className="text-rose-500 hover:bg-rose-500/10 hover:text-rose-500"
+                          onClick={() => deleteMutation.mutate({ id: asset.id, purge: false })}
+                        >
+                          <TrashIcon className="h-3.5 w-3.5" />
+                          <span>Trash</span>
+                        </Button>
+                      )}
+                    </div>
+                  </div>
+                </article>
+              );
+            })}
           </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium">Category</label>
-            <select
-              className="admin-input"
-              value={uploadCategory}
-              onChange={(e) =>
-                setUploadCategory(e.target.value as MediaUploadIntentRequest['category'])
-              }
-            >
-              <option value="project_cover">Project Cover</option>
-              <option value="project_gallery">Project Gallery</option>
-              <option value="project_demo">Demo Video (MP4/WebM)</option>
-              <option value="profile_avatar">Profile Avatar</option>
-              <option value="certificate">Certificate Asset</option>
-              <option value="resume_pdf">Resume PDF</option>
-              <option value="email_attachment">Private Email Attachment</option>
-            </select>
+        )}
+      </Card>
+
+      {/* Responsive Upload Modal (Desktop) / Bottom-to-Top Drawer Sheet (Mobile) matching Reference Images 6 & 7 */}
+      <FormSheet
+        open={uploadOpen}
+        onClose={() => setUploadOpen(false)}
+        title="Upload Media to R2"
+        description="Optimizes images locally without upscaling; server validates HEAD metadata, magic bytes, and SHA-256."
+      >
+        <div className="space-y-4" onPaste={(e) => void handlePaste(e)}>
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+                Bucket Scope
+              </label>
+              <select
+                className="admin-input"
+                value={uploadScope}
+                onChange={(e) => setUploadScope(e.target.value as 'public' | 'private')}
+              >
+                <option value="public">Public (media CDN)</option>
+                <option value="private">Private (signed reads only)</option>
+              </select>
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+                Category
+              </label>
+              <select
+                className="admin-input"
+                value={uploadCategory}
+                onChange={(e) =>
+                  setUploadCategory(e.target.value as MediaUploadIntentRequest['category'])
+                }
+              >
+                <option value="project_cover">Project Cover</option>
+                <option value="project_gallery">Project Gallery</option>
+                <option value="project_demo">Demo Video (MP4/WebM)</option>
+                <option value="profile_avatar">Profile Avatar</option>
+                <option value="certificate">Certificate Asset</option>
+                <option value="resume_pdf">Resume PDF</option>
+                <option value="email_attachment">Private Email Attachment</option>
+              </select>
+            </div>
           </div>
-          <div>
-            <label className="mb-1 block text-xs font-medium">Optimization Preset</label>
-            <select
-              className="admin-input"
-              value={preset}
-              onChange={(e) => setPreset(e.target.value as CompressionPreset)}
-            >
+
+          <div className="admin-muted rounded-xl p-3">
+            <label className="mb-2 block text-xs font-semibold text-[var(--text-secondary)]">
+              Optimization Preset
+            </label>
+            <div className="flex flex-wrap gap-1.5">
               {Object.values(IMAGE_OPTIMIZATION_PROFILES).map((p) => (
-                <option key={p.preset} value={p.preset}>
-                  {p.description}
-                </option>
+                <button
+                  key={p.preset}
+                  type="button"
+                  onClick={() => setPreset(p.preset)}
+                  className={`rounded-lg px-2.5 py-1.5 text-xs font-medium transition ${
+                    preset === p.preset
+                      ? 'bg-[var(--accent)] text-white shadow-xs'
+                      : 'bg-[var(--bg-surface)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  {p.preset}
+                </button>
               ))}
-            </select>
+            </div>
+            <p className="mt-2 text-[11px] text-[var(--text-muted)]">
+              {IMAGE_OPTIMIZATION_PROFILES[preset].description}
+            </p>
           </div>
+
           <div>
-            <label className="mb-1 block text-xs font-medium">Alt Text</label>
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              Alt Text
+            </label>
             <input
               className="admin-input"
               placeholder="Descriptive alt text..."
@@ -267,179 +502,75 @@ export function MediaLibraryPage() {
               onChange={(e) => setAltText(e.target.value)}
             />
           </div>
-        </div>
 
-        <div className="mt-4 flex flex-wrap items-center gap-3">
-          <input
-            type="file"
-            accept="image/jpeg,image/png,image/webp,image/avif,image/gif,video/mp4,video/webm,application/pdf"
-            onChange={(e) => void handleFileChange(e)}
-            className="text-xs"
-            aria-label="Select media file"
-          />
-          {preparing ? (
-            <span className="text-xs text-[var(--text-muted)]">Optimizing & hashing...</span>
+          <label
+            onDragOver={(e) => e.preventDefault()}
+            onDrop={(e) => void handleDrop(e)}
+            className="flex cursor-pointer flex-col items-center justify-center rounded-2xl border-2 border-dashed border-[var(--border-strong)] bg-[var(--bg-canvas)] px-4 py-7 text-center transition hover:border-[var(--accent)] hover:bg-[var(--accent-soft)]"
+          >
+            <input
+              type="file"
+              accept="image/jpeg,image/png,image/webp,image/avif,image/gif,video/mp4,video/webm,application/pdf"
+              onChange={(e) => void handleFileChange(e)}
+              className="sr-only"
+              aria-label="Select media file"
+            />
+            <UploadIcon className="mb-2 h-6 w-6 text-[var(--accent)]" />
+            <p className="text-sm font-semibold text-[var(--text-primary)]">
+              {preparing ? 'Optimizing & hashing...' : 'Select, drop file, or Ctrl+V to paste'}
+            </p>
+            <p className="mt-1 text-xs text-[var(--text-muted)]">
+              JPEG, PNG, WebP, AVIF, GIF, MP4, WebM, PDF
+            </p>
+          </label>
+
+          {prepared ? (
+            <div className="admin-muted rounded-xl p-4">
+              <div className="flex items-center gap-3.5">
+                {prepared.previewUrl ? (
+                  <img
+                    src={prepared.previewUrl}
+                    alt="Prepared upload preview"
+                    className="h-14 w-14 shrink-0 rounded-lg object-cover"
+                  />
+                ) : null}
+                <div className="min-w-0 flex-1 text-xs">
+                  <p className="truncate font-semibold text-[var(--text-primary)]">
+                    {prepared.preparedFile.name}
+                  </p>
+                  <p className="mt-0.5 text-[var(--text-secondary)]">
+                    {formatBytes(prepared.originalBytes)} → {formatBytes(prepared.finalBytes)} (
+                    {prepared.savingsPercent}% saved)
+                  </p>
+                  <p className="mt-0.5 truncate font-mono text-[10px] text-[var(--text-muted)]">
+                    SHA-256: {prepared.checksumSha256}
+                  </p>
+                </div>
+              </div>
+              <div className="mt-4 flex flex-wrap justify-end gap-2">
+                <Button
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    if (prepared.previewUrl) URL.revokeObjectURL(prepared.previewUrl);
+                    setPrepared(null);
+                  }}
+                >
+                  Clear
+                </Button>
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={!data.storageConfigured || uploadMutation.isPending}
+                  onClick={() => uploadMutation.mutate(prepared)}
+                >
+                  {uploadMutation.isPending ? 'Uploading...' : 'Upload to R2'}
+                </Button>
+              </div>
+            </div>
           ) : null}
         </div>
-
-        {prepared ? (
-          <div className="mt-4 flex flex-wrap items-center justify-between gap-4 rounded-xl border border-[var(--border-subtle)] p-4">
-            <div className="flex items-center gap-4">
-              {prepared.previewUrl ? (
-                <img
-                  src={prepared.previewUrl}
-                  alt="Prepared upload preview"
-                  className="h-16 w-16 rounded-lg object-cover"
-                />
-              ) : null}
-              <div className="text-xs">
-                <p className="font-medium">{prepared.preparedFile.name}</p>
-                <p className="text-[var(--text-secondary)]">
-                  Original {formatBytes(prepared.originalBytes)} → Final{' '}
-                  {formatBytes(prepared.finalBytes)} ({prepared.savingsPercent}% saved) ·{' '}
-                  {prepared.note}
-                </p>
-                <p className="font-mono text-[10px] text-[var(--text-muted)]">
-                  SHA-256: {prepared.checksumSha256}
-                </p>
-              </div>
-            </div>
-            <div className="flex gap-2">
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => {
-                  if (prepared.previewUrl) URL.revokeObjectURL(prepared.previewUrl);
-                  setPrepared(null);
-                }}
-              >
-                Cancel
-              </Button>
-              <Button
-                size="sm"
-                variant="primary"
-                disabled={!data.storageConfigured || uploadMutation.isPending}
-                onClick={() => uploadMutation.mutate(prepared)}
-              >
-                {uploadMutation.isPending ? 'Uploading...' : 'Upload to R2'}
-              </Button>
-            </div>
-          </div>
-        ) : null}
-      </Card>
-
-      <Card
-        title="Media Assets"
-        description="Published project or resume references are strictly protected from deletion."
-      >
-        <div className="mb-4 flex flex-wrap gap-3">
-          <input
-            type="search"
-            placeholder="Search filename or alt text..."
-            className="admin-input max-w-xs"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-          />
-          <select
-            className="admin-input w-auto"
-            value={bucketScope}
-            onChange={(e) => setBucketScope(e.target.value as typeof bucketScope)}
-            aria-label="Filter scope"
-          >
-            <option value="all">All scopes</option>
-            <option value="public">Public bucket</option>
-            <option value="private">Private bucket</option>
-          </select>
-          <select
-            className="admin-input w-auto"
-            value={kindFilter}
-            onChange={(e) => setKindFilter(e.target.value)}
-            aria-label="Filter media kind"
-          >
-            <option value="">All kinds</option>
-            <option value="image">Images</option>
-            <option value="video">Videos</option>
-            <option value="pdf">PDFs</option>
-          </select>
-          <select
-            className="admin-input w-auto"
-            value={statusFilter}
-            onChange={(e) => setStatusFilter(e.target.value)}
-            aria-label="Filter status"
-          >
-            <option value="ready">Ready</option>
-            <option value="trashed">Trash</option>
-          </select>
-        </div>
-
-        {data.items.length === 0 ? (
-          <StatePanel kind="empty" title="No media assets match current filters" />
-        ) : (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {data.items.map((asset) => (
-              <div
-                key={asset.id}
-                className="flex flex-col justify-between rounded-xl border border-[var(--border-subtle)] p-4 text-xs"
-              >
-                <div>
-                  <div className="mb-2 flex items-center justify-between gap-2">
-                    <Badge tone={asset.bucketScope === 'public' ? 'info' : 'warning'}>
-                      {asset.bucketScope}
-                    </Badge>
-                    <span className="font-mono text-[var(--text-muted)]">
-                      {asset.kind} · {formatBytes(asset.sizeBytes)}
-                    </span>
-                  </div>
-                  <p className="truncate text-sm font-medium">{asset.displayFilename}</p>
-                  <p className="mt-1 truncate font-mono text-[10px] text-[var(--text-muted)]">
-                    {asset.objectKey}
-                  </p>
-                  {asset.altText ? (
-                    <p className="mt-1 text-[var(--text-secondary)]">Alt: {asset.altText}</p>
-                  ) : null}
-                </div>
-
-                <div className="mt-4 flex flex-wrap gap-2">
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={downloadingId === asset.id || !data.storageConfigured}
-                    onClick={() => void handleDownload(asset)}
-                  >
-                    {downloadingId === asset.id ? 'Downloading...' : 'Download'}
-                  </Button>
-                  {asset.status === 'trashed' ? (
-                    <>
-                      <Button
-                        size="sm"
-                        variant="secondary"
-                        onClick={() => restoreMutation.mutate(asset.id)}
-                      >
-                        Restore
-                      </Button>
-                      <Button
-                        size="sm"
-                        variant="danger"
-                        onClick={() => deleteMutation.mutate({ id: asset.id, purge: true })}
-                      >
-                        Purge
-                      </Button>
-                    </>
-                  ) : (
-                    <Button
-                      size="sm"
-                      variant="danger"
-                      onClick={() => deleteMutation.mutate({ id: asset.id, purge: false })}
-                    >
-                      Trash
-                    </Button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        )}
-      </Card>
+      </FormSheet>
     </div>
   );
 }

@@ -2,7 +2,8 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { adminApi, type SiteSettingsRecord } from '../lib/apiClient.js';
-import { Badge, Button, Card, StatePanel } from '../components/ui/Primitives.js';
+import { Badge, Button, Card, StatePanel, ToggleSwitch } from '../components/ui/Primitives.js';
+import { ArrowRightIcon, FileTextIcon } from '../components/ui/Icons.js';
 import { useToast } from '../components/ui/ToastProvider.js';
 
 export function SiteControlsPage() {
@@ -59,28 +60,30 @@ export function SiteControlsPage() {
         title="Job-Seeking Availability Banner"
         description="Defaults OFF. When OFF, the public portfolio omits any availability indicator completely and never displays negative phrasing."
         actions={
-          <Badge tone={form.availability.enabled ? 'success' : 'neutral'}>
+          <Badge dot tone={form.availability.enabled ? 'success' : 'neutral'}>
             {form.availability.enabled ? 'Public Pill Active' : 'Hidden (OFF)'}
           </Badge>
         }
       >
         <div className="space-y-4">
-          <label className="flex items-center gap-3 text-sm font-medium">
-            <input
-              type="checkbox"
+          <div className="admin-muted rounded-xl p-4">
+            <ToggleSwitch
               checked={form.availability.enabled}
-              onChange={(e) =>
+              onChange={(enabled) =>
                 setForm({
                   ...form,
-                  availability: { ...form.availability, enabled: e.target.checked },
+                  availability: { ...form.availability, enabled },
                 })
               }
+              label="Display availability indicator on public Hero section"
             />
-            Display availability indicator on public Hero section
-          </label>
+          </div>
 
           <div>
-            <label htmlFor="availability-label-input" className="mb-1 block text-xs font-medium">
+            <label
+              htmlFor="availability-label-input"
+              className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]"
+            >
               Public Availability Label
             </label>
             <input
@@ -103,28 +106,26 @@ export function SiteControlsPage() {
         description="Control automatic Resend visitor acknowledgement and optional announcement banner."
       >
         <div className="space-y-4">
-          <label className="flex items-center gap-3 text-sm">
-            <input
-              type="checkbox"
+          <div className="admin-muted space-y-3.5 rounded-xl p-4">
+            <ToggleSwitch
               checked={form.emailAck.enabled}
-              onChange={(e) => setForm({ ...form, emailAck: { enabled: e.target.checked } })}
+              onChange={(enabled) => setForm({ ...form, emailAck: { enabled } })}
+              label="Send automatic acknowledgement email on valid public contact submission"
             />
-            Send automatic acknowledgement email on valid public contact submission
-          </label>
 
-          <label className="flex items-center gap-3 text-sm">
-            <input
-              type="checkbox"
-              checked={form.announcement.enabled}
-              onChange={(e) =>
-                setForm({
-                  ...form,
-                  announcement: { ...form.announcement, enabled: e.target.checked },
-                })
-              }
-            />
-            Enable subtle announcement strip
-          </label>
+            <div className="border-t border-[var(--border-subtle)] pt-3.5">
+              <ToggleSwitch
+                checked={form.announcement.enabled}
+                onChange={(enabled) =>
+                  setForm({
+                    ...form,
+                    announcement: { ...form.announcement, enabled },
+                  })
+                }
+                label="Enable subtle announcement strip"
+              />
+            </div>
+          </div>
 
           {form.announcement.enabled ? (
             <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -154,7 +155,7 @@ export function SiteControlsPage() {
             </div>
           ) : null}
 
-          <div className="flex justify-end">
+          <div className="flex justify-end border-t border-[var(--border-subtle)] pt-4">
             <Button
               variant="primary"
               disabled={saveMutation.isPending}
@@ -170,21 +171,23 @@ export function SiteControlsPage() {
         title="Resume PDF Management"
         description="Managed via Cloudflare R2 Media Library pipeline. No synthetic or placeholder resume URL is set."
         actions={
-          <div className="flex items-center gap-2">
-            <Badge tone={form.resume?.url ? 'success' : 'neutral'}>
+          <div className="flex flex-wrap items-center gap-2">
+            <Badge dot tone={form.resume?.url ? 'success' : 'neutral'}>
               {form.resume?.url ? 'Active PDF Live' : 'No Active PDF'}
             </Badge>
             <Link to="/resume">
               <Button size="sm" variant="secondary">
-                Open Resume Manager
+                <FileTextIcon className="h-3.5 w-3.5" />
+                <span>Open Resume Manager</span>
+                <ArrowRightIcon className="h-3 w-3" />
               </Button>
             </Link>
           </div>
         }
       >
-        <p className="text-xs text-[var(--text-secondary)]">
+        <p className="admin-muted rounded-xl p-3.5 text-xs text-[var(--text-secondary)]">
           Current public resume URL:{' '}
-          <span className="font-mono">
+          <span className="font-mono text-[var(--text-primary)]">
             {form.resume?.url ?? 'None configured (Hero CTA routes to #projects)'}
           </span>
         </p>

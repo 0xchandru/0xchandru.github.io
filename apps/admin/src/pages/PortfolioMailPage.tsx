@@ -1,6 +1,14 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Badge, Button, Card, StatePanel } from '../components/ui/Primitives.js';
+import { Badge, Button, Card, FormSheet, StatePanel } from '../components/ui/Primitives.js';
+import {
+  DownloadIcon,
+  EditIcon,
+  MailIcon,
+  RefreshIcon,
+  SearchIcon,
+  SendIcon,
+} from '../components/ui/Icons.js';
 import { useToast } from '../components/ui/ToastProvider.js';
 import { adminApi, type PortfolioMailMessageRecord } from '../lib/apiClient.js';
 
@@ -31,6 +39,7 @@ export function PortfolioMailPage() {
   const [tab, setTab] = useState<'all' | 'inbound' | 'outbound' | 'webhooks'>('all');
   const [search, setSearch] = useState('');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
   const [composeOpen, setComposeOpen] = useState(false);
   const [composeTo, setComposeTo] = useState('');
   const [composeSubject, setComposeSubject] = useState('');
@@ -143,37 +152,130 @@ export function PortfolioMailPage() {
   const items = mailQuery.data?.items ?? [];
   const detail = detailQuery.data?.message;
 
-  return (
-    <div className="space-y-6">
+  const renderMessageDetail = () => {
+    if (!selectedId) {
+      return (
+        <div className="admin-surface flex min-h-[340px] flex-col items-center justify-center rounded-2xl px-6 py-16 text-center">
+          <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]">
+            <MailIcon className="h-5 w-5" />
+          </span>
+          <p className="text-sm font-semibold text-[var(--text-primary)]">
+            Select an email to read
+          </p>
+          <p className="mt-1 max-w-sm text-xs text-[var(--text-secondary)]">
+            Read full messages, download attachments, inspect threads, or reply directly via Resend.
+          </p>
+        </div>
+      );
+    }
+
+    if (detailQuery.isLoading) {
+      return <StatePanel kind="loading" title="Loading message..." />;
+    }
+
+    if (detailQuery.isError || !detail) {
+      return (
+        <StatePanel
+          kind="error"
+          title="Unable to load message"
+          message={detailQuery.error?.message ?? 'Unable to retrieve message details'}
+        />
+      );
+    }
+
+    return (
       <Card
-        title="Portfolio Mail (Resend)"
-        description="Transactional outbound mail, inbound Resend domain messages, and webhook delivery telemetry — strictly separate from Gmail OAuth."
+        title={detail.subject || '(No subject)'}
+        description={`${detail.fromEmail} → ${detail.toEmails.join(', ')}`}
         actions={
-          <Button
-            size="sm"
-            variant="primary"
-            onClick={() => {
-              setComposeThreadId(undefined);
-              setComposeOpen((prev) => !prev);
-            }}
-          >
-            {composeOpen ? 'Close Composer' : 'Compose Mail'}
-          </Button>
+          <div className="flex flex-wrap gap-2">
+            <Badge dot tone={deliveryTone(detail.deliveryStatus)}>
+              {detail.deliveryStatus}
+            </Badge>
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => markReadMutation.mutate({ id: detail.id, isRead: !detail.isRead })}
+            >
+              {detail.isRead ? 'Mark Unread' : 'Mark Read'}
+            </Button>
+            {detail.direction === 'inbound' ? (
+              <Button size="sm" variant="primary" onClick={() => openReplyCompose(detail)}>
+                <SendIcon className="h-3.5 w-3.5" />
+                <span>Reply</span>
+              </Button>
+            ) : null}
+          </div>
         }
       >
-        <div className="mb-4 flex flex-wrap gap-2 text-xs">
-          <Badge tone={config?.resendConfigured ? 'success' : 'warning'}>
-            Resend API: {config?.resendConfigured ? 'Configured' : 'Disabled'}
-          </Badge>
-          <Badge tone={config?.inboundEnabled ? 'success' : 'neutral'}>
-            Inbound Domain: {config?.inboundEnabled ? 'Enabled' : 'Disabled'}
-          </Badge>
-          <Badge tone={config?.webhookConfigured ? 'success' : 'warning'}>
-            Svix Webhook Secret: {config?.webhookConfigured ? 'Configured' : 'Missing'}
-          </Badge>
-          {config?.fromEmail ? <Badge tone="neutral">From: {config.fromEmail}</Badge> : null}
-        </div>
+        <div className="space-y-4">
+          <div className="admin-muted rounded-xl p-4">
+            <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-[var(--text-primary)]">
+              {detail.bodyText}
+            </pre>
+          </div>
 
+          {detail.attachments.length > 0 ? (
+            <div>
+              <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Attachments ({detail.attachments.length})
+              </p>
+              <ul className="space-y-2">
+                {detail.attachments.map((att) => (
+                  <li
+                    key={att.id}
+                    className="admin-muted flex items-center justify-between rounded-xl px-3.5 py-2.5 text-xs"
+                  >
+                    <div>
+                      <p className="font-semibold text-[var(--text-primary)]">{att.filename}</p>
+                      <p className="font-mono text-[11px] text-[var(--text-muted)]">
+                        {att.mimeType} · {(att.sizeBytes / 1024).toFixed(1)} KB
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      disabled={attachmentDownloadMutation.isPending}
+                      onClick={() => attachmentDownloadMutation.mutate(att.id)}
+                    >
+                      <DownloadIcon className="h-3.5 w-3.5" />
+                      <span>Download</span>
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+
+          {detail.threadMessages.length > 1 ? (
+            <div className="border-t border-[var(--border-subtle)] pt-4">
+              <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+                Provider-Linked Thread ({detail.threadMessages.length})
+              </p>
+              <ul className="space-y-1.5 text-xs">
+                {detail.threadMessages.map((tm) => (
+                  <li
+                    key={tm.id}
+                    className="admin-muted flex items-center justify-between rounded-xl px-3.5 py-2.5"
+                  >
+                    <span className="truncate">
+                      {tm.direction}: {tm.fromEmail}
+                    </span>
+                    <Badge tone={deliveryTone(tm.deliveryStatus)}>{tm.deliveryStatus}</Badge>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          ) : null}
+        </div>
+      </Card>
+    );
+  };
+
+  return (
+    <div className="space-y-4">
+      {/* Top Mailbox Bar matching Reference Image 4 */}
+      <div className="admin-surface rounded-2xl p-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex flex-wrap gap-1.5" role="tablist" aria-label="Portfolio mail views">
             {(
@@ -190,9 +292,9 @@ export function PortfolioMailPage() {
                 role="tab"
                 aria-selected={tab === key}
                 onClick={() => setTab(key)}
-                className={`min-h-[36px] rounded-lg px-3 text-xs font-medium transition ${
+                className={`min-h-[34px] rounded-lg px-3 text-xs font-semibold transition ${
                   tab === key
-                    ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                    ? 'bg-[var(--accent)] text-white shadow-sm shadow-blue-600/20'
                     : 'bg-[var(--bg-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
                 }`}
               >
@@ -201,82 +303,62 @@ export function PortfolioMailPage() {
             ))}
           </div>
 
-          {tab !== 'webhooks' ? (
+          <div className="flex flex-wrap items-center gap-2">
+            {config?.fromEmail ? (
+              <span className="admin-muted rounded-lg px-2.5 py-1 font-mono text-[11px] text-[var(--text-secondary)]">
+                {config.fromEmail}
+              </span>
+            ) : null}
+            <Badge dot tone={config?.resendConfigured ? 'success' : 'warning'}>
+              Resend: {config?.resendConfigured ? 'On' : 'Disabled'}
+            </Badge>
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => {
+                setComposeThreadId(undefined);
+                setComposeOpen(true);
+              }}
+            >
+              <EditIcon className="h-3.5 w-3.5" />
+              <span>Compose</span>
+            </Button>
+          </div>
+        </div>
+
+        <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] pt-3 text-xs">
+          <Badge tone={config?.inboundEnabled ? 'success' : 'neutral'}>
+            Inbound Domain: {config?.inboundEnabled ? 'Enabled' : 'Disabled'}
+          </Badge>
+          <Badge tone={config?.webhookConfigured ? 'success' : 'warning'}>
+            Svix Webhook Secret: {config?.webhookConfigured ? 'Configured' : 'Missing'}
+          </Badge>
+        </div>
+      </div>
+
+      {tab !== 'webhooks' ? (
+        <div className="admin-surface flex flex-wrap items-center justify-between gap-2 rounded-2xl p-3">
+          <div className="relative min-w-[200px] flex-1">
+            <SearchIcon className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
             <input
               type="search"
               aria-label="Search portfolio mail"
               placeholder="Search sender, recipient, subject..."
               value={search}
               onChange={(e) => setSearch(e.target.value)}
-              className="admin-surface min-h-[38px] w-full max-w-xs rounded-lg px-3 text-xs outline-none focus:border-[var(--accent)]"
+              className="admin-input pl-9"
             />
-          ) : null}
-        </div>
-      </Card>
-
-      {composeOpen ? (
-        <Card
-          title={composeThreadId ? 'Reply in Thread' : 'Compose Portfolio Mail'}
-          description={`Delivered via Resend from ${config?.fromEmail || 'verified domain'}.`}
-        >
-          <form
-            className="space-y-3"
-            onSubmit={(e) => {
-              e.preventDefault();
-              sendMutation.mutate();
-            }}
+          </div>
+          <Button
+            size="sm"
+            variant="secondary"
+            onClick={() => void mailQuery.refetch()}
+            disabled={mailQuery.isFetching}
           >
-            <div className="grid grid-cols-1 gap-3 md:grid-cols-2">
-              <div>
-                <label htmlFor="compose-to" className="mb-1 block text-xs font-medium">
-                  Recipient Email
-                </label>
-                <input
-                  id="compose-to"
-                  type="email"
-                  required
-                  value={composeTo}
-                  onChange={(e) => setComposeTo(e.target.value)}
-                  className="admin-surface min-h-[38px] w-full rounded-lg px-3 text-xs outline-none focus:border-[var(--accent)]"
-                />
-              </div>
-              <div>
-                <label htmlFor="compose-subject" className="mb-1 block text-xs font-medium">
-                  Subject
-                </label>
-                <input
-                  id="compose-subject"
-                  type="text"
-                  required
-                  value={composeSubject}
-                  onChange={(e) => setComposeSubject(e.target.value)}
-                  className="admin-surface min-h-[38px] w-full rounded-lg px-3 text-xs outline-none focus:border-[var(--accent)]"
-                />
-              </div>
-            </div>
-            <div>
-              <label htmlFor="compose-body" className="mb-1 block text-xs font-medium">
-                Plain-Text Message Body
-              </label>
-              <textarea
-                id="compose-body"
-                rows={5}
-                required
-                value={composeBody}
-                onChange={(e) => setComposeBody(e.target.value)}
-                className="admin-surface w-full rounded-lg p-3 text-xs outline-none focus:border-[var(--accent)]"
-              />
-            </div>
-            <div className="flex gap-2">
-              <Button type="submit" size="sm" variant="primary" disabled={sendMutation.isPending}>
-                {sendMutation.isPending ? 'Sending...' : 'Send Email'}
-              </Button>
-              <Button type="button" size="sm" variant="ghost" onClick={() => setComposeOpen(false)}>
-                Cancel
-              </Button>
-            </div>
-          </form>
-        </Card>
+            <RefreshIcon className={`h-3.5 w-3.5 ${mailQuery.isFetching ? 'animate-spin' : ''}`} />
+            <span>Sync</span>
+          </Button>
+        </div>
       ) : null}
 
       {tab === 'webhooks' ? (
@@ -297,12 +379,9 @@ export function PortfolioMailPage() {
               {webhooksQuery.data?.webhooks.length ? (
                 <ul className="space-y-2.5">
                   {webhooksQuery.data.webhooks.map((w) => (
-                    <li
-                      key={w.id}
-                      className="rounded-lg border border-[var(--border-subtle)] p-3 text-xs"
-                    >
+                    <li key={w.id} className="admin-muted rounded-xl p-3 text-xs">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono font-medium">{w.eventType}</span>
+                        <span className="font-mono font-semibold">{w.eventType}</span>
                         <Badge
                           tone={
                             w.status === 'processed'
@@ -340,12 +419,9 @@ export function PortfolioMailPage() {
               {webhooksQuery.data?.jobs.length ? (
                 <ul className="space-y-2.5">
                   {webhooksQuery.data.jobs.map((job) => (
-                    <li
-                      key={job.id}
-                      className="rounded-lg border border-[var(--border-subtle)] p-3 text-xs"
-                    >
+                    <li key={job.id} className="admin-muted rounded-xl p-3 text-xs">
                       <div className="flex items-center justify-between gap-2">
-                        <span className="font-mono font-medium">{job.eventType}</span>
+                        <span className="font-mono font-semibold">{job.eventType}</span>
                         <Badge
                           tone={
                             job.status === 'completed'
@@ -388,155 +464,156 @@ export function PortfolioMailPage() {
         />
       ) : (
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          <div className="space-y-2.5 lg:col-span-5">
-            {items.map((msg) => (
-              <button
-                key={msg.id}
-                type="button"
-                onClick={() => setSelectedId(msg.id)}
-                className={`admin-surface w-full rounded-xl p-4 text-left transition ${
-                  selectedId === msg.id
-                    ? 'border-[var(--accent)] ring-1 ring-[var(--accent)]'
-                    : 'hover:border-[var(--border-strong)]'
-                }`}
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <span className="truncate font-mono text-xs font-medium">
-                    {msg.direction === 'inbound' ? msg.fromEmail : msg.toEmails.join(', ')}
-                  </span>
-                  <Badge tone={deliveryTone(msg.deliveryStatus)}>
-                    {msg.direction} · {msg.deliveryStatus}
-                  </Badge>
-                </div>
-                <p className="mt-1.5 truncate text-sm font-semibold">
-                  {msg.subject || '(No subject)'}
-                </p>
-                <p className="mt-1 line-clamp-2 text-xs text-[var(--text-secondary)]">
-                  {msg.previewText}
-                </p>
-                <div className="mt-2 flex items-center justify-between text-[11px] text-[var(--text-muted)]">
-                  <span>
-                    {new Date(msg.receivedAt || msg.sentAt || msg.createdAt).toLocaleString(
-                      'en-IN',
-                      {
-                        timeZone: 'Asia/Kolkata',
-                      },
-                    )}{' '}
-                    IST
-                  </span>
-                  {msg.attachmentCount ? <span>{msg.attachmentCount} attachment(s)</span> : null}
-                </div>
-              </button>
-            ))}
+          <div className="admin-surface overflow-hidden rounded-2xl lg:col-span-5">
+            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-2.5 text-xs text-[var(--text-muted)]">
+              <span className="font-medium">Messages</span>
+              <span className="font-mono">{items.length} shown</span>
+            </div>
+            <div className="divide-y divide-[var(--border-subtle)]">
+              {items.map((msg) => {
+                const displayAddr =
+                  msg.direction === 'inbound' ? msg.fromEmail : msg.toEmails.join(', ');
+                const initial = displayAddr.slice(0, 2).toUpperCase() || '@';
+                return (
+                  <button
+                    key={msg.id}
+                    type="button"
+                    onClick={() => {
+                      setSelectedId(msg.id);
+                      setMobileDetailOpen(true);
+                    }}
+                    className={`w-full p-4 text-left transition ${
+                      selectedId === msg.id
+                        ? 'bg-[var(--accent-soft)]'
+                        : 'hover:bg-[var(--bg-surface-hover)]'
+                    }`}
+                  >
+                    <div className="flex items-start gap-3">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--bg-muted)] font-mono text-xs font-bold text-[var(--text-primary)]">
+                        {initial}
+                      </span>
+                      <div className="min-w-0 flex-1">
+                        <div className="flex items-center justify-between gap-2">
+                          <span className="truncate font-mono text-xs font-semibold text-[var(--text-primary)]">
+                            {displayAddr}
+                          </span>
+                          <Badge tone={deliveryTone(msg.deliveryStatus)}>
+                            {msg.deliveryStatus}
+                          </Badge>
+                        </div>
+                        <p className="mt-1 truncate text-sm font-semibold text-[var(--text-primary)]">
+                          {msg.subject || '(No subject)'}
+                        </p>
+                        <p className="mt-0.5 line-clamp-1 text-xs text-[var(--text-secondary)]">
+                          {msg.previewText}
+                        </p>
+                        <p className="mt-1.5 font-mono text-[10px] text-[var(--text-muted)]">
+                          {new Date(msg.receivedAt || msg.sentAt || msg.createdAt).toLocaleString(
+                            'en-IN',
+                            { timeZone: 'Asia/Kolkata' },
+                          )}{' '}
+                          IST
+                          {msg.attachmentCount ? ` · ${msg.attachmentCount} attachment(s)` : ''}
+                        </p>
+                      </div>
+                    </div>
+                  </button>
+                );
+              })}
+            </div>
           </div>
 
-          <div className="lg:col-span-7">
-            {!selectedId ? (
-              <StatePanel
-                kind="empty"
-                title="Select a message"
-                message="Inspect full plain-text content, delivery status, provider-verified thread history, and private attachment downloads."
-              />
-            ) : detailQuery.isLoading ? (
-              <StatePanel kind="loading" title="Loading message..." />
-            ) : detailQuery.isError || !detail ? (
-              <StatePanel
-                kind="error"
-                title="Unable to load message"
-                message={detailQuery.error?.message ?? 'Unable to retrieve message details'}
-              />
-            ) : (
-              <Card
-                title={detail.subject || '(No subject)'}
-                description={`${detail.fromEmail} → ${detail.toEmails.join(', ')}`}
-                actions={
-                  <div className="flex flex-wrap gap-2">
-                    <Badge tone={deliveryTone(detail.deliveryStatus)}>
-                      {detail.deliveryStatus}
-                    </Badge>
-                    <Button
-                      size="sm"
-                      variant="secondary"
-                      onClick={() =>
-                        markReadMutation.mutate({ id: detail.id, isRead: !detail.isRead })
-                      }
-                    >
-                      {detail.isRead ? 'Mark Unread' : 'Mark Read'}
-                    </Button>
-                    {detail.direction === 'inbound' ? (
-                      <Button size="sm" variant="primary" onClick={() => openReplyCompose(detail)}>
-                        Reply
-                      </Button>
-                    ) : null}
-                  </div>
-                }
-              >
-                <div className="space-y-4">
-                  <div className="rounded-lg bg-[var(--bg-muted)] p-4">
-                    <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-[var(--text-primary)]">
-                      {detail.bodyText}
-                    </pre>
-                  </div>
-
-                  {detail.attachments.length > 0 ? (
-                    <div>
-                      <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                        Attachments ({detail.attachments.length})
-                      </p>
-                      <ul className="space-y-2">
-                        {detail.attachments.map((att) => (
-                          <li
-                            key={att.id}
-                            className="flex items-center justify-between rounded-lg border border-[var(--border-subtle)] px-3 py-2 text-xs"
-                          >
-                            <div>
-                              <p className="font-medium">{att.filename}</p>
-                              <p className="font-mono text-[11px] text-[var(--text-muted)]">
-                                {att.mimeType} · {(att.sizeBytes / 1024).toFixed(1)} KB
-                              </p>
-                            </div>
-                            <Button
-                              size="sm"
-                              variant="secondary"
-                              disabled={attachmentDownloadMutation.isPending}
-                              onClick={() => attachmentDownloadMutation.mutate(att.id)}
-                            >
-                              Download
-                            </Button>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ) : null}
-
-                  {detail.threadMessages.length > 1 ? (
-                    <div className="border-t border-[var(--border-subtle)] pt-4">
-                      <p className="mb-2 text-xs font-semibold uppercase tracking-wider text-[var(--text-muted)]">
-                        Provider-Linked Thread ({detail.threadMessages.length})
-                      </p>
-                      <ul className="space-y-1.5 text-xs">
-                        {detail.threadMessages.map((tm) => (
-                          <li
-                            key={tm.id}
-                            className="flex items-center justify-between rounded-lg bg-[var(--bg-muted)] px-3 py-2"
-                          >
-                            <span className="truncate">
-                              {tm.direction}: {tm.fromEmail}
-                            </span>
-                            <Badge tone={deliveryTone(tm.deliveryStatus)}>
-                              {tm.deliveryStatus}
-                            </Badge>
-                          </li>
-                        ))}
-                      </ul>
-                    </div>
-                  ) : null}
-                </div>
-              </Card>
-            )}
-          </div>
+          <div className="hidden lg:col-span-7 lg:block">{renderMessageDetail()}</div>
         </div>
       )}
+
+      {/* Mobile reading sheet */}
+      <div className="lg:hidden">
+        <FormSheet
+          open={Boolean(selectedId && mobileDetailOpen && tab !== 'webhooks')}
+          onClose={() => setMobileDetailOpen(false)}
+          title={detail ? detail.subject || '(No subject)' : 'Message Detail'}
+          description={detail ? detail.fromEmail : undefined}
+        >
+          {renderMessageDetail()}
+        </FormSheet>
+      </div>
+
+      {/* Responsive Compose Modal / Bottom Sheet Drawer */}
+      <FormSheet
+        open={composeOpen}
+        onClose={() => setComposeOpen(false)}
+        title={composeThreadId ? 'Reply in Thread' : 'Compose Portfolio Mail'}
+        description={`Delivered via Resend from ${config?.fromEmail || 'verified domain'}.`}
+      >
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            sendMutation.mutate();
+          }}
+        >
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="compose-to"
+                className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]"
+              >
+                Recipient Email
+              </label>
+              <input
+                id="compose-to"
+                type="email"
+                required
+                value={composeTo}
+                onChange={(e) => setComposeTo(e.target.value)}
+                className="admin-input"
+              />
+            </div>
+            <div>
+              <label
+                htmlFor="compose-subject"
+                className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]"
+              >
+                Subject
+              </label>
+              <input
+                id="compose-subject"
+                type="text"
+                required
+                value={composeSubject}
+                onChange={(e) => setComposeSubject(e.target.value)}
+                className="admin-input"
+              />
+            </div>
+          </div>
+          <div>
+            <label
+              htmlFor="compose-body"
+              className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]"
+            >
+              Plain-Text Message Body
+            </label>
+            <textarea
+              id="compose-body"
+              rows={5}
+              required
+              value={composeBody}
+              onChange={(e) => setComposeBody(e.target.value)}
+              className="admin-input"
+            />
+          </div>
+          <div className="flex flex-wrap justify-end gap-2 border-t border-[var(--border-subtle)] pt-4">
+            <Button type="button" variant="ghost" onClick={() => setComposeOpen(false)}>
+              Cancel
+            </Button>
+            <Button type="submit" variant="primary" disabled={sendMutation.isPending}>
+              <SendIcon className="h-3.5 w-3.5" />
+              <span>{sendMutation.isPending ? 'Sending...' : 'Send Email'}</span>
+            </Button>
+          </div>
+        </form>
+      </FormSheet>
     </div>
   );
 }

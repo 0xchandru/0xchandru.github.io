@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { useTheme } from '../../lib/theme.js';
+import { CloseIcon, SearchIcon } from '../ui/Icons.js';
 
 export interface PaletteItem {
   id: string;
@@ -156,13 +157,17 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       role="dialog"
       aria-modal="true"
       aria-label="Admin command palette"
-      className="fixed inset-0 z-50 flex items-start justify-center bg-black/60 p-4 pt-20 backdrop-blur-xs"
+      className="admin-backdrop-in fixed inset-0 z-50 flex items-end justify-center bg-black/65 backdrop-blur-sm sm:items-start sm:p-4 sm:pt-20"
       onClick={(e) => {
         if (e.target === e.currentTarget) closeAndReset();
       }}
     >
-      <div className="admin-overlay w-full max-w-lg overflow-hidden rounded-xl shadow-2xl">
-        <div className="border-b border-[var(--border-subtle)] p-3">
+      <div className="admin-overlay admin-sheet-in flex max-h-[85dvh] w-full flex-col overflow-hidden rounded-t-3xl sm:max-w-lg sm:rounded-2xl">
+        <div className="flex justify-center pt-2.5 sm:hidden" aria-hidden="true">
+          <span className="h-1 w-10 rounded-full bg-[var(--border-strong)]" />
+        </div>
+        <div className="flex items-center gap-2 border-b border-[var(--border-subtle)] px-4 py-3">
+          <SearchIcon className="h-4 w-4 shrink-0 text-[var(--text-muted)]" />
           <input
             ref={inputRef}
             type="search"
@@ -177,13 +182,21 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
               }
             }}
             placeholder="Jump to module, setting, or theme..."
-            className="admin-input border-none bg-transparent"
+            className="w-full bg-transparent text-sm text-[var(--text-primary)] placeholder:text-[var(--text-muted)] focus:outline-none"
             aria-label="Filter commands"
           />
+          <button
+            type="button"
+            onClick={closeAndReset}
+            aria-label="Close command palette"
+            className="inline-flex h-7 w-7 shrink-0 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]"
+          >
+            <CloseIcon className="h-4 w-4" />
+          </button>
         </div>
         <ul className="max-h-80 overflow-y-auto p-2" role="listbox">
           {filtered.length === 0 ? (
-            <li className="px-3 py-4 text-center text-xs text-[var(--text-muted)]">
+            <li className="px-3 py-6 text-center text-xs text-[var(--text-muted)]">
               No matching commands
             </li>
           ) : (
@@ -195,10 +208,12 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
                     item.action();
                     closeAndReset();
                   }}
-                  className="flex w-full items-center justify-between rounded-lg px-3 py-2.5 text-left text-sm hover:bg-[var(--bg-muted)]"
+                  className="flex w-full items-center justify-between rounded-xl px-3 py-2.5 text-left text-sm transition hover:bg-[var(--bg-muted)]"
                 >
-                  <span>{item.label}</span>
-                  <span className="font-mono text-xs text-[var(--text-muted)]">{item.hint}</span>
+                  <span className="font-medium text-[var(--text-primary)]">{item.label}</span>
+                  <span className="rounded-md bg-[var(--bg-muted)] px-2 py-0.5 font-mono text-[11px] text-[var(--text-muted)]">
+                    {item.hint}
+                  </span>
                 </button>
               </li>
             ))

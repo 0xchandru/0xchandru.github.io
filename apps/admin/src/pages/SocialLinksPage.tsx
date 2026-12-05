@@ -1,13 +1,29 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useState, type FormEvent } from 'react';
 import { adminApi, type SocialLinkRecord } from '../lib/apiClient.js';
-import { Badge, Button, Card, StatePanel } from '../components/ui/Primitives.js';
+import {
+  Badge,
+  Button,
+  Card,
+  FormSheet,
+  StatePanel,
+  ToggleSwitch,
+} from '../components/ui/Primitives.js';
+import {
+  ChevronDownIcon,
+  ChevronUpIcon,
+  EditIcon,
+  ExternalLinkIcon,
+  GripIcon,
+  SocialBrandBadge,
+} from '../components/ui/Icons.js';
 import { useToast } from '../components/ui/ToastProvider.js';
 
 export function SocialLinksPage() {
   const qc = useQueryClient();
   const { pushToast } = useToast();
   const [rowsDraft, setRowsDraft] = useState<SocialLinkRecord[] | null>(null);
+  const [editingRow, setEditingRow] = useState<SocialLinkRecord | null>(null);
 
   const listQuery = useQuery({
     queryKey: ['admin', 'social-links'],
@@ -32,6 +48,7 @@ export function SocialLinksPage() {
       }),
     onSuccess: async (res) => {
       setRowsDraft(null);
+      setEditingRow(null);
       await invalidate();
       pushToast({ tone: 'success', title: `Saved ${res.socialLink.label}` });
     },
@@ -61,10 +78,6 @@ export function SocialLinksPage() {
     );
   };
 
-  const updateRowField = (idx: number, patch: Partial<SocialLinkRecord>) => {
-    setRowsDraft(rows.map((r, i) => (i === idx ? { ...r, ...patch } : r)));
-  };
-
   if (listQuery.isLoading) {
     return <StatePanel kind="loading" title="Loading social provider slots..." />;
   }
@@ -80,102 +93,163 @@ export function SocialLinksPage() {
   }
 
   return (
-    <Card
-      title="Social Provider Slots"
-      description="GitHub and TryHackMe use supplied URLs. Disabled slots never render blank icons publicly. Enabling a provider requires a valid HTTPS URL."
-    >
-      <div className="space-y-3">
-        {rows.map((row, idx) => (
-          <div key={row.provider} className="rounded-xl border border-[var(--border-subtle)] p-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <div className="flex items-center gap-2">
-                <span className="font-mono text-xs font-semibold uppercase">{row.provider}</span>
-                <Badge tone={row.enabled ? 'success' : 'neutral'}>
-                  {row.enabled ? 'Enabled' : 'Disabled'}
-                </Badge>
-              </div>
-              <div className="flex items-center gap-2">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={idx === 0 || reorderMutation.isPending}
-                  onClick={() => moveRow(idx, -1)}
-                  aria-label={`Move ${row.label} up`}
-                >
-                  Move Up
-                </Button>
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  disabled={idx === rows.length - 1 || reorderMutation.isPending}
-                  onClick={() => moveRow(idx, 1)}
-                  aria-label={`Move ${row.label} down`}
-                >
-                  Move Down
-                </Button>
-                <Button
-                  size="sm"
-                  variant="primary"
-                  disabled={saveRowMutation.isPending}
-                  onClick={() => saveRowMutation.mutate(row)}
-                >
-                  Save
-                </Button>
-              </div>
-            </div>
+    <div className="space-y-6">
+      <Card
+        title="Social Media & Platform Links"
+        description="Reorder slots smoothly, toggle public visibility switches, or edit profile URLs. Disabled slots never render blank icons publicly."
+      >
+        <div className="space-y-2.5">
+          {rows.map((row, idx) => (
+            <div
+              key={row.provider}
+              className="admin-muted flex flex-wrap items-center justify-between gap-4 rounded-xl px-4 py-3.5 transition hover:border-[var(--border-strong)]"
+            >
+              <div className="flex min-w-0 flex-1 items-center gap-3">
+                <div className="flex flex-col items-center gap-0.5">
+                  <button
+                    type="button"
+                    disabled={idx === 0 || reorderMutation.isPending}
+                    onClick={() => moveRow(idx, -1)}
+                    aria-label={`Move ${row.label} up`}
+                    className="rounded p-0.5 text-[var(--text-muted)] transition hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)] disabled:opacity-30"
+                  >
+                    <ChevronUpIcon className="h-3.5 w-3.5" />
+                  </button>
+                  <GripIcon className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+                  <button
+                    type="button"
+                    disabled={idx === rows.length - 1 || reorderMutation.isPending}
+                    onClick={() => moveRow(idx, 1)}
+                    aria-label={`Move ${row.label} down`}
+                    className="rounded p-0.5 text-[var(--text-muted)] transition hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)] disabled:opacity-30"
+                  >
+                    <ChevronDownIcon className="h-3.5 w-3.5" />
+                  </button>
+                </div>
 
-            <div className="mt-3 grid grid-cols-1 gap-3 sm:grid-cols-3">
-              <div>
-                <label className="mb-1 block text-xs text-[var(--text-secondary)]">Label</label>
-                <input
-                  className="admin-input"
-                  value={row.label}
-                  onChange={(e) => updateRowField(idx, { label: e.target.value })}
-                />
-              </div>
-              <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs text-[var(--text-secondary)]">
-                  Verified Profile URL
-                </label>
-                <input
-                  type="url"
-                  className="admin-input font-mono"
-                  placeholder="https://..."
-                  value={row.url}
-                  onChange={(e) => updateRowField(idx, { url: e.target.value })}
-                />
-              </div>
-            </div>
+                <SocialBrandBadge provider={row.provider} />
 
-            <div className="mt-3 flex flex-wrap gap-4 text-xs text-[var(--text-secondary)]">
-              <label className="flex items-center gap-2 font-medium text-[var(--text-primary)]">
-                <input
-                  type="checkbox"
+                <div className="min-w-0 flex-1">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <span className="text-sm font-semibold text-[var(--text-primary)]">
+                      {row.label}
+                    </span>
+                    <Badge tone={row.enabled ? 'success' : 'neutral'}>
+                      {row.enabled ? 'Enabled' : 'Off'}
+                    </Badge>
+                  </div>
+                  {row.url ? (
+                    <a
+                      href={row.url}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="mt-0.5 inline-flex max-w-full items-center gap-1 truncate font-mono text-xs text-[var(--accent)] hover:underline"
+                    >
+                      <span className="truncate">{row.url}</span>
+                      <ExternalLinkIcon className="h-3 w-3 shrink-0" />
+                    </a>
+                  ) : (
+                    <p className="mt-0.5 text-xs italic text-[var(--text-muted)]">
+                      No verified URL configured yet
+                    </p>
+                  )}
+                </div>
+              </div>
+
+              <div className="flex shrink-0 items-center gap-3">
+                <Button size="sm" variant="secondary" onClick={() => setEditingRow({ ...row })}>
+                  <EditIcon className="h-3.5 w-3.5" />
+                  <span>Edit</span>
+                </Button>
+
+                <ToggleSwitch
                   checked={row.enabled}
-                  onChange={(e) => updateRowField(idx, { enabled: e.target.checked })}
+                  showStateText
+                  disabled={saveRowMutation.isPending}
+                  label=""
+                  ariaLabel={`Toggle ${row.label} visibility`}
+                  onChange={(nextEnabled) =>
+                    saveRowMutation.mutate({
+                      ...row,
+                      enabled: nextEnabled,
+                    })
+                  }
                 />
-                Enable publicly
-              </label>
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={row.showInFooter}
-                  onChange={(e) => updateRowField(idx, { showInFooter: e.target.checked })}
-                />
-                Show in Footer
-              </label>
-              <label className="flex items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={row.showInContact}
-                  onChange={(e) => updateRowField(idx, { showInContact: e.target.checked })}
-                />
-                Show in Profiles / Contact
-              </label>
+              </div>
             </div>
-          </div>
-        ))}
-      </div>
-    </Card>
+          ))}
+        </div>
+      </Card>
+
+      <FormSheet
+        open={Boolean(editingRow)}
+        onClose={() => setEditingRow(null)}
+        title={editingRow ? `Edit ${editingRow.label}` : 'Edit Social Link'}
+        description="Updates label, verified HTTPS profile URL, and placement switches."
+      >
+        {editingRow ? (
+          <form
+            className="space-y-4"
+            onSubmit={(e: FormEvent) => {
+              e.preventDefault();
+              saveRowMutation.mutate(editingRow);
+            }}
+          >
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+                Display Label
+              </label>
+              <input
+                required
+                className="admin-input"
+                value={editingRow.label}
+                onChange={(e) => setEditingRow({ ...editingRow, label: e.target.value })}
+              />
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+                Verified Profile URL (HTTPS)
+              </label>
+              <input
+                type="url"
+                className="admin-input font-mono"
+                placeholder="https://..."
+                value={editingRow.url}
+                onChange={(e) => setEditingRow({ ...editingRow, url: e.target.value })}
+              />
+            </div>
+
+            <div className="admin-muted space-y-3 rounded-xl p-3.5">
+              <ToggleSwitch
+                checked={editingRow.enabled}
+                onChange={(enabled) => setEditingRow({ ...editingRow, enabled })}
+                label="Enable publicly"
+                description="Enabling a slot requires a valid HTTPS URL."
+              />
+              <ToggleSwitch
+                checked={editingRow.showInFooter}
+                onChange={(showInFooter) => setEditingRow({ ...editingRow, showInFooter })}
+                label="Show in Footer"
+              />
+              <ToggleSwitch
+                checked={editingRow.showInContact}
+                onChange={(showInContact) => setEditingRow({ ...editingRow, showInContact })}
+                label="Show in Profiles / Contact"
+              />
+            </div>
+
+            <div className="flex flex-wrap justify-end gap-2 border-t border-[var(--border-subtle)] pt-4">
+              <Button type="button" variant="ghost" onClick={() => setEditingRow(null)}>
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" disabled={saveRowMutation.isPending}>
+                {saveRowMutation.isPending ? 'Saving...' : 'Save Changes'}
+              </Button>
+            </div>
+          </form>
+        ) : null}
+      </FormSheet>
+    </div>
   );
 }
