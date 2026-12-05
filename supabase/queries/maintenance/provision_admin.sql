@@ -1,0 +1,19 @@
+-- ============================================================================
+-- Out-of-Band Single Super Admin Allowlist Provisioning Template
+-- ============================================================================
+-- Run manually as a privileged operator after creating the single admin user
+-- in Supabase Auth (with public sign-up disabled and email verified).
+-- Replace :admin_auth_uuid with the real immutable Supabase auth.users.id UUID.
+
+-- Example:
+-- INSERT INTO public.admin_allowlist (auth_user_id, verified_email, display_name, is_active)
+-- VALUES (
+--   '00000000-0000-0000-0000-000000000000'::uuid,
+--   'chandraprakash.codes@gmail.com',
+--   'Chandraprakash C',
+--   true
+-- )
+-- ON CONFLICT (auth_user_id) DO UPDATE
+--   SET verified_email = EXCLUDED.verified_email,
+--       display_name   = EXCLUDED.display_name,
+--       is_active      = EXCLUDED.is_active;

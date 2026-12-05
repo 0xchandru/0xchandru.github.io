@@ -1,0 +1,232 @@
+import type {
+  AdminCertificationCreate,
+  AdminCertificationUpdate,
+  AdminEducationUpdate,
+  AdminExperienceCreate,
+  AdminExperienceUpdate,
+  AdminProfileUpdate,
+  AdminProjectCreate,
+  AdminProjectUpdate,
+  AdminSkillCreate,
+  AdminSkillUpdate,
+  AdminSocialLinkUpdate,
+  AnalyticsEventRequest,
+  ContactSubmissionRequest,
+  OtpPurpose,
+} from '@portfolio/shared';
+
+export interface AdminAllowlistRecord {
+  id: string;
+  authUserId: string;
+  verifiedEmail: string;
+  displayName: string;
+  isActive: boolean;
+}
+
+export interface AdminChallengeRecord {
+  id: string;
+  adminId: string;
+  purpose: OtpPurpose;
+  otpHmac: string;
+  expiresAt: Date;
+  attemptCount: number;
+  maxAttempts: number;
+  resendCount: number;
+  lastSentAt: Date;
+  consumedAt: Date | null;
+  invalidatedAt: Date | null;
+}
+
+export interface AdminSessionWithAllowlist {
+  sessionId: string;
+  tokenHmac: string;
+  csrfHmac: string;
+  adminId: string;
+  authUserId: string;
+  verifiedEmail: string;
+  displayName: string;
+  adminIsActive: boolean;
+  userAgentSummary: string;
+  lastReauthenticatedAt: Date;
+  lastSeenAt: Date;
+  idleExpiresAt: Date;
+  absoluteExpiresAt: Date;
+  revokedAt: Date | null;
+  createdAt: Date;
+}
+
+export interface OutboxEventRecord {
+  id: string;
+  eventType: string;
+  aggregateType: string;
+  aggregateId: string;
+  idempotencyKey: string;
+  payload: Record<string, unknown>;
+  status: string;
+  attemptCount: number;
+  maxAttempts: number;
+}
+
+export interface AuditLogInput {
+  actorAdminId: string | null;
+  sessionId: string | null;
+  action: string;
+  targetType: string;
+  targetId?: string | null;
+  result: 'success' | 'denied' | 'failure';
+  requestId?: string | null;
+  metadata?: Record<string, unknown>;
+}
+
+export interface PortfolioStore {
+  ping(): Promise<boolean>;
+
+  consumeRateLimit(
+    bucketKey: string,
+    windowSeconds: number,
+    maxHits: number,
+  ): Promise<{ allowed: boolean; remaining: number; resetAt: Date }>;
+
+  // Auth & Security
+  getActiveAdminAllowlist(): Promise<AdminAllowlistRecord | null>;
+  createOtpChallenge(input: {
+    adminId: string;
+    purpose: OtpPurpose;
+    otpHmac: string;
+    expiresAt: Date;
+    maxAttempts: number;
+    requestId: string | null;
+  }): Promise<string>;
+  getOtpChallengeById(challengeId: string): Promise<AdminChallengeRecord | null>;
+  countRecentOtpChallenges(adminId: string, windowMinutes: number): Promise<number>;
+  updateOtpChallengeForResend(input: {
+    challengeId: string;
+    otpHmac: string;
+    expiresAt: Date;
+  }): Promise<void>;
+  consumeOtpChallenge(
+    challengeId: string,
+    expectedPurpose: OtpPurpose,
+    providedHmac: string,
+  ): Promise<{ verified: boolean; reason: string; adminId: string | null }>;
+
+  createAdminSession(input: {
+    tokenHmac: string;
+    csrfHmac: string;
+    adminId: string;
+    userAgentSummary: string;
+    ipHmac: string | null;
+    idleExpiresAt: Date;
+    absoluteExpiresAt: Date;
+  }): Promise<AdminSessionWithAllowlist>;
+  getSessionByTokenHmac(tokenHmac: string): Promise<AdminSessionWithAllowlist | null>;
+  touchSession(sessionId: string, nextIdleExpiresAt: Date): Promise<void>;
+  rotateSessionToken(input: {
+    sessionId: string;
+    newTokenHmac: string;
+    newCsrfHmac: string;
+    newIdleExpiresAt: Date;
+    markReauthenticated: boolean;
+  }): Promise<AdminSessionWithAllowlist | null>;
+  listAdminSessions(adminId: string): Promise<AdminSessionWithAllowlist[]>;
+  revokeSessionById(adminId: string, sessionId: string, reason: string): Promise<boolean>;
+  revokeOtherSessions(adminId: string, keepSessionId: string, reason: string): Promise<number>;
+  revokeAllSessions(adminId: string, reason: string): Promise<number>;
+  appendAuditLog(input: AuditLogInput): Promise<void>;
+  listAuditLogs(limit: number): Promise<Array<Record<string, unknown>>>;
+
+  // Public Reads & Submissions
+  getPublicProfile(): Promise<Record<string, unknown> | null>;
+  listPublicProjects(): Promise<Array<Record<string, unknown>>>;
+  getPublicProjectBySlug(slug: string): Promise<Record<string, unknown> | null>;
+  listPublicExperiences(): Promise<Array<Record<string, unknown>>>;
+  listPublicCertifications(): Promise<Array<Record<string, unknown>>>;
+  getPublicSiteSettings(): Promise<Record<string, unknown>>;
+  createContactEnquiryWithOutbox(input: {
+    data: ContactSubmissionRequest;
+    ipHmac: string | null;
+    idempotencyKey: string | null;
+  }): Promise<{ enquiryId: string; deduplicated: boolean }>;
+  recordAnalyticsEvent(input: AnalyticsEventRequest): Promise<void>;
+
+  // Admin CMS
+  getAdminOverview(): Promise<Record<string, unknown>>;
+  listAdminProjects(): Promise<Array<Record<string, unknown>>>;
+  getAdminProjectById(id: string): Promise<Record<string, unknown> | null>;
+  listProjectRevisions(projectId: string): Promise<Array<Record<string, unknown>>>;
+  createAdminProject(input: AdminProjectCreate): Promise<Record<string, unknown>>;
+  duplicateAdminProject(id: string): Promise<Record<string, unknown> | null>;
+  updateAdminProject(
+    id: string,
+    input: AdminProjectUpdate,
+  ): Promise<Record<string, unknown> | null>;
+  reorderAdminProjects(items: Array<{ id: string; sortOrder: number }>): Promise<void>;
+  publishAdminProject(
+    id: string,
+    actorAdminId: string,
+    changeSummary: string,
+  ): Promise<{ projectId: string; newVersion: number; revisionId: string; outboxId: string }>;
+
+  listAdminExperiences(): Promise<Array<Record<string, unknown>>>;
+  createAdminExperience(input: AdminExperienceCreate): Promise<Record<string, unknown>>;
+  updateAdminExperience(
+    id: string,
+    input: AdminExperienceUpdate,
+  ): Promise<Record<string, unknown> | null>;
+  deleteAdminExperience(id: string): Promise<boolean>;
+
+  listAdminCertifications(): Promise<Array<Record<string, unknown>>>;
+  createAdminCertification(input: AdminCertificationCreate): Promise<Record<string, unknown>>;
+  updateAdminCertification(
+    id: string,
+    input: AdminCertificationUpdate,
+  ): Promise<Record<string, unknown> | null>;
+  deleteAdminCertification(id: string): Promise<boolean>;
+
+  getAdminProfileBundle(): Promise<Record<string, unknown> | null>;
+  updateAdminProfile(input: AdminProfileUpdate): Promise<Record<string, unknown> | null>;
+  updateAdminEducation(
+    id: string,
+    input: AdminEducationUpdate,
+  ): Promise<Record<string, unknown> | null>;
+  createAdminSkill(input: AdminSkillCreate): Promise<Record<string, unknown>>;
+  updateAdminSkill(id: string, input: AdminSkillUpdate): Promise<Record<string, unknown> | null>;
+  deleteAdminSkill(id: string): Promise<boolean>;
+
+  listAdminSocialLinks(): Promise<Array<Record<string, unknown>>>;
+  updateAdminSocialLink(input: AdminSocialLinkUpdate): Promise<Record<string, unknown>>;
+  reorderAdminSocialLinks(items: Array<{ provider: string; sortOrder: number }>): Promise<void>;
+  getAdminSiteSettings(): Promise<Record<string, unknown>>;
+  updateAdminSiteSettings(input: {
+    availability?: { enabled: boolean; label: string } | undefined;
+    emailAck?: { enabled: boolean } | undefined;
+    announcement?: { enabled: boolean; text: string; href: string } | undefined;
+  }): Promise<Record<string, unknown>>;
+
+  // Webhooks & Outbox Worker
+  recordWebhookEventIfNew(input: {
+    provider: 'resend' | 'gmail';
+    providerEventId: string;
+    eventType: string;
+    summaryJson: Record<string, unknown>;
+  }): Promise<{ inserted: boolean; id: string | null }>;
+  claimOutboxEvents(
+    workerId: string,
+    limit: number,
+    leaseSeconds: number,
+  ): Promise<OutboxEventRecord[]>;
+  completeOutboxEvent(outboxId: string): Promise<void>;
+  failOutboxEvent(
+    outboxId: string,
+    errorSummary: string,
+    nextAvailableAt: Date | null,
+    deadLetter: boolean,
+  ): Promise<void>;
+  enqueueOutboxEvent(input: {
+    eventType: string;
+    aggregateType: string;
+    aggregateId: string;
+    idempotencyKey: string;
+    payload: Record<string, unknown>;
+  }): Promise<void>;
+}

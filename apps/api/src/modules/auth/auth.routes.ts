@@ -1,0 +1,261 @@
+import { Router, type Request, type Response } from 'express';
+import {
+  authChangePasswordRequestSchema,
+  authLoginRequestSchema,
+  authReauthenticateRequestSchema,
+  authResendOtpRequestSchema,
+  authVerifyOtpRequestSchema,
+} from '@portfolio/shared';
+import type { ApiEnv } from '../../config/env.js';
+import {
+  clearSessionCookie,
+  setSessionCookie,
+  type AuthenticatedAdminContext,
+  type createAuthMiddleware,
+} from '../../middleware/auth.js';
+import { createRateLimiter } from '../../middleware/rateLimit.js';
+import { validateBody } from '../../middleware/validate.js';
+import type { PortfolioStore } from '../../repositories/portfolioStore.js';
+import type { AuthService } from './auth.service.js';
+
+export function createAuthRouter(deps: {
+  env: ApiEnv;
+  store: PortfolioStore;
+  authService: AuthService;
+  authMiddleware: ReturnType<typeof createAuthMiddleware>;
+}) {
+  const router = Router();
+  const loginLimiter = createRateLimiter({
+    store: deps.store,
+    hmacKey: deps.env.APP_SESSION_HMAC_KEY,
+    prefix: 'auth:login',
+    windowSeconds: 900,
+    maxHits: 10,
+  });
+  const otpLimiter = createRateLimiter({
+    store: deps.store,
+    hmacKey: deps.env.APP_SESSION_HMAC_KEY,
+    prefix: 'auth:otp',
+    windowSeconds: 300,
+    maxHits: 15,
+  });
+
+  router.post(
+    '/login',
+    loginLimiter,
+    validateBody(authLoginRequestSchema),
+    async (req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store');
+      const body = res.locals.validatedBody as { email: string; password: string };
+      const challenge = await deps.authService.startLoginChallenge({
+        email: body.email,
+        password: body.password,
+        requestId: (res.locals.requestId as string) ?? null,
+      });
+
+      res.status(200).json({
+        data: {
+          ...challenge,
+          message:
+            challenge.otpDeliveryStatus === 'sent'
+              ? 'Verification code sent to your verified email address.'
+              : 'Challenge created; email provider is not configured in this environment.',
+        },
+      });
+    },
+  );
+
+  router.post(
+    '/verify-otp',
+    otpLimiter,
+    validateBody(authVerifyOtpRequestSchema),
+    async (req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store');
+      const body = res.locals.validatedBody as { challengeId: string; code: string };
+      const result = await deps.authService.verifyLoginOtpAndIssueSession({
+        challengeId: body.challengeId,
+        code: body.code,
+        userAgent: req.header('user-agent'),
+        ip: req.ip,
+        requestId: (res.locals.requestId as string) ?? null,
+      });
+
+      setSessionCookie(res, deps.env, result.rawToken);
+
+      res.status(200).json({
+        data: {
+          authenticated: true,
+          csrfToken: result.csrfToken,
+          session: {
+            sessionId: result.session.sessionId,
+            adminId: result.session.adminId,
+            email: result.session.verifiedEmail,
+            displayName: result.session.displayName,
+            createdAt: result.session.createdAt.toISOString(),
+            lastSeenAt: result.session.lastSeenAt.toISOString(),
+            lastReauthenticatedAt: result.session.lastReauthenticatedAt.toISOString(),
+            idleExpiresAt: result.session.idleExpiresAt.toISOString(),
+            absoluteExpiresAt: result.session.absoluteExpiresAt.toISOString(),
+          },
+        },
+      });
+    },
+  );
+
+  router.post(
+    '/resend-otp',
+    otpLimiter,
+    validateBody(authResendOtpRequestSchema),
+    async (_req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store');
+      const body = res.locals.validatedBody as { challengeId: string };
+      const result = await deps.authService.resendOtpChallenge({
+        challengeId: body.challengeId,
+        requestId: (res.locals.requestId as string) ?? null,
+      });
+      res.status(200).json({ data: result });
+    },
+  );
+
+  router.get(
+    '/session',
+    deps.authMiddleware.requireAdminSession,
+    async (_req: Request, res: Response) => {
+      const ctx = res.locals.adminContext as AuthenticatedAdminContext;
+      const sessions = await deps.store.listAdminSessions(ctx.adminId);
+      const current = sessions.find((s) => s.sessionId === ctx.sessionId);
+      if (!current) {
+        res.status(401).json({
+          type: 'about:blank',
+          title: 'Unauthorized',
+          status: 401,
+          code: 'SESSION_INVALID',
+          requestId: res.locals.requestId,
+        });
+        return;
+      }
+
+      res.status(200).json({
+        data: {
+          authenticated: true,
+          csrfToken: ctx.csrfToken,
+          session: {
+            sessionId: current.sessionId,
+            adminId: current.adminId,
+            email: current.verifiedEmail,
+            displayName: current.displayName,
+            createdAt: current.createdAt.toISOString(),
+            lastSeenAt: current.lastSeenAt.toISOString(),
+            lastReauthenticatedAt: current.lastReauthenticatedAt.toISOString(),
+            idleExpiresAt: current.idleExpiresAt.toISOString(),
+            absoluteExpiresAt: current.absoluteExpiresAt.toISOString(),
+          },
+        },
+      });
+    },
+  );
+
+  router.get('/csrf', deps.authMiddleware.requireAdminSession, (_req: Request, res: Response) => {
+    const ctx = res.locals.adminContext as AuthenticatedAdminContext;
+    res.status(200).json({ data: { csrfToken: ctx.csrfToken } });
+  });
+
+  router.post(
+    '/logout',
+    deps.authMiddleware.requireAdminSession,
+    deps.authMiddleware.requireCsrfAndOrigin,
+    async (_req: Request, res: Response) => {
+      const ctx = res.locals.adminContext as AuthenticatedAdminContext;
+      await deps.store.revokeSessionById(ctx.adminId, ctx.sessionId, 'user_logout');
+      await deps.store.appendAuditLog({
+        actorAdminId: ctx.adminId,
+        sessionId: ctx.sessionId,
+        action: 'auth.logout',
+        targetType: 'admin_sessions',
+        targetId: ctx.sessionId,
+        result: 'success',
+        requestId: (res.locals.requestId as string) ?? null,
+      });
+      clearSessionCookie(res, deps.env);
+      res.status(200).json({ data: { loggedOut: true } });
+    },
+  );
+
+  router.post(
+    '/reauthenticate',
+    deps.authMiddleware.requireAdminSession,
+    deps.authMiddleware.requireCsrfAndOrigin,
+    validateBody(authReauthenticateRequestSchema),
+    async (_req: Request, res: Response) => {
+      const ctx = res.locals.adminContext as AuthenticatedAdminContext;
+      const body = res.locals.validatedBody as {
+        password?: string;
+        challengeId?: string;
+        code?: string;
+      };
+      const rotated = await deps.authService.reauthenticateSession({
+        sessionId: ctx.sessionId,
+        adminId: ctx.adminId,
+        email: ctx.email,
+        password: body.password,
+        challengeId: body.challengeId,
+        code: body.code,
+        requestId: (res.locals.requestId as string) ?? null,
+      });
+      setSessionCookie(res, deps.env, rotated.rawToken);
+      res.status(200).json({
+        data: {
+          reauthenticated: true,
+          csrfToken: rotated.csrfToken,
+          lastReauthenticatedAt: rotated.session.lastReauthenticatedAt.toISOString(),
+        },
+      });
+    },
+  );
+
+  router.post(
+    '/password-challenge',
+    deps.authMiddleware.requireAdminSession,
+    deps.authMiddleware.requireCsrfAndOrigin,
+    async (_req: Request, res: Response) => {
+      const ctx = res.locals.adminContext as AuthenticatedAdminContext;
+      const challenge = await deps.authService.startSensitiveOtpChallenge({
+        adminId: ctx.adminId,
+        email: ctx.email,
+        purpose: 'password_change',
+        requestId: (res.locals.requestId as string) ?? null,
+      });
+      res.status(200).json({ data: challenge });
+    },
+  );
+
+  router.post(
+    '/change-password',
+    deps.authMiddleware.requireAdminSession,
+    deps.authMiddleware.requireCsrfAndOrigin,
+    validateBody(authChangePasswordRequestSchema),
+    async (_req: Request, res: Response) => {
+      const ctx = res.locals.adminContext as AuthenticatedAdminContext;
+      const body = res.locals.validatedBody as {
+        currentPassword: string;
+        newPassword: string;
+        challengeId: string;
+        code: string;
+      };
+      await deps.authService.changePassword({
+        adminId: ctx.adminId,
+        authUserId: ctx.authUserId,
+        email: ctx.email,
+        sessionId: ctx.sessionId,
+        currentPassword: body.currentPassword,
+        newPassword: body.newPassword,
+        challengeId: body.challengeId,
+        code: body.code,
+        requestId: (res.locals.requestId as string) ?? null,
+      });
+      res.status(200).json({ data: { passwordChanged: true } });
+    },
+  );
+
+  return router;
+}

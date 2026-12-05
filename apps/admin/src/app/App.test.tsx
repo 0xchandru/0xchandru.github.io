@@ -1,0 +1,168 @@
+import { QueryClient } from '@tanstack/react-query';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { setCsrfToken } from '../lib/apiClient.js';
+import { App } from './App.js';
+
+function makeJsonResponse(body: unknown, status = 200) {
+  return new Response(JSON.stringify(body), {
+    status,
+    headers: { 'Content-Type': 'application/json' },
+  });
+}
+
+describe('Admin Phase 5 Auth Gate & Connected CMS', () => {
+  beforeEach(() => {
+    setCsrfToken(null);
+    window.history.pushState({}, '', '/');
+  });
+
+  afterEach(() => {
+    cleanup();
+    vi.restoreAllMocks();
+  });
+
+  it('enforces mandatory password -> 8-digit email OTP flow when unauthenticated', async () => {
+    const fetchMock = vi.fn(async (input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/v1/auth/session')) {
+        return makeJsonResponse({ status: 401, code: 'UNAUTHENTICATED' }, 401);
+      }
+      if (url.endsWith('/v1/auth/login')) {
+        return makeJsonResponse({
+          data: {
+            challengeId: '11111111-1111-4111-8111-111111111111',
+            expiresAt: new Date(Date.now() + 600_000).toISOString(),
+            resendCooldownSeconds: 60,
+            otpDeliveryStatus: 'sent',
+            message: 'Verification code sent to your verified email address.',
+          },
+        });
+      }
+      return makeJsonResponse({ data: {} });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <App queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })} />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /0xchandru Admin Console/i })).toBeTruthy();
+    });
+
+    expect(screen.getByText(/Email OTP Always ON/i)).toBeTruthy();
+    fireEvent.change(screen.getByLabelText(/Admin Email/i), {
+      target: { value: 'chandraprakash.codes@gmail.com' },
+    });
+    fireEvent.change(screen.getByLabelText(/Password/i), {
+      target: { value: 'CorrectHorseBatteryStaple123!' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Continue to Email OTP/i }));
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/8-Digit Verification Code/i)).toBeTruthy();
+    });
+    expect(screen.queryByRole('heading', { name: /Published Projects/i })).toBeNull();
+  });
+
+  it('renders Overview, Site Controls availability toggle, and attaches X-CSRF-Token on mutations', async () => {
+    let savedAvailability = { enabled: false, label: 'Open to Full-Stack Opportunities' };
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const method = (init?.method || 'GET').toUpperCase();
+      const headers = new Headers(init?.headers);
+
+      if (url.endsWith('/v1/auth/session')) {
+        return makeJsonResponse({
+          data: {
+            authenticated: true,
+            csrfToken: 'csrf_test_token_123',
+            session: {
+              sessionId: '22222222-2222-4222-8222-222222222222',
+              adminId: '11111111-1111-4111-8111-111111111111',
+              email: 'chandraprakash.codes@gmail.com',
+              displayName: 'Chandraprakash C',
+              createdAt: new Date().toISOString(),
+              lastSeenAt: new Date().toISOString(),
+              lastReauthenticatedAt: new Date().toISOString(),
+              idleExpiresAt: new Date(Date.now() + 3600_000).toISOString(),
+              absoluteExpiresAt: new Date(Date.now() + 86400_000).toISOString(),
+            },
+          },
+        });
+      }
+      if (url.endsWith('/v1/admin/overview')) {
+        return makeJsonResponse({
+          data: {
+            counts: {
+              publishedProjects: 1,
+              draftProjects: 2,
+              featuredProjects: 1,
+              publishedExperiences: 0,
+              publishedCertifications: 4,
+              unreadEnquiries: 0,
+              publicMediaBytes: 0,
+              deadLetterJobs: 0,
+            },
+            availability: savedAvailability,
+          },
+        });
+      }
+      if (url.endsWith('/v1/health')) {
+        return makeJsonResponse({ status: 'ok', timestamp: new Date().toISOString() });
+      }
+      if (url.endsWith('/v1/admin/audit-logs')) {
+        return makeJsonResponse({ data: { items: [] } });
+      }
+      if (url.endsWith('/v1/admin/settings') && method === 'GET') {
+        return makeJsonResponse({
+          data: {
+            availability: savedAvailability,
+            emailAck: { enabled: true },
+            announcement: { enabled: false, text: '', href: '' },
+          },
+        });
+      }
+      if (url.endsWith('/v1/admin/settings') && method === 'PATCH') {
+        expect(headers.get('X-CSRF-Token')).toBe('csrf_test_token_123');
+        const body = JSON.parse(String(init?.body)) as {
+          availability?: { enabled: boolean; label: string };
+        };
+        if (body.availability) savedAvailability = body.availability;
+        return makeJsonResponse({
+          data: {
+            availability: savedAvailability,
+            emailAck: { enabled: true },
+            announcement: { enabled: false, text: '', href: '' },
+          },
+        });
+      }
+      return makeJsonResponse({ data: {} });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <App queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })} />,
+    );
+
+    await waitFor(() => {
+      expect(screen.getByText(/Published Projects/i)).toBeTruthy();
+    });
+    expect(screen.getByText(/OFF \(Hidden on public site\)/i)).toBeTruthy();
+
+    fireEvent.click(screen.getAllByRole('link', { name: /Site Controls/i })[0]!);
+
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Display availability indicator/i)).toBeTruthy();
+    });
+
+    fireEvent.click(screen.getByLabelText(/Display availability indicator/i));
+    fireEvent.click(screen.getByRole('button', { name: /Save & Publish Controls/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Public Pill Active/i)).toBeTruthy();
+    });
+  });
+});

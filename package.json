@@ -1,39 +1,40 @@
 {
-  "name": "devhq-portfolio",
+  "name": "0xchandru-portfolio",
   "version": "1.0.0",
   "private": true,
-  "description": "DevHQ Personal Portfolio Website by Aakarsh Bibhaw - Featuring 3D WebGL Starfield, GSAP Animations, and Serverless Email API",
-  "main": "index.html",
+  "description": "0xchandru Portfolio Platform monorepo (apps/web, apps/api, apps/admin)",
+  "packageManager": "pnpm@12.26.0",
+  "engines": {
+    "node": ">=22.0.0",
+    "pnpm": ">=10.0.0"
+  },
   "scripts": {
-    "dev": "vercel dev",
-    "serve": "npx http-server -p 3000",
-    "validate": "node -c script.js && node -c api/submit.js",
-    "test": "npm run validate"
+    "dev": "turbo run dev",
+    "dev:web": "pnpm --filter @portfolio/web dev",
+    "dev:api": "pnpm --filter @portfolio/api dev",
+    "dev:admin": "pnpm --filter @portfolio/admin dev",
+    "build": "turbo run build",
+    "typecheck": "turbo run typecheck",
+    "lint": "turbo run lint",
+    "format": "prettier --write .",
+    "format:check": "prettier --check .",
+    "test": "turbo run test",
+    "test:e2e": "playwright test",
+    "secret-scan": "node scripts/secret-scan.mjs",
+    "db:start": "npx supabase start",
+    "db:status": "npx supabase status",
+    "db:reset": "node scripts/db-guard.mjs reset",
+    "db:lint": "npx supabase db lint",
+    "db:test": "npx supabase test db",
+    "db:verify": "node scripts/verify-db.mjs",
+    "db:types": "npx supabase gen types typescript --local > supabase/types/database.ts",
+    "db:push": "node scripts/db-guard.mjs push",
+    "check": "pnpm format:check && pnpm lint && pnpm typecheck && pnpm test && pnpm build && pnpm secret-scan"
   },
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/arshbibhaw/DevHQ-Personal-Portfolio-Website.git"
-  },
-  "keywords": [
-    "portfolio",
-    "threejs",
-    "webgl",
-    "gsap",
-    "developer-portfolio",
-    "aakarsh-bibhaw",
-    "fastapi",
-    "react",
-    "resend-api",
-    "vercel-serverless"
-  ],
-  "author": "Aakarsh Bibhaw <cse.arsh@gmail.com> (https://aakarsh-devhq.vercel.app/)",
-  "license": "UNLICENSED",
-  "bugs": {
-    "url": "https://github.com/arshbibhaw/DevHQ-Personal-Portfolio-Website/issues"
-  },
-  "homepage": "https://github.com/arshbibhaw/DevHQ-Personal-Portfolio-Website#readme",
-  "dependencies": {
-    "@vercel/analytics": "^2.0.1",
-    "@vercel/speed-insights": "^2.0.0"
+  "devDependencies": {
+    "@playwright/test": "1.65.2",
+    "prettier": "3.10.2",
+    "turbo": "2.11.13",
+    "typescript": "6.0.3"
   }
 }

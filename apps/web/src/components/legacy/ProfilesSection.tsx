@@ -1,0 +1,91 @@
+import type { PublicSocialLink } from '@/lib/public-data';
+
+interface ProfilesSectionProps {
+  fullName: string;
+  handle: string;
+  socialLinks: PublicSocialLink[];
+}
+
+function getProviderIcon(provider: string) {
+  switch (provider) {
+    case 'github':
+      return <i className="fa-brands fa-github" style={{ color: '#fff' }} aria-hidden="true" />;
+    case 'tryhackme':
+      return (
+        <i className="fa-solid fa-shield-halved" style={{ color: '#a855f7' }} aria-hidden="true" />
+      );
+    case 'linkedin':
+      return (
+        <i className="fa-brands fa-linkedin" style={{ color: '#0077b5' }} aria-hidden="true" />
+      );
+    case 'x':
+      return <i className="fa-brands fa-x-twitter" style={{ color: '#fff' }} aria-hidden="true" />;
+    case 'youtube':
+      return <i className="fa-brands fa-youtube" style={{ color: '#ef4444' }} aria-hidden="true" />;
+    case 'instagram':
+      return (
+        <i className="fa-brands fa-instagram" style={{ color: '#ec4899' }} aria-hidden="true" />
+      );
+    case 'discord':
+      return <i className="fa-brands fa-discord" style={{ color: '#818cf8' }} aria-hidden="true" />;
+    case 'telegram':
+      return (
+        <i className="fa-brands fa-telegram" style={{ color: '#38bdf8' }} aria-hidden="true" />
+      );
+    case 'whatsapp':
+      return (
+        <i className="fa-brands fa-whatsapp" style={{ color: '#22c55e' }} aria-hidden="true" />
+      );
+    default:
+      return <i className="fa-solid fa-globe" style={{ color: '#a855f7' }} aria-hidden="true" />;
+  }
+}
+
+export function ProfilesSection({ fullName, handle, socialLinks }: ProfilesSectionProps) {
+  return (
+    <section className="profiles-section" id="profiles">
+      <h2 className="section-title">
+        Web Presence - <span className="purple-text">Dev Network!</span>
+      </h2>
+
+      <div className="profile-header">
+        <div className="profile-img-main">
+          <img
+            src="/images/profile.webp"
+            alt={fullName}
+            width={1024}
+            height={1024}
+            loading="lazy"
+            decoding="async"
+          />
+        </div>
+        <div className="profile-text">
+          <p className="purple-text">@{handle}</p>
+        </div>
+      </div>
+
+      <div className="profiles-grid">
+        {socialLinks.map((social) => (
+          <a
+            key={social.provider}
+            href={social.url}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="profile-card"
+          >
+            <div className="profile-icon">{getProviderIcon(social.provider)}</div>
+            <div className="profile-info">
+              <h3>{social.label}</h3>
+              <p>Explore</p>
+            </div>
+          </a>
+        ))}
+      </div>
+
+      <br />
+      <p className="profile-note">
+        You can explore further by clicking on any of the verified profile cards above!
+      </p>
+    </section>
+  );
+}

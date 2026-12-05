@@ -1,0 +1,61 @@
+import '@fortawesome/fontawesome-free/css/all.min.css';
+import 'devicon/devicon.min.css';
+import '@/styles/legacy.css';
+
+import type { Metadata, Viewport } from 'next';
+import { Inter } from 'next/font/google';
+import { CANONICAL_IDENTITY } from '@portfolio/shared';
+
+const inter = Inter({
+  subsets: ['latin'],
+  weight: ['400', '500', '600', '700', '800'],
+  display: 'swap',
+});
+
+export const viewport: Viewport = {
+  themeColor: '#0b0b0b',
+};
+
+export const metadata: Metadata = {
+  metadataBase: new URL(CANONICAL_IDENTITY.websiteUrl),
+  title: `${CANONICAL_IDENTITY.name} (${CANONICAL_IDENTITY.handle}) — ${CANONICAL_IDENTITY.primaryRole}`,
+  description:
+    'Full-Stack Developer building scalable web applications with React, Next.js, TypeScript, Node.js, Python FastAPI, PostgreSQL, and Redis.',
+  alternates: {
+    canonical: '/',
+  },
+  icons: {
+    icon: [
+      { url: '/favicon.ico', sizes: 'any' },
+      { url: '/favicon.png', type: 'image/png' },
+    ],
+    apple: [{ url: '/android-chrome-192x192.png' }],
+  },
+  openGraph: {
+    type: 'profile',
+    url: CANONICAL_IDENTITY.websiteUrl,
+    title: `${CANONICAL_IDENTITY.name} (${CANONICAL_IDENTITY.handle}) — ${CANONICAL_IDENTITY.primaryRole}`,
+    description: CANONICAL_IDENTITY.tagline,
+    siteName: `${CANONICAL_IDENTITY.name} (${CANONICAL_IDENTITY.handle})`,
+    images: [
+      {
+        url: '/images/profile.webp',
+        width: 1024,
+        height: 1024,
+        alt: `${CANONICAL_IDENTITY.name} profile portrait`,
+      },
+    ],
+  },
+};
+
+export default function RootLayout({ children }: { children: React.ReactNode }) {
+  return (
+    <html lang="en">
+      <head>
+        <link rel="stylesheet" href="https://fonts.cdnfonts.com/css/valorant" />
+        <link rel="alternate" type="text/plain" href="/llms.txt" />
+      </head>
+      <body className={inter.className}>{children}</body>
+    </html>
+  );
+}

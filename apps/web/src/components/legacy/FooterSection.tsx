@@ -1,0 +1,119 @@
+'use client';
+
+import Link from 'next/link';
+import { useEffect, useState } from 'react';
+import { CANONICAL_IDENTITY } from '@portfolio/shared';
+import type { PublicSocialLink } from '@/lib/public-data';
+
+interface FooterSectionProps {
+  tagline: string;
+  hasExperience: boolean;
+  socialLinks: PublicSocialLink[];
+}
+
+export function FooterSection({ tagline, hasExperience, socialLinks }: FooterSectionProps) {
+  const [bounce, setBounce] = useState(false);
+
+  useEffect(() => {
+    const handleScroll = () => {
+      const atBottom =
+        window.innerHeight + window.scrollY >= document.documentElement.scrollHeight - 50;
+      setBounce(atBottom);
+    };
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    return () => window.removeEventListener('scroll', handleScroll);
+  }, []);
+
+  return (
+    <footer className="footer">
+      <div className="footer-container">
+        <div className="footer-brand">
+          <h2 className="footer-logo">
+            Chandra <span className="purple-text">0xchandru</span>
+          </h2>
+          <p className="footer-tagline">{tagline}</p>
+        </div>
+
+        <ul className="footer-nav-links">
+          <li>
+            <a href="#home">Home</a>
+          </li>
+          <li>
+            <a href="#about">About</a>
+          </li>
+          {hasExperience ? (
+            <li>
+              <a href="#experience">Experience</a>
+            </li>
+          ) : null}
+          <li>
+            <a href="#projects">Projects</a>
+          </li>
+          <li>
+            <a href="#skills">Skills</a>
+          </li>
+          <li>
+            <a href="#certifications">Certifications</a>
+          </li>
+          <li>
+            <a href="#profiles">Profiles</a>
+          </li>
+          <li>
+            <a href="#contact">Contact</a>
+          </li>
+        </ul>
+
+        <div className="footer-socials">
+          {socialLinks.map((social) => (
+            <a
+              key={social.provider}
+              href={social.url}
+              target="_blank"
+              rel="noopener noreferrer"
+              className={`social-link ${social.provider}`}
+              aria-label={social.label}
+            >
+              <i
+                className={
+                  social.provider === 'tryhackme'
+                    ? 'fa-solid fa-shield-halved'
+                    : `fa-brands fa-${social.provider}`
+                }
+                aria-hidden="true"
+              />
+            </a>
+          ))}
+          <a
+            href={`mailto:${CANONICAL_IDENTITY.email}`}
+            className="social-link email"
+            aria-label="Email"
+          >
+            <i className="fa-solid fa-envelope" aria-hidden="true" />
+          </a>
+        </div>
+
+        <div className="footer-legal-links">
+          <Link href="/projects">Projects Archive</Link>
+          <Link href="/privacy">Privacy Policy</Link>
+          <Link href="/accessibility">Accessibility</Link>
+          <a href="/llms.txt">llms.txt</a>
+        </div>
+      </div>
+
+      <div className="footer-bottom">
+        <p>
+          &copy; 2026 {CANONICAL_IDENTITY.name} ({CANONICAL_IDENTITY.handle}). All rights reserved.
+        </p>
+        <button
+          id="backToTop"
+          type="button"
+          className={`back-to-top${bounce ? ' bounce' : ''}`}
+          aria-label="Back to Top"
+          onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
+        >
+          <i className="fa-solid fa-arrow-up" aria-hidden="true" />
+        </button>
+      </div>
+    </footer>
+  );
+}

@@ -1,0 +1,171 @@
+import type { NextFunction, Request, Response } from 'express';
+import type { ApiEnv } from '../config/env.js';
+import { ForbiddenError, UnauthorizedError } from '../observability/errors.js';
+import type { PortfolioStore } from '../repositories/portfolioStore.js';
+import { deriveSessionCsrfToken, hmacSha256Hex, timingSafeEqualHex } from '../security/crypto.js';
+
+export interface AuthenticatedAdminContext {
+  sessionId: string;
+  adminId: string;
+  authUserId: string;
+  email: string;
+  displayName: string;
+  csrfToken: string;
+  lastReauthenticatedAt: Date;
+}
+
+export function getSessionCookieName(env: ApiEnv): string {
+  return env.NODE_ENV === 'production' ? '__Host-portfolio_session' : 'portfolio_session';
+}
+
+export function setSessionCookie(res: Response, env: ApiEnv, rawToken: string): void {
+  const maxAgeMs = env.SESSION_ABSOLUTE_HOURS * 3600 * 1000;
+  res.cookie(getSessionCookieName(env), rawToken, {
+    httpOnly: true,
+    secure: env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    path: '/',
+    maxAge: maxAgeMs,
+  });
+}
+
+export function clearSessionCookie(res: Response, env: ApiEnv): void {
+  res.clearCookie(getSessionCookieName(env), {
+    httpOnly: true,
+    secure: env.NODE_ENV === 'production',
+    sameSite: 'lax',
+    path: '/',
+  });
+}
+
+export function createAuthMiddleware(env: ApiEnv, store: PortfolioStore) {
+  const cookieName = getSessionCookieName(env);
+  const allowedOrigins = new Set(
+    [env.ADMIN_SITE_URL, ...env.CORS_ALLOWED_ORIGINS.split(',')]
+      .map((s) => s.trim())
+      .filter(Boolean),
+  );
+
+  async function requireAdminSession(req: Request, res: Response, next: NextFunction) {
+    try {
+      res.setHeader('Cache-Control', 'no-store');
+
+      // Password-only Supabase bearer tokens must never grant admin API access.
+      const rawToken = req.cookies?.[cookieName] as string | undefined;
+      if (!rawToken || typeof rawToken !== 'string' || rawToken.length < 20) {
+        next(new UnauthorizedError('AUTH_REQUIRED', 'Active admin session is required'));
+        return;
+      }
+
+      const tokenHmac = hmacSha256Hex(env.APP_SESSION_HMAC_KEY, rawToken);
+      const session = await store.getSessionByTokenHmac(tokenHmac);
+      if (!session) {
+        next(new UnauthorizedError('SESSION_INVALID', 'Session is invalid'));
+        return;
+      }
+
+      const now = Date.now();
+      if (session.revokedAt !== null) {
+        next(new UnauthorizedError('SESSION_REVOKED', 'Session has been revoked'));
+        return;
+      }
+      if (session.idleExpiresAt.getTime() <= now || session.absoluteExpiresAt.getTime() <= now) {
+        next(new UnauthorizedError('SESSION_EXPIRED', 'Session has expired'));
+        return;
+      }
+      if (!session.adminIsActive) {
+        next(new ForbiddenError('ADMIN_DISABLED', 'Admin account is inactive'));
+        return;
+      }
+      if (
+        env.SUPABASE_AUTH_ADMIN_USER_ID &&
+        session.authUserId !== env.SUPABASE_AUTH_ADMIN_USER_ID
+      ) {
+        next(new ForbiddenError('ADMIN_ALLOWLIST_MISMATCH', 'Admin identity mismatch'));
+        return;
+      }
+
+      const nextIdle = new Date(now + env.SESSION_IDLE_MINUTES * 60_000);
+      await store.touchSession(session.sessionId, nextIdle);
+
+      const csrfToken = deriveSessionCsrfToken(
+        env.APP_SESSION_HMAC_KEY,
+        session.sessionId,
+        session.csrfHmac,
+      );
+
+      res.locals.adminContext = {
+        sessionId: session.sessionId,
+        adminId: session.adminId,
+        authUserId: session.authUserId,
+        email: session.verifiedEmail,
+        displayName: session.displayName,
+        csrfToken,
+        lastReauthenticatedAt: session.lastReauthenticatedAt,
+      } satisfies AuthenticatedAdminContext;
+
+      next();
+    } catch (err) {
+      next(err);
+    }
+  }
+
+  function requireCsrfAndOrigin(req: Request, res: Response, next: NextFunction) {
+    if (req.method === 'GET' || req.method === 'HEAD' || req.method === 'OPTIONS') {
+      next();
+      return;
+    }
+
+    const fetchSite = req.header('sec-fetch-site');
+    if (fetchSite && fetchSite.toLowerCase() === 'cross-site') {
+      next(new ForbiddenError('CROSS_SITE_FORBIDDEN', 'Cross-site mutation rejected'));
+      return;
+    }
+
+    const origin = req.header('origin');
+    if (!origin || !allowedOrigins.has(origin)) {
+      next(new ForbiddenError('ORIGIN_FORBIDDEN', 'Missing or disallowed request Origin'));
+      return;
+    }
+
+    const adminCtx = res.locals.adminContext as AuthenticatedAdminContext | undefined;
+    if (!adminCtx) {
+      next(new UnauthorizedError('AUTH_REQUIRED', 'Admin session required'));
+      return;
+    }
+
+    const providedCsrf = req.header('x-csrf-token') ?? '';
+    if (!timingSafeEqualHex(providedCsrf, adminCtx.csrfToken)) {
+      next(new ForbiddenError('CSRF_INVALID', 'Invalid or missing CSRF token'));
+      return;
+    }
+
+    next();
+  }
+
+  function requireFreshReauth(req: Request, res: Response, next: NextFunction) {
+    const adminCtx = res.locals.adminContext as AuthenticatedAdminContext | undefined;
+    if (!adminCtx) {
+      next(new UnauthorizedError('AUTH_REQUIRED', 'Admin session required'));
+      return;
+    }
+    const maxAgeMs = env.REAUTH_FRESH_MINUTES * 60_000;
+    if (Date.now() - adminCtx.lastReauthenticatedAt.getTime() > maxAgeMs) {
+      next(
+        new ForbiddenError(
+          'REAUTH_REQUIRED',
+          'Recent reauthentication is required for this sensitive action',
+        ),
+      );
+      return;
+    }
+    void req;
+    next();
+  }
+
+  return {
+    requireAdminSession,
+    requireCsrfAndOrigin,
+    requireFreshReauth,
+  };
+}

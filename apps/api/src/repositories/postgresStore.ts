@@ -1,0 +1,1635 @@
+import { Pool } from 'pg';
+import type {
+  AdminCertificationCreate,
+  AdminCertificationUpdate,
+  AdminEducationUpdate,
+  AdminExperienceCreate,
+  AdminExperienceUpdate,
+  AdminProfileUpdate,
+  AdminProjectCreate,
+  AdminProjectUpdate,
+  AdminSkillCreate,
+  AdminSkillUpdate,
+  AdminSocialLinkUpdate,
+  AnalyticsEventRequest,
+  ContactSubmissionRequest,
+  OtpPurpose,
+} from '@portfolio/shared';
+import type {
+  AdminAllowlistRecord,
+  AdminChallengeRecord,
+  AdminSessionWithAllowlist,
+  AuditLogInput,
+  OutboxEventRecord,
+  PortfolioStore,
+} from './portfolioStore.js';
+
+export class PostgresStore implements PortfolioStore {
+  readonly pool: Pool;
+
+  constructor(connectionString: string) {
+    this.pool = new Pool({ connectionString });
+  }
+
+  async close(): Promise<void> {
+    await this.pool.end();
+  }
+
+  async ping(): Promise<boolean> {
+    try {
+      await this.pool.query('SELECT 1');
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  async consumeRateLimit(
+    bucketKey: string,
+    windowSeconds: number,
+    maxHits: number,
+  ): Promise<{ allowed: boolean; remaining: number; resetAt: Date }> {
+    const res = await this.pool.query<{
+      allowed: boolean;
+      remaining: number;
+      reset_at: Date;
+    }>('SELECT * FROM app_private.consume_rate_limit($1, $2, $3)', [
+      bucketKey,
+      windowSeconds,
+      maxHits,
+    ]);
+    const row = res.rows[0]!;
+    return {
+      allowed: row.allowed,
+      remaining: row.remaining,
+      resetAt: new Date(row.reset_at),
+    };
+  }
+
+  async getActiveAdminAllowlist(): Promise<AdminAllowlistRecord | null> {
+    const res = await this.pool.query<{
+      id: string;
+      auth_user_id: string;
+      verified_email: string;
+      display_name: string;
+      is_active: boolean;
+    }>(
+      `SELECT id, auth_user_id, verified_email, display_name, is_active
+         FROM public.admin_allowlist
+        WHERE is_active = true
+        LIMIT 1`,
+    );
+    const row = res.rows[0];
+    if (!row) return null;
+    return {
+      id: row.id,
+      authUserId: row.auth_user_id,
+      verifiedEmail: row.verified_email,
+      displayName: row.display_name,
+      isActive: row.is_active,
+    };
+  }
+
+  async createOtpChallenge(input: {
+    adminId: string;
+    purpose: OtpPurpose;
+    otpHmac: string;
+    expiresAt: Date;
+    maxAttempts: number;
+    requestId: string | null;
+  }): Promise<string> {
+    const res = await this.pool.query<{ challenge_id: string }>(
+      `SELECT app_private.create_admin_otp_challenge($1, $2, $3, $4, $5, $6) AS challenge_id`,
+      [
+        input.adminId,
+        input.purpose,
+        input.otpHmac,
+        input.expiresAt.toISOString(),
+        input.maxAttempts,
+        input.requestId,
+      ],
+    );
+    return res.rows[0]!.challenge_id;
+  }
+
+  async getOtpChallengeById(challengeId: string): Promise<AdminChallengeRecord | null> {
+    const res = await this.pool.query<{
+      id: string;
+      admin_id: string;
+      purpose: OtpPurpose;
+      otp_hmac: string;
+      expires_at: Date;
+      attempt_count: number;
+      max_attempts: number;
+      resend_count: number;
+      last_sent_at: Date;
+      consumed_at: Date | null;
+      invalidated_at: Date | null;
+    }>(
+      `SELECT id, admin_id, purpose, otp_hmac, expires_at, attempt_count, max_attempts,
+              resend_count, last_sent_at, consumed_at, invalidated_at
+         FROM public.admin_login_challenges
+        WHERE id = $1`,
+      [challengeId],
+    );
+    const row = res.rows[0];
+    if (!row) return null;
+    return {
+      id: row.id,
+      adminId: row.admin_id,
+      purpose: row.purpose,
+      otpHmac: row.otp_hmac,
+      expiresAt: new Date(row.expires_at),
+      attemptCount: row.attempt_count,
+      maxAttempts: row.max_attempts,
+      resendCount: row.resend_count,
+      lastSentAt: new Date(row.last_sent_at),
+      consumedAt: row.consumed_at ? new Date(row.consumed_at) : null,
+      invalidatedAt: row.invalidated_at ? new Date(row.invalidated_at) : null,
+    };
+  }
+
+  async countRecentOtpChallenges(adminId: string, windowMinutes: number): Promise<number> {
+    const res = await this.pool.query<{ total: string }>(
+      `SELECT (count(*) + COALESCE(sum(resend_count), 0))::text AS total
+         FROM public.admin_login_challenges
+        WHERE admin_id = $1
+          AND created_at >= now() - make_interval(mins => $2)`,
+      [adminId, windowMinutes],
+    );
+    return Number(res.rows[0]?.total ?? 0);
+  }
+
+  async updateOtpChallengeForResend(input: {
+    challengeId: string;
+    otpHmac: string;
+    expiresAt: Date;
+  }): Promise<void> {
+    await this.pool.query(
+      `UPDATE public.admin_login_challenges
+          SET otp_hmac = $2,
+              expires_at = $3,
+              resend_count = resend_count + 1,
+              last_sent_at = now()
+        WHERE id = $1
+          AND consumed_at IS NULL
+          AND invalidated_at IS NULL`,
+      [input.challengeId, input.otpHmac, input.expiresAt.toISOString()],
+    );
+  }
+
+  async consumeOtpChallenge(
+    challengeId: string,
+    expectedPurpose: OtpPurpose,
+    providedHmac: string,
+  ): Promise<{ verified: boolean; reason: string; adminId: string | null }> {
+    const res = await this.pool.query<{
+      verified: boolean;
+      reason: string;
+      admin_id: string | null;
+    }>(`SELECT * FROM app_private.consume_admin_otp_challenge($1, $2, $3)`, [
+      challengeId,
+      expectedPurpose,
+      providedHmac,
+    ]);
+    const row = res.rows[0]!;
+    return {
+      verified: row.verified,
+      reason: row.reason,
+      adminId: row.admin_id,
+    };
+  }
+
+  private mapSessionRow(row: {
+    session_id: string;
+    token_hmac: string;
+    csrf_hmac: string;
+    admin_id: string;
+    auth_user_id: string;
+    verified_email: string;
+    display_name: string;
+    admin_is_active: boolean;
+    user_agent_summary: string;
+    last_reauthenticated_at: Date;
+    last_seen_at: Date;
+    idle_expires_at: Date;
+    absolute_expires_at: Date;
+    revoked_at: Date | null;
+    created_at: Date;
+  }): AdminSessionWithAllowlist {
+    return {
+      sessionId: row.session_id,
+      tokenHmac: row.token_hmac,
+      csrfHmac: row.csrf_hmac,
+      adminId: row.admin_id,
+      authUserId: row.auth_user_id,
+      verifiedEmail: row.verified_email,
+      displayName: row.display_name,
+      adminIsActive: row.admin_is_active,
+      userAgentSummary: row.user_agent_summary,
+      lastReauthenticatedAt: new Date(row.last_reauthenticated_at),
+      lastSeenAt: new Date(row.last_seen_at),
+      idleExpiresAt: new Date(row.idle_expires_at),
+      absoluteExpiresAt: new Date(row.absolute_expires_at),
+      revokedAt: row.revoked_at ? new Date(row.revoked_at) : null,
+      createdAt: new Date(row.created_at),
+    };
+  }
+
+  async createAdminSession(input: {
+    tokenHmac: string;
+    csrfHmac: string;
+    adminId: string;
+    userAgentSummary: string;
+    ipHmac: string | null;
+    idleExpiresAt: Date;
+    absoluteExpiresAt: Date;
+  }): Promise<AdminSessionWithAllowlist> {
+    const res = await this.pool.query<{ id: string }>(
+      `INSERT INTO public.admin_sessions (
+         token_hmac, csrf_hmac, admin_id, user_agent_summary, ip_hmac,
+         idle_expires_at, absolute_expires_at
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7)
+       RETURNING id`,
+      [
+        input.tokenHmac,
+        input.csrfHmac,
+        input.adminId,
+        input.userAgentSummary,
+        input.ipHmac,
+        input.idleExpiresAt.toISOString(),
+        input.absoluteExpiresAt.toISOString(),
+      ],
+    );
+    const createdId = res.rows[0]!.id;
+    const loaded = await this.getSessionById(createdId);
+    if (!loaded) {
+      throw new Error('Failed to load newly created admin session');
+    }
+    return loaded;
+  }
+
+  private async getSessionById(sessionId: string): Promise<AdminSessionWithAllowlist | null> {
+    const res = await this.pool.query(
+      `SELECT s.id AS session_id, s.token_hmac, s.csrf_hmac, s.admin_id,
+              a.auth_user_id, a.verified_email, a.display_name, a.is_active AS admin_is_active,
+              s.user_agent_summary, s.last_reauthenticated_at, s.last_seen_at,
+              s.idle_expires_at, s.absolute_expires_at, s.revoked_at, s.created_at
+         FROM public.admin_sessions s
+         JOIN public.admin_allowlist a ON a.id = s.admin_id
+        WHERE s.id = $1`,
+      [sessionId],
+    );
+    const row = res.rows[0];
+    return row ? this.mapSessionRow(row) : null;
+  }
+
+  async getSessionByTokenHmac(tokenHmac: string): Promise<AdminSessionWithAllowlist | null> {
+    const res = await this.pool.query(
+      `SELECT s.id AS session_id, s.token_hmac, s.csrf_hmac, s.admin_id,
+              a.auth_user_id, a.verified_email, a.display_name, a.is_active AS admin_is_active,
+              s.user_agent_summary, s.last_reauthenticated_at, s.last_seen_at,
+              s.idle_expires_at, s.absolute_expires_at, s.revoked_at, s.created_at
+         FROM public.admin_sessions s
+         JOIN public.admin_allowlist a ON a.id = s.admin_id
+        WHERE s.token_hmac = $1`,
+      [tokenHmac],
+    );
+    const row = res.rows[0];
+    return row ? this.mapSessionRow(row) : null;
+  }
+
+  async touchSession(sessionId: string, nextIdleExpiresAt: Date): Promise<void> {
+    await this.pool.query(
+      `UPDATE public.admin_sessions
+          SET last_seen_at = now(),
+              idle_expires_at = LEAST($2::timestamptz, absolute_expires_at)
+        WHERE id = $1
+          AND revoked_at IS NULL`,
+      [sessionId, nextIdleExpiresAt.toISOString()],
+    );
+  }
+
+  async rotateSessionToken(input: {
+    sessionId: string;
+    newTokenHmac: string;
+    newCsrfHmac: string;
+    newIdleExpiresAt: Date;
+    markReauthenticated: boolean;
+  }): Promise<AdminSessionWithAllowlist | null> {
+    await this.pool.query(
+      `UPDATE public.admin_sessions
+          SET token_hmac = $2,
+              csrf_hmac = $3,
+              last_seen_at = now(),
+              idle_expires_at = LEAST($4::timestamptz, absolute_expires_at),
+              last_reauthenticated_at = CASE WHEN $5 THEN now() ELSE last_reauthenticated_at END
+        WHERE id = $1
+          AND revoked_at IS NULL`,
+      [
+        input.sessionId,
+        input.newTokenHmac,
+        input.newCsrfHmac,
+        input.newIdleExpiresAt.toISOString(),
+        input.markReauthenticated,
+      ],
+    );
+    return this.getSessionById(input.sessionId);
+  }
+
+  async listAdminSessions(adminId: string): Promise<AdminSessionWithAllowlist[]> {
+    const res = await this.pool.query(
+      `SELECT s.id AS session_id, s.token_hmac, s.csrf_hmac, s.admin_id,
+              a.auth_user_id, a.verified_email, a.display_name, a.is_active AS admin_is_active,
+              s.user_agent_summary, s.last_reauthenticated_at, s.last_seen_at,
+              s.idle_expires_at, s.absolute_expires_at, s.revoked_at, s.created_at
+         FROM public.admin_sessions s
+         JOIN public.admin_allowlist a ON a.id = s.admin_id
+        WHERE s.admin_id = $1
+        ORDER BY s.created_at DESC
+        LIMIT 50`,
+      [adminId],
+    );
+    return res.rows.map((r) => this.mapSessionRow(r));
+  }
+
+  async revokeSessionById(adminId: string, sessionId: string, reason: string): Promise<boolean> {
+    const res = await this.pool.query(
+      `UPDATE public.admin_sessions
+          SET revoked_at = now(),
+              revoke_reason = $3
+        WHERE id = $1
+          AND admin_id = $2
+          AND revoked_at IS NULL`,
+      [sessionId, adminId, reason],
+    );
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  async revokeOtherSessions(
+    adminId: string,
+    keepSessionId: string,
+    reason: string,
+  ): Promise<number> {
+    const res = await this.pool.query(
+      `UPDATE public.admin_sessions
+          SET revoked_at = now(),
+              revoke_reason = $3
+        WHERE admin_id = $1
+          AND id <> $2
+          AND revoked_at IS NULL`,
+      [adminId, keepSessionId, reason],
+    );
+    return res.rowCount ?? 0;
+  }
+
+  async revokeAllSessions(adminId: string, reason: string): Promise<number> {
+    const res = await this.pool.query(
+      `UPDATE public.admin_sessions
+          SET revoked_at = now(),
+              revoke_reason = $2
+        WHERE admin_id = $1
+          AND revoked_at IS NULL`,
+      [adminId, reason],
+    );
+    return res.rowCount ?? 0;
+  }
+
+  async appendAuditLog(input: AuditLogInput): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO public.admin_audit_logs (
+         actor_admin_id, session_id, action, target_type, target_id, result, request_id, metadata
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+      [
+        input.actorAdminId,
+        input.sessionId,
+        input.action,
+        input.targetType,
+        input.targetId ?? null,
+        input.result,
+        input.requestId ?? null,
+        JSON.stringify(input.metadata ?? {}),
+      ],
+    );
+  }
+
+  async listAuditLogs(limit: number): Promise<Array<Record<string, unknown>>> {
+    const res = await this.pool.query(
+      `SELECT id, actor_admin_id AS "actorAdminId", session_id AS "sessionId",
+              action, target_type AS "targetType", target_id AS "targetId",
+              result, request_id AS "requestId", metadata, created_at AS "createdAt"
+         FROM public.admin_audit_logs
+        ORDER BY created_at DESC
+        LIMIT $1`,
+      [limit],
+    );
+    return res.rows;
+  }
+
+  async getPublicProfile(): Promise<Record<string, unknown> | null> {
+    const profileRes = await this.pool.query(
+      `SELECT full_name AS "fullName", handle, primary_role AS "primaryRole",
+              secondary_positioning AS "secondaryPositioning", location, email,
+              tagline, alternative_tagline AS "alternativeTagline",
+              hero_summary AS "heroSummary", about_markdown AS "aboutMarkdown"
+         FROM public.profile
+        WHERE is_primary = true
+        LIMIT 1`,
+    );
+    const profile = profileRes.rows[0];
+    if (!profile) return null;
+
+    const eduRes = await this.pool.query(
+      `SELECT id, degree, institution, university, start_year AS "startYear",
+              end_year AS "endYear", cgpa, description
+         FROM public.education
+        WHERE published = true
+        ORDER BY sort_order ASC, start_year DESC`,
+    );
+
+    const groupsRes = await this.pool.query<{
+      id: string;
+      slug: string;
+      name: string;
+      description: string;
+      isSecondaryEdge: boolean;
+    }>(
+      `SELECT id, slug, name, description, is_secondary_edge AS "isSecondaryEdge"
+         FROM public.skill_groups
+        WHERE published = true
+        ORDER BY sort_order ASC`,
+    );
+
+    const skillsRes = await this.pool.query<{
+      id: string;
+      groupId: string;
+      name: string;
+      categoryKey: string;
+      iconClass: string;
+    }>(
+      `SELECT id, group_id AS "groupId", name, category_key AS "categoryKey", icon_class AS "iconClass"
+         FROM public.skills
+        WHERE published = true
+        ORDER BY sort_order ASC`,
+    );
+
+    const skillsByGroup = new Map<string, Array<Record<string, unknown>>>();
+    for (const s of skillsRes.rows) {
+      const list = skillsByGroup.get(s.groupId) ?? [];
+      list.push({ id: s.id, name: s.name, categoryKey: s.categoryKey, iconClass: s.iconClass });
+      skillsByGroup.set(s.groupId, list);
+    }
+
+    return {
+      profile,
+      education: eduRes.rows,
+      skillGroups: groupsRes.rows.map((g) => ({
+        ...g,
+        skills: skillsByGroup.get(g.id) ?? [],
+      })),
+    };
+  }
+
+  async listPublicProjects(): Promise<Array<Record<string, unknown>>> {
+    const res = await this.pool.query(
+      `SELECT p.id, p.slug, p.title, p.subtitle, p.category, p.status, p.summary,
+              p.highlights, p.tech_stack AS "techStack", p.integrations,
+              p.github_url AS "githubUrl", p.live_url AS "liveUrl",
+              p.cta_primary_label AS "ctaPrimaryLabel",
+              p.cta_secondary_label AS "ctaSecondaryLabel",
+              m.public_url AS "coverImageUrl",
+              COALESCE(pm.alt_text, m.alt_text, '') AS "coverImageAlt",
+              p.featured, p.sort_order AS "sortOrder", p.published_at AS "publishedAt"
+         FROM public.projects p
+         LEFT JOIN public.project_media pm ON pm.project_id = p.id AND pm.role = 'cover'
+         LEFT JOIN public.media_assets m ON m.id = pm.media_asset_id AND m.bucket_scope = 'public' AND m.status = 'ready'
+        WHERE p.editorial_state = 'published'
+        ORDER BY p.featured DESC, p.sort_order ASC, p.created_at DESC`,
+    );
+    return res.rows;
+  }
+
+  async getPublicProjectBySlug(slug: string): Promise<Record<string, unknown> | null> {
+    const res = await this.pool.query(
+      `SELECT p.id, p.slug, p.title, p.subtitle, p.category, p.status, p.summary,
+              p.problem_md AS "problemMd", p.solution_md AS "solutionMd",
+              p.architecture_md AS "architectureMd", p.implementation_md AS "implementationMd",
+              p.security_md AS "securityMd", p.case_study_md AS "caseStudyMd",
+              p.highlights, p.tech_stack AS "techStack", p.integrations,
+              p.github_url AS "githubUrl", p.live_url AS "liveUrl",
+              p.cta_primary_label AS "ctaPrimaryLabel",
+              p.cta_secondary_label AS "ctaSecondaryLabel",
+              m.public_url AS "coverImageUrl",
+              COALESCE(pm.alt_text, m.alt_text, '') AS "coverImageAlt",
+              p.seo_title AS "seoTitle", p.seo_description AS "seoDescription",
+              p.canonical_path AS "canonicalPath",
+              p.featured, p.sort_order AS "sortOrder", p.published_at AS "publishedAt"
+         FROM public.projects p
+         LEFT JOIN public.project_media pm ON pm.project_id = p.id AND pm.role = 'cover'
+         LEFT JOIN public.media_assets m ON m.id = pm.media_asset_id AND m.bucket_scope = 'public' AND m.status = 'ready'
+        WHERE p.slug = $1
+          AND p.editorial_state = 'published'
+        LIMIT 1`,
+      [slug],
+    );
+    return res.rows[0] ?? null;
+  }
+
+  async listPublicExperiences(): Promise<Array<Record<string, unknown>>> {
+    const res = await this.pool.query(
+      `SELECT id, role, employer, employment_type AS "employmentType", location,
+              start_date::text AS "startDate", end_date::text AS "endDate",
+              is_current AS "isCurrent", summary, highlights, external_url AS "externalUrl"
+         FROM public.experiences
+        WHERE editorial_state = 'published' AND visible = true
+        ORDER BY sort_order ASC, start_date DESC`,
+    );
+    return res.rows;
+  }
+
+  async listPublicCertifications(): Promise<Array<Record<string, unknown>>> {
+    const res = await this.pool.query(
+      `SELECT id, title, issuer, classification,
+              issue_date::text AS "issueDate", expiry_date::text AS "expiryDate",
+              credential_id AS "credentialId", credential_url AS "credentialUrl", description
+         FROM public.certifications
+        WHERE editorial_state = 'published' AND visible = true
+        ORDER BY sort_order ASC, created_at ASC`,
+    );
+    return res.rows;
+  }
+
+  async getPublicSiteSettings(): Promise<Record<string, unknown>> {
+    const settingsRes = await this.pool.query<{ key: string; value_json: Record<string, unknown> }>(
+      `SELECT key, value_json
+         FROM public.site_settings
+        WHERE key IN ('availability', 'resume', 'announcement')`,
+    );
+    const settingsMap = new Map(settingsRes.rows.map((r) => [r.key, r.value_json]));
+
+    const socialRes = await this.pool.query(
+      `SELECT provider, label, url, icon_key AS "iconKey",
+              show_in_header AS "showInHeader", show_in_footer AS "showInFooter",
+              show_in_contact AS "showInContact", sort_order AS "sortOrder"
+         FROM public.social_links
+        WHERE enabled = true AND length(trim(url)) > 0
+        ORDER BY sort_order ASC`,
+    );
+
+    const resumeRes = await this.pool.query<{ publicUrl: string; publishedAt: string | null }>(
+      `SELECT m.public_url AS "publicUrl", rv.published_at::text AS "publishedAt"
+         FROM public.resume_versions rv
+         JOIN public.media_assets m ON m.id = rv.media_asset_id
+        WHERE rv.is_active = true
+          AND m.bucket_scope = 'public'
+          AND m.status = 'ready'
+        LIMIT 1`,
+    );
+
+    const activeResume = resumeRes.rows[0];
+    const availability = settingsMap.get('availability') ?? {
+      enabled: false,
+      label: 'Open to Full-Stack Opportunities',
+    };
+    const announcement = settingsMap.get('announcement') ?? {
+      enabled: false,
+      text: '',
+      href: '',
+    };
+
+    return {
+      availability,
+      socialLinks: socialRes.rows,
+      resume: {
+        url: activeResume?.publicUrl ?? null,
+        updatedLabel: activeResume?.publishedAt ?? null,
+      },
+      announcement,
+    };
+  }
+
+  async createContactEnquiryWithOutbox(input: {
+    data: ContactSubmissionRequest;
+    ipHmac: string | null;
+    idempotencyKey: string | null;
+  }): Promise<{ enquiryId: string; deduplicated: boolean }> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+
+      if (input.idempotencyKey) {
+        const existing = await client.query<{ id: string }>(
+          `SELECT id FROM public.contact_enquiries WHERE idempotency_key = $1 LIMIT 1`,
+          [input.idempotencyKey],
+        );
+        if (existing.rows[0]) {
+          await client.query('COMMIT');
+          return { enquiryId: existing.rows[0].id, deduplicated: true };
+        }
+      }
+
+      const inserted = await client.query<{ id: string }>(
+        `INSERT INTO public.contact_enquiries (
+           name, email, purpose, subject, company, message, source_page, ip_hmac, idempotency_key
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+         RETURNING id`,
+        [
+          input.data.name,
+          input.data.email,
+          input.data.purpose,
+          input.data.subject ?? input.data.purpose,
+          input.data.company ?? null,
+          input.data.message,
+          input.data.sourcePage,
+          input.ipHmac,
+          input.idempotencyKey,
+        ],
+      );
+      const enquiryId = inserted.rows[0]!.id;
+
+      await client.query(
+        `INSERT INTO public.outbox_events (
+           event_type, aggregate_type, aggregate_id, idempotency_key, payload
+         )
+         VALUES ($1, $2, $3, $4, $5)`,
+        [
+          'contact.submitted',
+          'contact_enquiry',
+          enquiryId,
+          `contact.submitted:${enquiryId}`,
+          JSON.stringify({
+            enquiryId,
+            purpose: input.data.purpose,
+            name: input.data.name,
+            email: input.data.email,
+          }),
+        ],
+      );
+
+      await client.query('COMMIT');
+      return { enquiryId, deduplicated: false };
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async recordAnalyticsEvent(input: AnalyticsEventRequest): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO public.analytics_events (
+         event_type, path, project_slug, referrer_host, device_category, consent_state
+       )
+       VALUES ($1, $2, $3, $4, $5, $6)`,
+      [
+        input.eventType,
+        input.path,
+        input.projectSlug ?? null,
+        input.referrerHost ?? null,
+        input.deviceCategory,
+        input.consentState,
+      ],
+    );
+  }
+
+  async getAdminOverview(): Promise<Record<string, unknown>> {
+    const countsRes = await this.pool.query<{
+      publishedProjects: number;
+      draftProjects: number;
+      featuredProjects: number;
+      publishedExperiences: number;
+      publishedCertifications: number;
+      unreadEnquiries: number;
+      publicMediaBytes: string;
+      deadLetterJobs: number;
+    }>(
+      `SELECT
+         (SELECT count(*)::int FROM public.projects WHERE editorial_state = 'published') AS "publishedProjects",
+         (SELECT count(*)::int FROM public.projects WHERE editorial_state = 'draft') AS "draftProjects",
+         (SELECT count(*)::int FROM public.projects WHERE featured = true AND editorial_state = 'published') AS "featuredProjects",
+         (SELECT count(*)::int FROM public.experiences WHERE editorial_state = 'published' AND visible = true) AS "publishedExperiences",
+         (SELECT count(*)::int FROM public.certifications WHERE editorial_state = 'published' AND visible = true) AS "publishedCertifications",
+         (SELECT count(*)::int FROM public.contact_enquiries WHERE status = 'new') AS "unreadEnquiries",
+         (SELECT COALESCE(sum(size_bytes), 0)::text FROM public.media_assets WHERE bucket_scope = 'public' AND status = 'ready') AS "publicMediaBytes",
+         (SELECT count(*)::int FROM public.outbox_events WHERE status = 'dead_letter') AS "deadLetterJobs"`,
+    );
+    const availRes = await this.pool.query<{ value_json: Record<string, unknown> }>(
+      `SELECT value_json FROM public.site_settings WHERE key = 'availability'`,
+    );
+    const row = countsRes.rows[0]!;
+    return {
+      counts: {
+        ...row,
+        publicMediaBytes: Number(row.publicMediaBytes),
+      },
+      availability: availRes.rows[0]?.value_json ?? {
+        enabled: false,
+        label: 'Open to Full-Stack Opportunities',
+      },
+    };
+  }
+
+  async listAdminProjects(): Promise<Array<Record<string, unknown>>> {
+    const res = await this.pool.query(
+      `SELECT id, slug, title, subtitle, category, status, editorial_state AS "editorialState",
+              summary, highlights, tech_stack AS "techStack", integrations,
+              github_url AS "githubUrl", live_url AS "liveUrl", featured,
+              sort_order AS "sortOrder", version, published_at AS "publishedAt",
+              created_at AS "createdAt", updated_at AS "updatedAt"
+         FROM public.projects
+        ORDER BY sort_order ASC, created_at DESC`,
+    );
+    return res.rows;
+  }
+
+  async getAdminProjectById(id: string): Promise<Record<string, unknown> | null> {
+    const res = await this.pool.query(
+      `SELECT id, slug, title, subtitle, category, status, editorial_state AS "editorialState",
+              summary, problem_md AS "problemMd", solution_md AS "solutionMd",
+              architecture_md AS "architectureMd", implementation_md AS "implementationMd",
+              security_md AS "securityMd", case_study_md AS "caseStudyMd",
+              highlights, tech_stack AS "techStack", integrations,
+              github_url AS "githubUrl", live_url AS "liveUrl",
+              cta_primary_label AS "ctaPrimaryLabel", cta_secondary_label AS "ctaSecondaryLabel",
+              seo_title AS "seoTitle", seo_description AS "seoDescription",
+              canonical_path AS "canonicalPath", featured,
+              sort_order AS "sortOrder", version, published_at AS "publishedAt",
+              created_at AS "createdAt", updated_at AS "updatedAt"
+         FROM public.projects
+        WHERE id = $1
+        LIMIT 1`,
+      [id],
+    );
+    return res.rows[0] ?? null;
+  }
+
+  async listProjectRevisions(projectId: string): Promise<Array<Record<string, unknown>>> {
+    const res = await this.pool.query(
+      `SELECT id, entity_type AS "entityType", entity_id AS "entityId",
+              version, editorial_state AS "editorialState",
+              snapshot_json AS "snapshotJson", actor_admin_id AS "actorAdminId",
+              change_summary AS "changeSummary", created_at AS "createdAt"
+         FROM public.content_revisions
+        WHERE entity_type = 'project' AND entity_id = $1
+        ORDER BY version DESC, created_at DESC
+        LIMIT 50`,
+      [projectId],
+    );
+    return res.rows;
+  }
+
+  async createAdminProject(input: AdminProjectCreate): Promise<Record<string, unknown>> {
+    const res = await this.pool.query(
+      `INSERT INTO public.projects (
+         slug, title, subtitle, category, status, editorial_state, summary,
+         problem_md, solution_md, architecture_md, implementation_md, security_md,
+         case_study_md, highlights, tech_stack, integrations, github_url, live_url,
+         cta_primary_label, cta_secondary_label, seo_title, seo_description, featured, sort_order
+       )
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17,$18,$19,$20,$21,$22,$23,$24)
+       RETURNING id, slug, title, subtitle, category, status, editorial_state AS "editorialState",
+                 summary, featured, sort_order AS "sortOrder", version, updated_at AS "updatedAt"`,
+      [
+        input.slug,
+        input.title,
+        input.subtitle,
+        input.category,
+        input.status,
+        input.editorialState,
+        input.summary,
+        input.problemMd,
+        input.solutionMd,
+        input.architectureMd,
+        input.implementationMd,
+        input.securityMd,
+        input.caseStudyMd,
+        JSON.stringify(input.highlights),
+        input.techStack,
+        input.integrations,
+        input.githubUrl,
+        input.liveUrl,
+        input.ctaPrimaryLabel,
+        input.ctaSecondaryLabel,
+        input.seoTitle ?? null,
+        input.seoDescription ?? null,
+        input.featured,
+        input.sortOrder,
+      ],
+    );
+    return res.rows[0]!;
+  }
+
+  async duplicateAdminProject(id: string): Promise<Record<string, unknown> | null> {
+    const existing = await this.getAdminProjectById(id);
+    if (!existing) return null;
+    const baseSlug = String(existing.slug).slice(0, 48);
+    const uniqueSuffix = Math.floor(Date.now() / 1000).toString(36);
+    const nextSlug = `${baseSlug}-copy-${uniqueSuffix}`;
+
+    const res = await this.pool.query(
+      `INSERT INTO public.projects (
+         slug, title, subtitle, category, status, editorial_state, summary,
+         problem_md, solution_md, architecture_md, implementation_md, security_md,
+         case_study_md, highlights, tech_stack, integrations, github_url, live_url,
+         cta_primary_label, cta_secondary_label, seo_title, seo_description, featured, sort_order
+       )
+       SELECT $2, title || ' (Copy)', subtitle, category, status, 'draft', summary,
+              problem_md, solution_md, architecture_md, implementation_md, security_md,
+              case_study_md, highlights, tech_stack, integrations, github_url, live_url,
+              cta_primary_label, cta_secondary_label, seo_title, seo_description, false, sort_order + 1
+         FROM public.projects
+        WHERE id = $1
+        RETURNING id, slug, title, subtitle, category, status, editorial_state AS "editorialState",
+                  summary, featured, sort_order AS "sortOrder", version, updated_at AS "updatedAt"`,
+      [id, nextSlug],
+    );
+    return res.rows[0] ?? null;
+  }
+
+  async updateAdminProject(
+    id: string,
+    input: AdminProjectUpdate,
+  ): Promise<Record<string, unknown> | null> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const currentRes = await client.query<{
+        slug: string;
+        editorial_state: string;
+        version: number;
+      }>(`SELECT slug, editorial_state, version FROM public.projects WHERE id = $1 FOR UPDATE`, [
+        id,
+      ]);
+      const current = currentRes.rows[0];
+      if (!current || current.version !== input.version) {
+        await client.query('ROLLBACK');
+        return null;
+      }
+
+      const res = await client.query(
+        `UPDATE public.projects
+            SET slug = COALESCE($3, slug),
+                title = COALESCE($4, title),
+                subtitle = COALESCE($5, subtitle),
+                category = COALESCE($6, category),
+                status = COALESCE($7, status),
+                editorial_state = COALESCE($8, editorial_state),
+                summary = COALESCE($9, summary),
+                problem_md = COALESCE($10, problem_md),
+                solution_md = COALESCE($11, solution_md),
+                architecture_md = COALESCE($12, architecture_md),
+                implementation_md = COALESCE($13, implementation_md),
+                security_md = COALESCE($14, security_md),
+                case_study_md = COALESCE($15, case_study_md),
+                highlights = COALESCE($16::jsonb, highlights),
+                tech_stack = COALESCE($17::text[], tech_stack),
+                integrations = COALESCE($18::text[], integrations),
+                github_url = CASE WHEN $19::boolean THEN $20 ELSE github_url END,
+                live_url = CASE WHEN $21::boolean THEN $22 ELSE live_url END,
+                cta_primary_label = COALESCE($23, cta_primary_label),
+                cta_secondary_label = COALESCE($24, cta_secondary_label),
+                seo_title = CASE WHEN $25::boolean THEN $26 ELSE seo_title END,
+                seo_description = CASE WHEN $27::boolean THEN $28 ELSE seo_description END,
+                featured = COALESCE($29, featured),
+                sort_order = COALESCE($30, sort_order),
+                version = version + 1
+          WHERE id = $1 AND version = $2
+          RETURNING id, slug, title, subtitle, category, status, editorial_state AS "editorialState",
+                    summary, problem_md AS "problemMd", solution_md AS "solutionMd",
+                    architecture_md AS "architectureMd", implementation_md AS "implementationMd",
+                    security_md AS "securityMd", case_study_md AS "caseStudyMd",
+                    highlights, tech_stack AS "techStack", integrations,
+                    github_url AS "githubUrl", live_url AS "liveUrl",
+                    cta_primary_label AS "ctaPrimaryLabel", cta_secondary_label AS "ctaSecondaryLabel",
+                    seo_title AS "seoTitle", seo_description AS "seoDescription",
+                    featured, sort_order AS "sortOrder", version, published_at AS "publishedAt",
+                    created_at AS "createdAt", updated_at AS "updatedAt"`,
+        [
+          id,
+          input.version,
+          input.slug ?? null,
+          input.title ?? null,
+          input.subtitle ?? null,
+          input.category ?? null,
+          input.status ?? null,
+          input.editorialState ?? null,
+          input.summary ?? null,
+          input.problemMd ?? null,
+          input.solutionMd ?? null,
+          input.architectureMd ?? null,
+          input.implementationMd ?? null,
+          input.securityMd ?? null,
+          input.caseStudyMd ?? null,
+          input.highlights ? JSON.stringify(input.highlights) : null,
+          input.techStack ?? null,
+          input.integrations ?? null,
+          input.githubUrl !== undefined,
+          input.githubUrl ?? null,
+          input.liveUrl !== undefined,
+          input.liveUrl ?? null,
+          input.ctaPrimaryLabel ?? null,
+          input.ctaSecondaryLabel ?? null,
+          input.seoTitle !== undefined,
+          input.seoTitle ?? null,
+          input.seoDescription !== undefined,
+          input.seoDescription ?? null,
+          input.featured ?? null,
+          input.sortOrder ?? null,
+        ],
+      );
+
+      if (input.slug && input.slug !== current.slug && current.editorial_state === 'published') {
+        await client.query(
+          `INSERT INTO public.project_slug_redirects (old_slug, project_id)
+           VALUES ($1, $2)
+           ON CONFLICT (old_slug) DO UPDATE SET project_id = EXCLUDED.project_id`,
+          [current.slug, id],
+        );
+      }
+
+      await client.query('COMMIT');
+      return res.rows[0] ?? null;
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async reorderAdminProjects(items: Array<{ id: string; sortOrder: number }>): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      for (const item of items) {
+        await client.query(`UPDATE public.projects SET sort_order = $2 WHERE id = $1`, [
+          item.id,
+          item.sortOrder,
+        ]);
+      }
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async publishAdminProject(
+    id: string,
+    actorAdminId: string,
+    changeSummary: string,
+  ): Promise<{ projectId: string; newVersion: number; revisionId: string; outboxId: string }> {
+    const res = await this.pool.query<{
+      project_id: string;
+      new_version: number;
+      revision_id: string;
+      outbox_id: string;
+    }>(`SELECT * FROM app_private.publish_project_atomic($1, $2, $3)`, [
+      id,
+      actorAdminId,
+      changeSummary,
+    ]);
+    const row = res.rows[0]!;
+    return {
+      projectId: row.project_id,
+      newVersion: row.new_version,
+      revisionId: row.revision_id,
+      outboxId: row.outbox_id,
+    };
+  }
+
+  async listAdminSocialLinks(): Promise<Array<Record<string, unknown>>> {
+    const res = await this.pool.query(
+      `SELECT id, provider, label, url, enabled, show_in_header AS "showInHeader",
+              show_in_footer AS "showInFooter", show_in_contact AS "showInContact",
+              icon_key AS "iconKey", sort_order AS "sortOrder"
+         FROM public.social_links
+        ORDER BY sort_order ASC, provider ASC`,
+    );
+    return res.rows;
+  }
+
+  async updateAdminSocialLink(input: AdminSocialLinkUpdate): Promise<Record<string, unknown>> {
+    const res = await this.pool.query(
+      `UPDATE public.social_links
+          SET label = $2,
+              url = $3,
+              enabled = $4,
+              show_in_header = $5,
+              show_in_footer = $6,
+              show_in_contact = $7,
+              sort_order = $8
+        WHERE provider = $1
+        RETURNING id, provider, label, url, enabled, show_in_header AS "showInHeader",
+                  show_in_footer AS "showInFooter", show_in_contact AS "showInContact",
+                  icon_key AS "iconKey", sort_order AS "sortOrder"`,
+      [
+        input.provider,
+        input.label,
+        input.url,
+        input.enabled,
+        input.showInHeader,
+        input.showInFooter,
+        input.showInContact,
+        input.sortOrder,
+      ],
+    );
+    return res.rows[0]!;
+  }
+
+  async reorderAdminSocialLinks(
+    items: Array<{ provider: string; sortOrder: number }>,
+  ): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      for (const item of items) {
+        await client.query(`UPDATE public.social_links SET sort_order = $2 WHERE provider = $1`, [
+          item.provider,
+          item.sortOrder,
+        ]);
+      }
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
+  async listAdminExperiences(): Promise<Array<Record<string, unknown>>> {
+    const res = await this.pool.query(
+      `SELECT id, role, employer, employment_type AS "employmentType", location,
+              start_date::text AS "startDate", end_date::text AS "endDate",
+              is_current AS "isCurrent", summary, highlights,
+              external_url AS "externalUrl", editorial_state AS "editorialState",
+              visible, sort_order AS "sortOrder", version,
+              created_at AS "createdAt", updated_at AS "updatedAt"
+         FROM public.experiences
+        ORDER BY sort_order ASC, start_date DESC`,
+    );
+    return res.rows;
+  }
+
+  async createAdminExperience(input: AdminExperienceCreate): Promise<Record<string, unknown>> {
+    const res = await this.pool.query(
+      `INSERT INTO public.experiences (
+         role, employer, employment_type, location, start_date, end_date,
+         is_current, summary, highlights, external_url, editorial_state, visible, sort_order
+       )
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13)
+       RETURNING id, role, employer, employment_type AS "employmentType", location,
+                 start_date::text AS "startDate", end_date::text AS "endDate",
+                 is_current AS "isCurrent", summary, highlights,
+                 external_url AS "externalUrl", editorial_state AS "editorialState",
+                 visible, sort_order AS "sortOrder", version,
+                 created_at AS "createdAt", updated_at AS "updatedAt"`,
+      [
+        input.role,
+        input.employer,
+        input.employmentType,
+        input.location,
+        input.startDate,
+        input.isCurrent ? null : (input.endDate ?? null),
+        input.isCurrent,
+        input.summary,
+        JSON.stringify(input.highlights),
+        input.externalUrl ?? null,
+        input.editorialState,
+        input.visible,
+        input.sortOrder,
+      ],
+    );
+    return res.rows[0]!;
+  }
+
+  async updateAdminExperience(
+    id: string,
+    input: AdminExperienceUpdate,
+  ): Promise<Record<string, unknown> | null> {
+    const res = await this.pool.query(
+      `UPDATE public.experiences
+          SET role = COALESCE($3, role),
+              employer = COALESCE($4, employer),
+              employment_type = COALESCE($5, employment_type),
+              location = COALESCE($6, location),
+              start_date = COALESCE($7::date, start_date),
+              end_date = CASE
+                WHEN COALESCE($9, is_current) = true THEN NULL
+                WHEN $8::boolean THEN $10::date
+                ELSE end_date
+              END,
+              is_current = COALESCE($9, is_current),
+              summary = COALESCE($11, summary),
+              highlights = COALESCE($12::jsonb, highlights),
+              external_url = CASE WHEN $13::boolean THEN $14 ELSE external_url END,
+              editorial_state = COALESCE($15, editorial_state),
+              visible = COALESCE($16, visible),
+              sort_order = COALESCE($17, sort_order),
+              version = version + 1
+        WHERE id = $1 AND version = $2
+        RETURNING id, role, employer, employment_type AS "employmentType", location,
+                  start_date::text AS "startDate", end_date::text AS "endDate",
+                  is_current AS "isCurrent", summary, highlights,
+                  external_url AS "externalUrl", editorial_state AS "editorialState",
+                  visible, sort_order AS "sortOrder", version,
+                  created_at AS "createdAt", updated_at AS "updatedAt"`,
+      [
+        id,
+        input.version,
+        input.role ?? null,
+        input.employer ?? null,
+        input.employmentType ?? null,
+        input.location ?? null,
+        input.startDate ?? null,
+        input.endDate !== undefined,
+        input.isCurrent ?? null,
+        input.endDate ?? null,
+        input.summary ?? null,
+        input.highlights ? JSON.stringify(input.highlights) : null,
+        input.externalUrl !== undefined,
+        input.externalUrl ?? null,
+        input.editorialState ?? null,
+        input.visible ?? null,
+        input.sortOrder ?? null,
+      ],
+    );
+    return res.rows[0] ?? null;
+  }
+
+  async deleteAdminExperience(id: string): Promise<boolean> {
+    const res = await this.pool.query(`DELETE FROM public.experiences WHERE id = $1`, [id]);
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  async listAdminCertifications(): Promise<Array<Record<string, unknown>>> {
+    const res = await this.pool.query(
+      `SELECT id, title, issuer, classification,
+              issue_date::text AS "issueDate", expiry_date::text AS "expiryDate",
+              credential_id AS "credentialId", credential_url AS "credentialUrl",
+              description, editorial_state AS "editorialState",
+              visible, sort_order AS "sortOrder", version,
+              created_at AS "createdAt", updated_at AS "updatedAt"
+         FROM public.certifications
+        ORDER BY sort_order ASC, created_at ASC`,
+    );
+    return res.rows;
+  }
+
+  async createAdminCertification(
+    input: AdminCertificationCreate,
+  ): Promise<Record<string, unknown>> {
+    const res = await this.pool.query(
+      `INSERT INTO public.certifications (
+         title, issuer, classification, issue_date, expiry_date,
+         credential_id, credential_url, description, editorial_state, visible, sort_order
+       )
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
+       RETURNING id, title, issuer, classification,
+                 issue_date::text AS "issueDate", expiry_date::text AS "expiryDate",
+                 credential_id AS "credentialId", credential_url AS "credentialUrl",
+                 description, editorial_state AS "editorialState",
+                 visible, sort_order AS "sortOrder", version,
+                 created_at AS "createdAt", updated_at AS "updatedAt"`,
+      [
+        input.title,
+        input.issuer,
+        input.classification,
+        input.issueDate ?? null,
+        input.expiryDate ?? null,
+        input.credentialId ?? null,
+        input.credentialUrl ?? null,
+        input.description,
+        input.editorialState,
+        input.visible,
+        input.sortOrder,
+      ],
+    );
+    return res.rows[0]!;
+  }
+
+  async updateAdminCertification(
+    id: string,
+    input: AdminCertificationUpdate,
+  ): Promise<Record<string, unknown> | null> {
+    const res = await this.pool.query(
+      `UPDATE public.certifications
+          SET title = COALESCE($3, title),
+              issuer = COALESCE($4, issuer),
+              classification = COALESCE($5, classification),
+              issue_date = CASE WHEN $6::boolean THEN $7::date ELSE issue_date END,
+              expiry_date = CASE WHEN $8::boolean THEN $9::date ELSE expiry_date END,
+              credential_id = CASE WHEN $10::boolean THEN $11 ELSE credential_id END,
+              credential_url = CASE WHEN $12::boolean THEN $13 ELSE credential_url END,
+              description = COALESCE($14, description),
+              editorial_state = COALESCE($15, editorial_state),
+              visible = COALESCE($16, visible),
+              sort_order = COALESCE($17, sort_order),
+              version = version + 1
+        WHERE id = $1 AND version = $2
+        RETURNING id, title, issuer, classification,
+                  issue_date::text AS "issueDate", expiry_date::text AS "expiryDate",
+                  credential_id AS "credentialId", credential_url AS "credentialUrl",
+                  description, editorial_state AS "editorialState",
+                  visible, sort_order AS "sortOrder", version,
+                  created_at AS "createdAt", updated_at AS "updatedAt"`,
+      [
+        id,
+        input.version,
+        input.title ?? null,
+        input.issuer ?? null,
+        input.classification ?? null,
+        input.issueDate !== undefined,
+        input.issueDate ?? null,
+        input.expiryDate !== undefined,
+        input.expiryDate ?? null,
+        input.credentialId !== undefined,
+        input.credentialId ?? null,
+        input.credentialUrl !== undefined,
+        input.credentialUrl ?? null,
+        input.description ?? null,
+        input.editorialState ?? null,
+        input.visible ?? null,
+        input.sortOrder ?? null,
+      ],
+    );
+    return res.rows[0] ?? null;
+  }
+
+  async deleteAdminCertification(id: string): Promise<boolean> {
+    const res = await this.pool.query(`DELETE FROM public.certifications WHERE id = $1`, [id]);
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  async getAdminProfileBundle(): Promise<Record<string, unknown> | null> {
+    const profileRes = await this.pool.query(
+      `SELECT id, full_name AS "fullName", handle, primary_role AS "primaryRole",
+              secondary_positioning AS "secondaryPositioning", location, email,
+              tagline, alternative_tagline AS "alternativeTagline",
+              hero_summary AS "heroSummary", about_markdown AS "aboutMarkdown",
+              version, updated_at AS "updatedAt"
+         FROM public.profile
+        WHERE is_primary = true
+        LIMIT 1`,
+    );
+    const profile = profileRes.rows[0];
+    if (!profile) return null;
+
+    const eduRes = await this.pool.query(
+      `SELECT id, degree, institution, university, start_year AS "startYear",
+              end_year AS "endYear", cgpa, description, sort_order AS "sortOrder", published
+         FROM public.education
+        ORDER BY sort_order ASC, start_year DESC`,
+    );
+
+    const groupsRes = await this.pool.query<{
+      id: string;
+      slug: string;
+      name: string;
+      description: string;
+      isSecondaryEdge: boolean;
+      sortOrder: number;
+      published: boolean;
+    }>(
+      `SELECT id, slug, name, description, is_secondary_edge AS "isSecondaryEdge",
+              sort_order AS "sortOrder", published
+         FROM public.skill_groups
+        ORDER BY sort_order ASC`,
+    );
+
+    const skillsRes = await this.pool.query<{
+      id: string;
+      groupId: string;
+      name: string;
+      categoryKey: string;
+      iconClass: string;
+      sortOrder: number;
+      published: boolean;
+    }>(
+      `SELECT id, group_id AS "groupId", name, category_key AS "categoryKey",
+              icon_class AS "iconClass", sort_order AS "sortOrder", published
+         FROM public.skills
+        ORDER BY sort_order ASC, name ASC`,
+    );
+
+    const skillsByGroup = new Map<string, Array<Record<string, unknown>>>();
+    for (const s of skillsRes.rows) {
+      const list = skillsByGroup.get(s.groupId) ?? [];
+      list.push(s);
+      skillsByGroup.set(s.groupId, list);
+    }
+
+    return {
+      profile,
+      education: eduRes.rows,
+      skillGroups: groupsRes.rows.map((g) => ({
+        ...g,
+        skills: skillsByGroup.get(g.id) ?? [],
+      })),
+    };
+  }
+
+  async updateAdminProfile(input: AdminProfileUpdate): Promise<Record<string, unknown> | null> {
+    const res = await this.pool.query(
+      `UPDATE public.profile
+          SET full_name = COALESCE($2, full_name),
+              handle = COALESCE($3, handle),
+              primary_role = COALESCE($4, primary_role),
+              secondary_positioning = COALESCE($5, secondary_positioning),
+              location = COALESCE($6, location),
+              email = COALESCE($7, email),
+              tagline = COALESCE($8, tagline),
+              alternative_tagline = COALESCE($9, alternative_tagline),
+              hero_summary = COALESCE($10, hero_summary),
+              about_markdown = COALESCE($11, about_markdown),
+              version = version + 1
+        WHERE is_primary = true AND version = $1
+        RETURNING id, full_name AS "fullName", handle, primary_role AS "primaryRole",
+                  secondary_positioning AS "secondaryPositioning", location, email,
+                  tagline, alternative_tagline AS "alternativeTagline",
+                  hero_summary AS "heroSummary", about_markdown AS "aboutMarkdown",
+                  version, updated_at AS "updatedAt"`,
+      [
+        input.version,
+        input.fullName ?? null,
+        input.handle ?? null,
+        input.primaryRole ?? null,
+        input.secondaryPositioning ?? null,
+        input.location ?? null,
+        input.email ?? null,
+        input.tagline ?? null,
+        input.alternativeTagline ?? null,
+        input.heroSummary ?? null,
+        input.aboutMarkdown ?? null,
+      ],
+    );
+    return res.rows[0] ?? null;
+  }
+
+  async updateAdminEducation(
+    id: string,
+    input: AdminEducationUpdate,
+  ): Promise<Record<string, unknown> | null> {
+    const res = await this.pool.query(
+      `UPDATE public.education
+          SET degree = COALESCE($2, degree),
+              institution = COALESCE($3, institution),
+              university = COALESCE($4, university),
+              start_year = COALESCE($5, start_year),
+              end_year = CASE WHEN $6::boolean THEN $7 ELSE end_year END,
+              cgpa = CASE WHEN $8::boolean THEN $9 ELSE cgpa END,
+              description = COALESCE($10, description),
+              published = COALESCE($11, published)
+        WHERE id = $1
+        RETURNING id, degree, institution, university, start_year AS "startYear",
+                  end_year AS "endYear", cgpa, description, sort_order AS "sortOrder", published`,
+      [
+        id,
+        input.degree ?? null,
+        input.institution ?? null,
+        input.university ?? null,
+        input.startYear ?? null,
+        input.endYear !== undefined,
+        input.endYear ?? null,
+        input.cgpa !== undefined,
+        input.cgpa ?? null,
+        input.description ?? null,
+        input.published ?? null,
+      ],
+    );
+    return res.rows[0] ?? null;
+  }
+
+  async createAdminSkill(input: AdminSkillCreate): Promise<Record<string, unknown>> {
+    const res = await this.pool.query(
+      `INSERT INTO public.skills (group_id, name, category_key, icon_class, sort_order, published)
+       VALUES ($1, $2, $3, $4, $5, $6)
+       RETURNING id, group_id AS "groupId", name, category_key AS "categoryKey",
+                 icon_class AS "iconClass", sort_order AS "sortOrder", published`,
+      [
+        input.groupId,
+        input.name,
+        input.categoryKey,
+        input.iconClass,
+        input.sortOrder,
+        input.published,
+      ],
+    );
+    return res.rows[0]!;
+  }
+
+  async updateAdminSkill(
+    id: string,
+    input: AdminSkillUpdate,
+  ): Promise<Record<string, unknown> | null> {
+    const res = await this.pool.query(
+      `UPDATE public.skills
+          SET group_id = COALESCE($2, group_id),
+              name = COALESCE($3, name),
+              category_key = COALESCE($4, category_key),
+              icon_class = COALESCE($5, icon_class),
+              sort_order = COALESCE($6, sort_order),
+              published = COALESCE($7, published)
+        WHERE id = $1
+        RETURNING id, group_id AS "groupId", name, category_key AS "categoryKey",
+                  icon_class AS "iconClass", sort_order AS "sortOrder", published`,
+      [
+        id,
+        input.groupId ?? null,
+        input.name ?? null,
+        input.categoryKey ?? null,
+        input.iconClass ?? null,
+        input.sortOrder ?? null,
+        input.published ?? null,
+      ],
+    );
+    return res.rows[0] ?? null;
+  }
+
+  async deleteAdminSkill(id: string): Promise<boolean> {
+    const res = await this.pool.query(`DELETE FROM public.skills WHERE id = $1`, [id]);
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  async getAdminSiteSettings(): Promise<Record<string, unknown>> {
+    const res = await this.pool.query<{ key: string; value_json: Record<string, unknown> }>(
+      `SELECT key, value_json
+         FROM public.site_settings
+        WHERE key IN ('availability', 'email_ack', 'announcement', 'resume')`,
+    );
+    const map: Record<string, unknown> = {
+      availability: { enabled: false, label: 'Open to Full-Stack Opportunities' },
+      emailAck: { enabled: true },
+      announcement: { enabled: false, text: '', href: '' },
+      resume: { activeMediaId: null, url: null, updatedAt: null },
+    };
+    for (const row of res.rows) {
+      if (row.key === 'email_ack') {
+        map.emailAck = row.value_json;
+      } else {
+        map[row.key] = row.value_json;
+      }
+    }
+    return map;
+  }
+
+  async updateAdminSiteSettings(input: {
+    availability?: { enabled: boolean; label: string } | undefined;
+    emailAck?: { enabled: boolean } | undefined;
+    announcement?: { enabled: boolean; text: string; href: string } | undefined;
+  }): Promise<Record<string, unknown>> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      if (input.availability !== undefined) {
+        await client.query(
+          `INSERT INTO public.site_settings (key, value_json)
+           VALUES ('availability', $1::jsonb)
+           ON CONFLICT (key) DO UPDATE SET value_json = EXCLUDED.value_json, version = public.site_settings.version + 1`,
+          [JSON.stringify(input.availability)],
+        );
+      }
+      if (input.emailAck !== undefined) {
+        await client.query(
+          `INSERT INTO public.site_settings (key, value_json)
+           VALUES ('email_ack', $1::jsonb)
+           ON CONFLICT (key) DO UPDATE SET value_json = EXCLUDED.value_json, version = public.site_settings.version + 1`,
+          [JSON.stringify(input.emailAck)],
+        );
+      }
+      if (input.announcement !== undefined) {
+        await client.query(
+          `INSERT INTO public.site_settings (key, value_json)
+           VALUES ('announcement', $1::jsonb)
+           ON CONFLICT (key) DO UPDATE SET value_json = EXCLUDED.value_json, version = public.site_settings.version + 1`,
+          [JSON.stringify(input.announcement)],
+        );
+      }
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+    return this.getPublicSiteSettings();
+  }
+
+  async recordWebhookEventIfNew(input: {
+    provider: 'resend' | 'gmail';
+    providerEventId: string;
+    eventType: string;
+    summaryJson: Record<string, unknown>;
+  }): Promise<{ inserted: boolean; id: string | null }> {
+    const res = await this.pool.query<{ id: string }>(
+      `INSERT INTO public.webhook_events (provider, provider_event_id, event_type, summary_json)
+       VALUES ($1, $2, $3, $4::jsonb)
+       ON CONFLICT (provider, provider_event_id) DO NOTHING
+       RETURNING id`,
+      [input.provider, input.providerEventId, input.eventType, JSON.stringify(input.summaryJson)],
+    );
+    const row = res.rows[0];
+    return {
+      inserted: Boolean(row),
+      id: row?.id ?? null,
+    };
+  }
+
+  async claimOutboxEvents(
+    workerId: string,
+    limit: number,
+    leaseSeconds: number,
+  ): Promise<OutboxEventRecord[]> {
+    const res = await this.pool.query<{
+      id: string;
+      event_type: string;
+      aggregate_type: string;
+      aggregate_id: string;
+      idempotency_key: string;
+      payload: Record<string, unknown>;
+      status: string;
+      attempt_count: number;
+      max_attempts: number;
+    }>(`SELECT * FROM app_private.claim_outbox_events($1, $2, $3)`, [
+      workerId,
+      limit,
+      leaseSeconds,
+    ]);
+    return res.rows.map((r) => ({
+      id: r.id,
+      eventType: r.event_type,
+      aggregateType: r.aggregate_type,
+      aggregateId: r.aggregate_id,
+      idempotencyKey: r.idempotency_key,
+      payload: r.payload,
+      status: r.status,
+      attemptCount: r.attempt_count,
+      maxAttempts: r.max_attempts,
+    }));
+  }
+
+  async completeOutboxEvent(outboxId: string): Promise<void> {
+    await this.pool.query(
+      `UPDATE public.outbox_events
+          SET status = 'completed',
+              processed_at = now(),
+              leased_until = NULL,
+              leased_by = NULL
+        WHERE id = $1`,
+      [outboxId],
+    );
+  }
+
+  async failOutboxEvent(
+    outboxId: string,
+    errorSummary: string,
+    nextAvailableAt: Date | null,
+    deadLetter: boolean,
+  ): Promise<void> {
+    await this.pool.query(
+      `UPDATE public.outbox_events
+          SET status = $2,
+              last_error = $3,
+              available_at = COALESCE($4::timestamptz, available_at),
+              leased_until = NULL,
+              leased_by = NULL
+        WHERE id = $1`,
+      [
+        outboxId,
+        deadLetter ? 'dead_letter' : 'pending',
+        errorSummary.slice(0, 500),
+        nextAvailableAt?.toISOString() ?? null,
+      ],
+    );
+  }
+
+  async enqueueOutboxEvent(input: {
+    eventType: string;
+    aggregateType: string;
+    aggregateId: string;
+    idempotencyKey: string;
+    payload: Record<string, unknown>;
+  }): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO public.outbox_events (
+         event_type, aggregate_type, aggregate_id, idempotency_key, payload
+       )
+       VALUES ($1, $2, $3, $4, $5::jsonb)
+       ON CONFLICT (idempotency_key) DO NOTHING`,
+      [
+        input.eventType,
+        input.aggregateType,
+        input.aggregateId,
+        input.idempotencyKey,
+        JSON.stringify(input.payload),
+      ],
+    );
+  }
+}
