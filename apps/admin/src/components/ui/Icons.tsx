@@ -377,7 +377,41 @@ export function CopyIcon(props: IconProps) {
   );
 }
 
-export function SocialBrandBadge({ provider }: { provider: string }) {
+export function FilterIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <polygon points="22 3 2 3 10 12.46 10 19 14 21 14 12.46 22 3" />
+    </IconBase>
+  );
+}
+
+export function GlobeIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <circle cx="12" cy="12" r="10" />
+      <path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20" />
+      <path d="M2 12h20" />
+    </IconBase>
+  );
+}
+
+export function CheckIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <polyline points="20 6 9 17 4 12" />
+    </IconBase>
+  );
+}
+
+export function SocialBrandBadge({
+  provider,
+  iconUrl,
+  label,
+}: {
+  provider: string;
+  iconUrl?: string | undefined;
+  label?: string | undefined;
+}) {
   const key = provider.toLowerCase();
   const styles: Record<string, { bg: string; label: string }> = {
     github: { bg: 'bg-zinc-900 text-white dark:bg-zinc-800', label: 'GH' },
@@ -390,10 +424,34 @@ export function SocialBrandBadge({ provider }: { provider: string }) {
       bg: 'bg-gradient-to-tr from-amber-500 via-pink-600 to-purple-600 text-white',
       label: 'IG',
     },
+    whatsapp: { bg: 'bg-emerald-500 text-white', label: 'WA' },
+    telegram: { bg: 'bg-sky-500 text-white', label: 'TG' },
+    discord: { bg: 'bg-indigo-600 text-white', label: 'DC' },
+    gitlab: { bg: 'bg-orange-600 text-white', label: 'GL' },
+    facebook: { bg: 'bg-blue-600 text-white', label: 'FB' },
+    threads: { bg: 'bg-neutral-900 text-white dark:bg-zinc-800', label: '@' },
     email: { bg: 'bg-blue-600 text-white', label: '@' },
     website: { bg: 'bg-emerald-600 text-white', label: 'WEB' },
   };
   const cfg = styles[key] ?? { bg: 'bg-blue-600 text-white', label: key.slice(0, 2).toUpperCase() };
+  const cleanIcon = iconUrl?.trim();
+
+  if (cleanIcon) {
+    return (
+      <span
+        className={`inline-flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl shadow-sm ${cfg.bg}`}
+        aria-hidden="true"
+      >
+        <img
+          src={cleanIcon}
+          alt={label || provider}
+          loading="lazy"
+          decoding="async"
+          className="h-5 w-5 object-contain brightness-0 invert"
+        />
+      </span>
+    );
+  }
 
   return (
     <span

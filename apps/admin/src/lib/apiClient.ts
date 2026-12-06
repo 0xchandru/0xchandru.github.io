@@ -12,6 +12,7 @@ import type {
   AdminProjectUpdate,
   AdminSkillCreate,
   AdminSkillUpdate,
+  AdminSocialLinkCreate,
   AdminSocialLinksReorder,
   AdminSocialLinkUpdate,
   EnquiryStatus,
@@ -193,6 +194,8 @@ export interface AdminProjectRecord {
   seoTitle?: string | null;
   seoDescription?: string | null;
   canonicalPath?: string | null;
+  coverImageUrl?: string | null;
+  coverMediaAssetId?: string | null;
   featured: boolean;
   sortOrder: number;
   version: number;
@@ -303,16 +306,7 @@ export interface ProfileBundleResponse {
 
 export interface SocialLinkRecord {
   id: string;
-  provider:
-    | 'github'
-    | 'linkedin'
-    | 'instagram'
-    | 'whatsapp'
-    | 'telegram'
-    | 'x'
-    | 'youtube'
-    | 'discord'
-    | 'tryhackme';
+  provider: string;
   label: string;
   url: string;
   enabled: boolean;
@@ -320,6 +314,7 @@ export interface SocialLinkRecord {
   showInFooter: boolean;
   showInContact: boolean;
   iconKey: string;
+  iconUrl: string;
   sortOrder: number;
 }
 
@@ -573,6 +568,8 @@ export const adminApi = {
       `/v1/admin/projects/${id}/publish`,
       { method: 'POST' },
     ),
+  deleteProject: (id: string) =>
+    apiRequest<{ deleted: boolean }>(`/v1/admin/projects/${id}`, { method: 'DELETE' }),
 
   // Experience
   listExperiences: () => apiRequest<{ items: ExperienceRecord[] }>('/v1/admin/experiences'),
@@ -641,10 +638,19 @@ export const adminApi = {
 
   // Social Links & Site Settings
   listSocialLinks: () => apiRequest<{ items: SocialLinkRecord[] }>('/v1/admin/social-links'),
+  createSocialLink: (payload: AdminSocialLinkCreate) =>
+    apiRequest<{ socialLink: SocialLinkRecord }>('/v1/admin/social-links', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   updateSocialLink: (payload: AdminSocialLinkUpdate) =>
     apiRequest<{ socialLink: SocialLinkRecord }>('/v1/admin/social-links', {
       method: 'PUT',
       body: JSON.stringify(payload),
+    }),
+  deleteSocialLink: (provider: string) =>
+    apiRequest<{ deleted: boolean }>(`/v1/admin/social-links/${encodeURIComponent(provider)}`, {
+      method: 'DELETE',
     }),
   reorderSocialLinks: (payload: AdminSocialLinksReorder) =>
     apiRequest<{ reordered: boolean }>('/v1/admin/social-links/reorder', {
@@ -694,6 +700,7 @@ export const adminApi = {
       kind?: string;
       status?: string;
       search?: string;
+      limit?: number;
     } = {},
   ) => {
     const qs = new URLSearchParams();
@@ -701,6 +708,7 @@ export const adminApi = {
     if (filters.kind) qs.set('kind', filters.kind);
     if (filters.status) qs.set('status', filters.status);
     if (filters.search) qs.set('search', filters.search);
+    if (filters.limit) qs.set('limit', String(filters.limit));
     const suffix = qs.toString() ? `?${qs.toString()}` : '';
     return apiRequest<MediaListResponse>(`/v1/admin/media${suffix}`);
   },
@@ -829,7 +837,7 @@ export const adminApi = {
     }),
 
   // Phase 8: Analytics, Operations & Backup Export
-  getAnalytics: (days: 7 | 30 | 90 = 30) =>
+  getAnalytics: (days: 1 | 7 | 30 | 90 = 30) =>
     apiRequest<AnalyticsSummaryResponse>(`/v1/admin/analytics?days=${days}`),
   getOperationsStatus: () =>
     apiRequest<SystemOperationsStatusResponse>('/v1/admin/operations/status'),
@@ -1030,7 +1038,7 @@ export interface MailOutboxJobRecord {
 }
 
 export interface AnalyticsSummaryResponse {
-  windowDays: 7 | 30 | 90;
+  windowDays: 1 | 7 | 30 | 90;
   fromDate: string;
   toDate: string;
   dataSource: string;
@@ -1055,6 +1063,15 @@ export interface AnalyticsSummaryResponse {
   }>;
   topReferrers: Array<{ referrerHost: string; count: number }>;
   deviceBreakdown: Array<{ deviceCategory: string; count: number }>;
+  recentEvents?: Array<{
+    id: string;
+    eventType: string;
+    path: string;
+    projectSlug: string | null;
+    referrerHost: string | null;
+    deviceCategory: string;
+    createdAt: string;
+  }>;
 }
 
 export interface SavedIntegrationRecord {
@@ -1087,15 +1104,21 @@ export interface SystemOperationsStatusResponse {
   activeAdminSessions: number;
   savedConnections: SavedIntegrationRecord[];
   providers: {
-    supabase: { configured: boolean; adminAllowlistConfigured: boolean };
+    supabase: { configured: boolean; liveStatus?: string; adminAllowlistConfigured: boolean };
     r2: {
       configured: boolean;
+      liveStatus?: string;
       publicBucket: string;
       privateBucket: string;
       publicBaseUrl: string;
     };
-    resend: { configured: boolean; inboundEnabled: boolean; webhookConfigured: boolean };
-    turnstile: { configured: boolean };
+    resend: {
+      configured: boolean;
+      liveStatus?: string;
+      inboundEnabled: boolean;
+      webhookConfigured: boolean;
+    };
+    turnstile: { configured: boolean; liveStatus?: string };
     gmail: { enabled: boolean; status: string };
   };
   crossSiteCookieMode: boolean;

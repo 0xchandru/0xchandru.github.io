@@ -7,14 +7,22 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type ChangeEvent, type ClipboardEvent, type DragEvent } from 'react';
 import { adminApi, type MediaAssetRecord } from '../lib/apiClient.js';
 import { prepareMediaForUpload, type PreparedMediaFile } from '../lib/imageOptimizer.js';
-import { Badge, Button, Card, FormSheet, StatePanel } from '../components/ui/Primitives.js';
+import {
+  Badge,
+  Button,
+  CompactToolbar,
+  FilterDrawer,
+  FormSheet,
+  LazyImage,
+  StatePanel,
+} from '../components/ui/Primitives.js';
+import { MediaLibrarySkeleton } from '../components/ui/Skeletons.js';
 import {
   DownloadIcon,
   FileTextIcon,
   ImageIcon,
   PlusIcon,
   RefreshIcon,
-  SearchIcon,
   TrashIcon,
   UploadIcon,
 } from '../components/ui/Icons.js';
@@ -34,6 +42,8 @@ export function MediaLibraryPage() {
   const [kindFilter, setKindFilter] = useState<string>('');
   const [statusFilter, setStatusFilter] = useState<string>('ready');
   const [search, setSearch] = useState('');
+  const [batchLimit, setBatchLimit] = useState(24);
+  const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
 
   const [uploadOpen, setUploadOpen] = useState(false);
   const [uploadScope, setUploadScope] = useState<'public' | 'private'>('public');
@@ -44,17 +54,18 @@ export function MediaLibraryPage() {
   const [prepared, setPrepared] = useState<PreparedMediaFile | null>(null);
   const [preparing, setPreparing] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
-  const [brokenImages, setBrokenImages] = useState<Record<string, boolean>>({});
 
   const mediaQuery = useQuery({
-    queryKey: ['admin', 'media', bucketScope, kindFilter, statusFilter, search],
+    queryKey: ['admin', 'media', bucketScope, kindFilter, statusFilter, search, batchLimit],
     queryFn: () =>
       adminApi.listMedia({
         ...(bucketScope !== 'all' ? { bucketScope } : {}),
         ...(kindFilter ? { kind: kindFilter } : {}),
         ...(statusFilter ? { status: statusFilter } : {}),
         ...(search.trim() ? { search: search.trim() } : {}),
+        limit: batchLimit,
       }),
+    placeholderData: (prev) => prev,
   });
 
   const invalidate = () => qc.invalidateQueries({ queryKey: ['admin', 'media'] });
@@ -178,7 +189,7 @@ export function MediaLibraryPage() {
   };
 
   if (mediaQuery.isLoading) {
-    return <StatePanel kind="loading" title="Loading Cloudflare R2 media library..." />;
+    return <MediaLibrarySkeleton />;
   }
 
   if (mediaQuery.isError) {
@@ -187,19 +198,26 @@ export function MediaLibraryPage() {
         kind="error"
         title="Failed to load media library"
         message={mediaQuery.error.message}
+        action={
+          <Button size="sm" variant="secondary" onClick={() => void mediaQuery.refetch()}>
+            Retry
+          </Button>
+        }
       />
     );
   }
 
   const data = mediaQuery.data!;
   const publicBase = data.publicBaseUrl?.replace(/\/+$/, '') ?? '';
+  const hasActiveFilters = bucketScope !== 'all' || kindFilter !== '' || statusFilter !== 'ready';
+  const uploadFormDirty = Boolean(prepared || altText.trim().length > 0);
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-4">
       {!data.storageConfigured ? (
         <div
           role="status"
-          className="rounded-2xl border border-amber-500/35 bg-amber-500/10 p-4 text-xs text-amber-700 dark:text-amber-300"
+          className="rounded-2xl border border-amber-500/35 bg-amber-500/10 p-3.5 text-xs text-amber-700 dark:text-amber-300"
         >
           <strong>Cloudflare R2 credentials not configured:</strong> Set{' '}
           <code className="font-mono">R2_ACCOUNT_ID</code>,{' '}
@@ -209,127 +227,87 @@ export function MediaLibraryPage() {
         </div>
       ) : null}
 
-      {/* Storage usage stats */}
-      <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-4">
+      {/* 4 Compact R2 Usage Stat Widgets */}
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="admin-surface rounded-2xl p-4">
           <p className="text-xs font-medium text-[var(--text-secondary)]">Public R2 Usage</p>
-          <p className="tabular-nums mt-1.5 font-mono text-xl font-bold">
+          <p className="tabular-nums mt-1.5 font-mono text-lg font-bold sm:text-xl">
             {formatBytes(data.usage.publicBytes)}
           </p>
         </div>
         <div className="admin-surface rounded-2xl p-4">
           <p className="text-xs font-medium text-[var(--text-secondary)]">Private R2 Usage</p>
-          <p className="tabular-nums mt-1.5 font-mono text-xl font-bold">
+          <p className="tabular-nums mt-1.5 font-mono text-lg font-bold sm:text-xl">
             {formatBytes(data.usage.privateBytes)}
           </p>
         </div>
         <div className="admin-surface rounded-2xl p-4">
           <p className="text-xs font-medium text-[var(--text-secondary)]">Tracked Assets</p>
-          <p className="tabular-nums mt-1.5 font-mono text-xl font-bold">
+          <p className="tabular-nums mt-1.5 font-mono text-lg font-bold sm:text-xl">
             {data.usage.totalAssets}
           </p>
         </div>
         <div className="admin-surface rounded-2xl p-4">
           <p className="text-xs font-medium text-[var(--text-secondary)]">Storage Quota</p>
-          <p className="tabular-nums mt-1.5 font-mono text-xl font-bold">
-            {formatBytes(data.usage.quotaBytes)}
-          </p>
+          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5">
+            <p className="tabular-nums font-mono text-lg font-bold sm:text-xl">
+              {formatBytes(data.usage.quotaBytes)}
+            </p>
+            <Badge tone={data.storageConfigured ? 'success' : 'danger'} dot>
+              {data.storageConfigured ? 'R2 Ready' : 'R2 Disabled'}
+            </Badge>
+          </div>
         </div>
       </div>
 
-      {/* Filter & Upload Toolbar matching Reference Image 5 */}
-      <div className="admin-surface rounded-2xl p-4">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="relative min-w-[200px] flex-1">
-            <SearchIcon className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
-            <input
-              type="search"
-              placeholder="Search filename or alt text..."
-              className="admin-input pl-9"
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-            />
-          </div>
+      {/* Minimal Edge-to-Edge Toolbar: SearchBar + Filter Drawer + Upload Media */}
+      <CompactToolbar
+        searchValue={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Search filename or alt text..."
+        searchAriaLabel="Search media assets"
+        hasActiveFilters={hasActiveFilters}
+        onOpenFilters={() => setFilterDrawerOpen(true)}
+        filterAriaLabel="Filter media assets"
+        extraActions={
+          <button
+            type="button"
+            onClick={() => void mediaQuery.refetch()}
+            aria-label="Refresh media library"
+            title="Refresh media library"
+            className="admin-surface inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+          >
+            <RefreshIcon className={`h-4 w-4 ${mediaQuery.isFetching ? 'animate-spin' : ''}`} />
+          </button>
+        }
+        primaryAction={
+          <Button size="md" variant="primary" onClick={() => setUploadOpen(true)}>
+            <PlusIcon className="h-4 w-4" />
+            <span>Upload Media</span>
+          </Button>
+        }
+      />
 
-          <div className="flex flex-wrap items-center gap-2">
-            <select
-              className="admin-input w-auto"
-              value={bucketScope}
-              onChange={(e) => setBucketScope(e.target.value as typeof bucketScope)}
-              aria-label="Filter scope"
-            >
-              <option value="all">All scopes</option>
-              <option value="public">Public bucket</option>
-              <option value="private">Private bucket</option>
-            </select>
-            <select
-              className="admin-input w-auto"
-              value={kindFilter}
-              onChange={(e) => setKindFilter(e.target.value)}
-              aria-label="Filter media kind"
-            >
-              <option value="">All Types</option>
-              <option value="image">Images</option>
-              <option value="video">Videos</option>
-              <option value="pdf">PDFs</option>
-            </select>
-            <select
-              className="admin-input w-auto"
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              aria-label="Filter status"
-            >
-              <option value="ready">Ready</option>
-              <option value="trashed">Trash</option>
-            </select>
-
-            <Badge tone={data.storageConfigured ? 'success' : 'warning'} dot>
-              {data.storageConfigured ? 'R2 Ready' : 'R2 Disabled'}
-            </Badge>
-
-            <Button
-              size="sm"
-              variant="secondary"
-              onClick={() => void mediaQuery.refetch()}
-              aria-label="Refresh media library"
-            >
-              <RefreshIcon
-                className={`h-3.5 w-3.5 ${mediaQuery.isFetching ? 'animate-spin' : ''}`}
-              />
-            </Button>
-
+      {/* Full-Width Borderless Media Cards Grid with Lazy Progressive Loading */}
+      {data.items.length === 0 ? (
+        <StatePanel
+          kind="empty"
+          title="No media assets match current filters"
+          action={
             <Button size="sm" variant="primary" onClick={() => setUploadOpen(true)}>
               <PlusIcon className="h-3.5 w-3.5" />
               <span>Upload Media</span>
             </Button>
-          </div>
-        </div>
-      </div>
-
-      {/* Media Cards Grid matching Reference Image 5 */}
-      <Card
-        title="Media Assets"
-        description="Published project or resume references are strictly protected from deletion."
-      >
-        {data.items.length === 0 ? (
-          <StatePanel
-            kind="empty"
-            title="No media assets match current filters"
-            action={
-              <Button size="sm" variant="primary" onClick={() => setUploadOpen(true)}>
-                <PlusIcon className="h-3.5 w-3.5" />
-                <span>Upload Media</span>
-              </Button>
-            }
-          />
-        ) : (
+          }
+        />
+      ) : (
+        <>
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {data.items.map((asset) => {
-              const showImageThumb =
-                asset.bucketScope === 'public' &&
-                asset.kind === 'image' &&
-                Boolean(publicBase) &&
-                !brokenImages[asset.id];
+              const thumbUrl =
+                asset.bucketScope === 'public' && asset.kind === 'image' && publicBase
+                  ? asset.publicUrl || `${publicBase}/${asset.objectKey}`
+                  : '';
 
               return (
                 <article
@@ -337,35 +315,42 @@ export function MediaLibraryPage() {
                   className="admin-surface flex flex-col overflow-hidden rounded-2xl transition hover:border-[var(--border-strong)]"
                 >
                   <div className="relative aspect-[16/10] w-full overflow-hidden bg-[var(--bg-muted)]">
-                    {showImageThumb ? (
-                      <img
-                        src={`${publicBase}/${asset.objectKey}`}
-                        alt={asset.altText || asset.displayFilename}
-                        onError={() => setBrokenImages((prev) => ({ ...prev, [asset.id]: true }))}
-                        className="h-full w-full object-cover"
-                      />
-                    ) : (
-                      <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-[var(--text-muted)]">
-                        {asset.kind === 'pdf' ? (
-                          <FileTextIcon className="h-7 w-7" />
-                        ) : (
-                          <ImageIcon className="h-7 w-7" />
-                        )}
-                        <span className="font-mono text-[10px] uppercase">{asset.kind}</span>
-                      </div>
-                    )}
+                    <LazyImage
+                      src={thumbUrl}
+                      alt={asset.altText || asset.displayFilename}
+                      fallback={
+                        <div className="flex h-full w-full flex-col items-center justify-center gap-1.5 text-[var(--text-muted)]">
+                          {asset.kind === 'pdf' ? (
+                            <FileTextIcon className="h-7 w-7" />
+                          ) : (
+                            <ImageIcon className="h-7 w-7" />
+                          )}
+                          <span className="font-mono text-[10px] uppercase">{asset.kind}</span>
+                        </div>
+                      }
+                    />
                     <span className="absolute top-2.5 left-2.5 rounded-md bg-black/75 px-2 py-0.5 font-mono text-[10px] font-medium text-white backdrop-blur-xs">
                       R2/{asset.bucketScope}
                     </span>
+                    {asset.originalBytes && asset.originalBytes > asset.sizeBytes ? (
+                      <span className="absolute top-2.5 right-2.5 rounded-md bg-emerald-600/90 px-2 py-0.5 font-mono text-[10px] font-semibold text-white">
+                        -
+                        {Math.round(
+                          ((asset.originalBytes - asset.sizeBytes) / asset.originalBytes) * 100,
+                        )}
+                        %
+                      </span>
+                    ) : null}
                   </div>
 
                   <div className="flex flex-1 flex-col justify-between p-4 text-xs">
-                    <div>
+                    <div className="min-w-0">
                       <p className="truncate text-sm font-semibold text-[var(--text-primary)]">
                         {asset.displayFilename}
                       </p>
                       <p className="mt-0.5 font-mono text-[11px] text-[var(--text-muted)]">
                         {formatBytes(asset.sizeBytes)} · {asset.kind}
+                        {asset.width && asset.height ? ` · ${asset.width}x${asset.height}` : ''}
                       </p>
                       {asset.altText ? (
                         <p className="mt-1.5 line-clamp-1 text-[var(--text-secondary)]">
@@ -419,15 +404,95 @@ export function MediaLibraryPage() {
               );
             })}
           </div>
-        )}
-      </Card>
 
-      {/* Responsive Upload Modal (Desktop) / Bottom-to-Top Drawer Sheet (Mobile) matching Reference Images 6 & 7 */}
+          {data.items.length >= batchLimit && batchLimit < 200 ? (
+            <div className="flex justify-center pt-2">
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={mediaQuery.isFetching}
+                onClick={() => setBatchLimit((prev) => Math.min(200, prev + 24))}
+              >
+                {mediaQuery.isFetching ? 'Loading more...' : 'Load More Assets'}
+              </Button>
+            </div>
+          ) : null}
+        </>
+      )}
+
+      {/* Media Filters Drawer */}
+      <FilterDrawer
+        open={filterDrawerOpen}
+        onClose={() => setFilterDrawerOpen(false)}
+        title="Filter Media Library"
+        onReset={() => {
+          setBucketScope('all');
+          setKindFilter('');
+          setStatusFilter('ready');
+          setBatchLimit(24);
+        }}
+      >
+        <div className="space-y-4">
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              R2 Bucket Scope
+            </label>
+            <select
+              className="admin-input"
+              value={bucketScope}
+              onChange={(e) => setBucketScope(e.target.value as typeof bucketScope)}
+              aria-label="Filter scope"
+            >
+              <option value="all">All buckets</option>
+              <option value="public">Public media bucket</option>
+              <option value="private">Private bucket</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              Media Type
+            </label>
+            <select
+              className="admin-input"
+              value={kindFilter}
+              onChange={(e) => setKindFilter(e.target.value)}
+              aria-label="Filter media kind"
+            >
+              <option value="">All types</option>
+              <option value="image">Images</option>
+              <option value="video">Videos</option>
+              <option value="pdf">PDFs</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              Lifecycle Status
+            </label>
+            <select
+              className="admin-input"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              aria-label="Filter status"
+            >
+              <option value="ready">Ready</option>
+              <option value="trashed">Trash</option>
+            </select>
+          </div>
+        </div>
+      </FilterDrawer>
+
+      {/* Responsive Upload Modal (Desktop) / Bottom-to-Top Drawer Sheet (Mobile) with Dirty Guard */}
       <FormSheet
         open={uploadOpen}
-        onClose={() => setUploadOpen(false)}
+        onClose={() => {
+          if (prepared?.previewUrl) URL.revokeObjectURL(prepared.previewUrl);
+          setPrepared(null);
+          setAltText('');
+          setUploadOpen(false);
+        }}
+        isDirty={uploadFormDirty}
         title="Upload Media to R2"
-        description="Optimizes images locally without upscaling; server validates HEAD metadata, magic bytes, and SHA-256."
+        description="Adapts dimensions and compresses locally to WebP/AVIF when smaller; server validates magic bytes and SHA-256."
       >
         <div className="space-y-4" onPaste={(e) => void handlePaste(e)}>
           <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
@@ -458,6 +523,7 @@ export function MediaLibraryPage() {
                 <option value="project_cover">Project Cover</option>
                 <option value="project_gallery">Project Gallery</option>
                 <option value="project_demo">Demo Video (MP4/WebM)</option>
+                <option value="social_icon">Social Platform Icon</option>
                 <option value="profile_avatar">Profile Avatar</option>
                 <option value="certificate">Certificate Asset</option>
                 <option value="resume_pdf">Resume PDF</option>
@@ -540,7 +606,7 @@ export function MediaLibraryPage() {
                   </p>
                   <p className="mt-0.5 text-[var(--text-secondary)]">
                     {formatBytes(prepared.originalBytes)} → {formatBytes(prepared.finalBytes)} (
-                    {prepared.savingsPercent}% saved)
+                    {prepared.savingsPercent}% saved) · {prepared.note}
                   </p>
                   <p className="mt-0.5 truncate font-mono text-[10px] text-[var(--text-muted)]">
                     SHA-256: {prepared.checksumSha256}

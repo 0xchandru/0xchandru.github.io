@@ -1,14 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Badge, Button, Card, FormSheet, StatePanel } from '../components/ui/Primitives.js';
 import {
-  DownloadIcon,
-  EditIcon,
-  MailIcon,
-  RefreshIcon,
-  SearchIcon,
-  SendIcon,
-} from '../components/ui/Icons.js';
+  Badge,
+  Button,
+  Card,
+  FormSheet,
+  SearchBar,
+  StatePanel,
+} from '../components/ui/Primitives.js';
+import { InboxSplitSkeleton } from '../components/ui/Skeletons.js';
+import { DownloadIcon, EditIcon, MailIcon, RefreshIcon, SendIcon } from '../components/ui/Icons.js';
 import { useToast } from '../components/ui/ToastProvider.js';
 import { adminApi, type PortfolioMailMessageRecord } from '../lib/apiClient.js';
 
@@ -130,7 +131,7 @@ export function PortfolioMailPage() {
   };
 
   if (mailQuery.isLoading) {
-    return <StatePanel kind="loading" title="Loading Portfolio Mail..." />;
+    return <InboxSplitSkeleton />;
   }
 
   if (mailQuery.isError) {
@@ -337,18 +338,13 @@ export function PortfolioMailPage() {
       </div>
 
       {tab !== 'webhooks' ? (
-        <div className="admin-surface flex flex-wrap items-center justify-between gap-2 rounded-2xl p-3">
-          <div className="relative min-w-[200px] flex-1">
-            <SearchIcon className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
-            <input
-              type="search"
-              aria-label="Search portfolio mail"
-              placeholder="Search sender, recipient, subject..."
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              className="admin-input pl-9"
-            />
-          </div>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <SearchBar
+            ariaLabel="Search portfolio mail"
+            placeholder="Search sender, recipient, subject..."
+            value={search}
+            onChange={setSearch}
+          />
           <Button
             size="sm"
             variant="secondary"

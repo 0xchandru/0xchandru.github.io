@@ -3,6 +3,7 @@ import { useState, type FormEvent } from 'react';
 import { adminApi, type LoginChallengeResponse } from '../lib/apiClient.js';
 import { useAuth } from '../lib/authContext.js';
 import { Badge, Button, Card, FormSheet, StatePanel } from '../components/ui/Primitives.js';
+import { SkeletonBlock } from '../components/ui/Skeletons.js';
 import { KeyIcon, ShieldIcon } from '../components/ui/Icons.js';
 import { useToast } from '../components/ui/ToastProvider.js';
 
@@ -181,7 +182,10 @@ export function SecurityPage() {
         }
       >
         {sessionsQuery.isLoading ? (
-          <StatePanel kind="loading" title="Loading sessions..." />
+          <div className="space-y-2.5">
+            <SkeletonBlock className="h-14 w-full rounded-xl" />
+            <SkeletonBlock className="h-14 w-full rounded-xl" />
+          </div>
         ) : sessionsQuery.isError ? (
           <StatePanel
             kind="error"

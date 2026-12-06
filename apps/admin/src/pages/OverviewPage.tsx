@@ -2,6 +2,7 @@ import { useQuery } from '@tanstack/react-query';
 import { Link } from 'react-router-dom';
 import { adminApi } from '../lib/apiClient.js';
 import { Badge, Button, Card, StatePanel } from '../components/ui/Primitives.js';
+import { OverviewSkeleton } from '../components/ui/Skeletons.js';
 import {
   ActivityIcon,
   AnalyticsIcon,
@@ -33,7 +34,7 @@ export function OverviewPage() {
   });
 
   if (overviewQuery.isLoading) {
-    return <StatePanel kind="loading" title="Loading overview metrics..." />;
+    return <OverviewSkeleton />;
   }
 
   if (overviewQuery.isError) {

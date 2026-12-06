@@ -1,7 +1,15 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
-import { Badge, Button, Card, FormSheet, StatePanel } from '../components/ui/Primitives.js';
-import { DownloadIcon, InboxIcon, SearchIcon, SendIcon } from '../components/ui/Icons.js';
+import {
+  Badge,
+  Button,
+  Card,
+  FormSheet,
+  SearchBar,
+  StatePanel,
+} from '../components/ui/Primitives.js';
+import { InboxSplitSkeleton } from '../components/ui/Skeletons.js';
+import { DownloadIcon, InboxIcon, SendIcon } from '../components/ui/Icons.js';
 import { useToast } from '../components/ui/ToastProvider.js';
 import { adminApi, type EnquiryListItem } from '../lib/apiClient.js';
 
@@ -121,7 +129,7 @@ export function EnquiriesPage() {
   };
 
   if (listQuery.isLoading) {
-    return <StatePanel kind="loading" title="Loading contact enquiries..." />;
+    return <InboxSplitSkeleton />;
   }
 
   if (listQuery.isError) {
@@ -340,19 +348,12 @@ export function EnquiriesPage() {
       </div>
 
       {/* Search bar */}
-      <div className="admin-surface rounded-2xl p-3">
-        <div className="relative">
-          <SearchIcon className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
-          <input
-            type="search"
-            aria-label="Search enquiries"
-            placeholder="Search name, email, subject..."
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="admin-input pl-9"
-          />
-        </div>
-      </div>
+      <SearchBar
+        ariaLabel="Search enquiries"
+        placeholder="Search name, email, subject..."
+        value={search}
+        onChange={setSearch}
+      />
 
       {items.length === 0 ? (
         <StatePanel

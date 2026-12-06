@@ -383,11 +383,42 @@ describe('API Phase 3 Security, Auth/OTP, CMS, Outbox & Webhook Integration', ()
     const sessionACheck = await request(app).get('/v1/admin/overview').set('Cookie', cookiesA);
     expect(sessionACheck.status).toBe(401);
 
-    // Publish seeded draft project via admin endpoint -> visible on public projects
+    // Projects start empty until admin creates real records; create + publish via admin endpoint
+    const createProjRes = await request(app)
+      .post('/v1/admin/projects')
+      .set('Cookie', cookiesB)
+      .set('Origin', 'http://localhost:5173')
+      .set('X-CSRF-Token', csrfB)
+      .send({
+        slug: 'secops-console',
+        title: 'SecOps Console',
+        category: 'Full-Stack Web Application',
+        status: 'completed',
+        editorialState: 'draft',
+        summary: 'Admin-created integration test project.',
+      });
+    expect(createProjRes.status).toBe(201);
+    const secopsIdCreated = createProjRes.body.data.project.id as string;
+
+    const draftProjRes = await request(app)
+      .post('/v1/admin/projects')
+      .set('Cookie', cookiesB)
+      .set('Origin', 'http://localhost:5173')
+      .set('X-CSRF-Token', csrfB)
+      .send({
+        slug: 'threatlens',
+        title: 'ThreatLens',
+        category: 'Full-Stack Web Application',
+        status: 'completed',
+        editorialState: 'draft',
+        summary: 'Draft project for privacy verification.',
+      });
+    expect(draftProjRes.status).toBe(201);
+
     const adminProjs = await request(app).get('/v1/admin/projects').set('Cookie', cookiesB);
     expect(adminProjs.status).toBe(200);
     const secops = (adminProjs.body.data.items as Array<{ id: string; slug: string }>).find(
-      (p) => p.slug === 'secops-console',
+      (p) => p.id === secopsIdCreated,
     );
     expect(secops).toBeDefined();
 
@@ -594,6 +625,13 @@ describe('API Phase 3 Security, Auth/OTP, CMS, Outbox & Webhook Integration', ()
       .set('X-CSRF-Token', csrf);
     expect(dup.status).toBe(201);
     expect(dup.body.data.project.editorialState).toBe('draft');
+
+    const delDup = await request(app)
+      .delete(`/v1/admin/projects/${dup.body.data.project.id}`)
+      .set('Cookie', cookies)
+      .set('Origin', 'http://localhost:5173')
+      .set('X-CSRF-Token', csrf);
+    expect(delDup.status).toBe(200);
 
     // Site settings availability toggle + reset OFF
     const availOn = await request(app)

@@ -1,27 +1,59 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { Component, type ReactNode } from 'react';
+import { Component, lazy, Suspense, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AdminLayout } from '../components/shell/AdminLayout.js';
 import { Button, StatePanel } from '../components/ui/Primitives.js';
+import { RouteSuspenseFallback } from '../components/ui/Skeletons.js';
 import { ToastProvider } from '../components/ui/ToastProvider.js';
 import { AuthProvider, useAuth } from '../lib/authContext.js';
 import { ThemeProvider } from '../lib/theme.js';
-import { AnalyticsPage } from '../pages/AnalyticsPage.js';
-import { AuditLogPage } from '../pages/AuditLogPage.js';
-import { CertificationsPage } from '../pages/CertificationsPage.js';
-import { EnquiriesPage } from '../pages/EnquiriesPage.js';
-import { ExperiencePage } from '../pages/ExperiencePage.js';
-import { GmailPage } from '../pages/GmailPage.js';
 import { LoginPage } from '../pages/LoginPage.js';
-import { MediaLibraryPage } from '../pages/MediaLibraryPage.js';
-import { OverviewPage } from '../pages/OverviewPage.js';
-import { PortfolioMailPage } from '../pages/PortfolioMailPage.js';
-import { ProjectsPage } from '../pages/ProjectsPage.js';
-import { ResumeManagerPage } from '../pages/ResumeManagerPage.js';
-import { SecurityPage } from '../pages/SecurityPage.js';
-import { SiteControlsPage } from '../pages/SiteControlsPage.js';
-import { SocialLinksPage } from '../pages/SocialLinksPage.js';
-import { SystemOpsPage } from '../pages/SystemOpsPage.js';
+
+const OverviewPage = lazy(() =>
+  import('../pages/OverviewPage.js').then((m) => ({ default: m.OverviewPage })),
+);
+const AnalyticsPage = lazy(() =>
+  import('../pages/AnalyticsPage.js').then((m) => ({ default: m.AnalyticsPage })),
+);
+const ProjectsPage = lazy(() =>
+  import('../pages/ProjectsPage.js').then((m) => ({ default: m.ProjectsPage })),
+);
+const ExperiencePage = lazy(() =>
+  import('../pages/ExperiencePage.js').then((m) => ({ default: m.ExperiencePage })),
+);
+const CertificationsPage = lazy(() =>
+  import('../pages/CertificationsPage.js').then((m) => ({ default: m.CertificationsPage })),
+);
+const SocialLinksPage = lazy(() =>
+  import('../pages/SocialLinksPage.js').then((m) => ({ default: m.SocialLinksPage })),
+);
+const MediaLibraryPage = lazy(() =>
+  import('../pages/MediaLibraryPage.js').then((m) => ({ default: m.MediaLibraryPage })),
+);
+const ResumeManagerPage = lazy(() =>
+  import('../pages/ResumeManagerPage.js').then((m) => ({ default: m.ResumeManagerPage })),
+);
+const EnquiriesPage = lazy(() =>
+  import('../pages/EnquiriesPage.js').then((m) => ({ default: m.EnquiriesPage })),
+);
+const PortfolioMailPage = lazy(() =>
+  import('../pages/PortfolioMailPage.js').then((m) => ({ default: m.PortfolioMailPage })),
+);
+const GmailPage = lazy(() =>
+  import('../pages/GmailPage.js').then((m) => ({ default: m.GmailPage })),
+);
+const SiteControlsPage = lazy(() =>
+  import('../pages/SiteControlsPage.js').then((m) => ({ default: m.SiteControlsPage })),
+);
+const SecurityPage = lazy(() =>
+  import('../pages/SecurityPage.js').then((m) => ({ default: m.SecurityPage })),
+);
+const SystemOpsPage = lazy(() =>
+  import('../pages/SystemOpsPage.js').then((m) => ({ default: m.SystemOpsPage })),
+);
+const AuditLogPage = lazy(() =>
+  import('../pages/AuditLogPage.js').then((m) => ({ default: m.AuditLogPage })),
+);
 
 const defaultQueryClient = new QueryClient({
   defaultOptions: {
@@ -83,24 +115,26 @@ function RoutedContent() {
   const location = useLocation();
   return (
     <RouteErrorBoundary routeKey={location.pathname}>
-      <Routes>
-        <Route path="/" element={<OverviewPage />} />
-        <Route path="/analytics" element={<AnalyticsPage />} />
-        <Route path="/projects" element={<ProjectsPage />} />
-        <Route path="/experience" element={<ExperiencePage />} />
-        <Route path="/certifications" element={<CertificationsPage />} />
-        <Route path="/social-links" element={<SocialLinksPage />} />
-        <Route path="/media" element={<MediaLibraryPage />} />
-        <Route path="/resume" element={<ResumeManagerPage />} />
-        <Route path="/enquiries" element={<EnquiriesPage />} />
-        <Route path="/mail" element={<PortfolioMailPage />} />
-        <Route path="/gmail" element={<GmailPage />} />
-        <Route path="/settings" element={<SiteControlsPage />} />
-        <Route path="/security" element={<SecurityPage />} />
-        <Route path="/operations" element={<SystemOpsPage />} />
-        <Route path="/audit-logs" element={<AuditLogPage />} />
-        <Route path="*" element={<Navigate to="/" replace />} />
-      </Routes>
+      <Suspense fallback={<RouteSuspenseFallback pathname={location.pathname} />}>
+        <Routes>
+          <Route path="/" element={<OverviewPage />} />
+          <Route path="/analytics" element={<AnalyticsPage />} />
+          <Route path="/projects" element={<ProjectsPage />} />
+          <Route path="/experience" element={<ExperiencePage />} />
+          <Route path="/certifications" element={<CertificationsPage />} />
+          <Route path="/social-links" element={<SocialLinksPage />} />
+          <Route path="/media" element={<MediaLibraryPage />} />
+          <Route path="/resume" element={<ResumeManagerPage />} />
+          <Route path="/enquiries" element={<EnquiriesPage />} />
+          <Route path="/mail" element={<PortfolioMailPage />} />
+          <Route path="/gmail" element={<GmailPage />} />
+          <Route path="/settings" element={<SiteControlsPage />} />
+          <Route path="/security" element={<SecurityPage />} />
+          <Route path="/operations" element={<SystemOpsPage />} />
+          <Route path="/audit-logs" element={<AuditLogPage />} />
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </Suspense>
     </RouteErrorBoundary>
   );
 }

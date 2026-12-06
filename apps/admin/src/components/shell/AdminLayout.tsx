@@ -2,6 +2,7 @@ import { useEffect, useState, type ComponentType, type ReactNode, type SVGProps 
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { CANONICAL_IDENTITY } from '@portfolio/shared';
 import { useAuth } from '../../lib/authContext.js';
+import { prefetchRouteChunk, scheduleIdleRoutePrefetch } from '../../lib/routePrefetch.js';
 import { CommandPalette } from './CommandPalette.js';
 import { ThemeToggleButton } from '../ui/Primitives.js';
 import {
@@ -105,6 +106,7 @@ export function AdminLayout({ children }: { children: ReactNode }) {
   const [paletteOpen, setPaletteOpen] = useState(false);
 
   useEffect(() => {
+    const cancelIdle = scheduleIdleRoutePrefetch();
     const onKeyDown = (e: KeyboardEvent) => {
       if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
         e.preventDefault();
@@ -112,7 +114,10 @@ export function AdminLayout({ children }: { children: ReactNode }) {
       }
     };
     window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
+    return () => {
+      cancelIdle();
+      window.removeEventListener('keydown', onKeyDown);
+    };
   }, []);
 
   let activeGroupLabel = 'Workspace';
@@ -178,6 +183,8 @@ export function AdminLayout({ children }: { children: ReactNode }) {
                     <NavLink
                       to={item.to}
                       end={item.to === '/'}
+                      onMouseEnter={() => prefetchRouteChunk(item.to)}
+                      onFocus={() => prefetchRouteChunk(item.to)}
                       onClick={() => setDrawerOpen(false)}
                       className={({ isActive }) =>
                         `flex min-h-[34px] items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] transition-all duration-150 ${
@@ -269,8 +276,8 @@ export function AdminLayout({ children }: { children: ReactNode }) {
       ) : null}
 
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="admin-sidebar sticky top-0 z-30 flex items-center justify-between gap-3 border-b px-4 py-3 backdrop-blur-md lg:px-8">
-          <div className="flex min-w-0 items-center gap-3">
+        <header className="admin-sidebar sticky top-0 z-30 flex items-center justify-between gap-2 border-b px-2.5 py-2.5 backdrop-blur-md sm:gap-3 sm:px-5 lg:px-6">
+          <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <button
               type="button"
               className="admin-surface inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] lg:hidden"
@@ -280,25 +287,27 @@ export function AdminLayout({ children }: { children: ReactNode }) {
               <MenuIcon className="h-4 w-4" />
             </button>
             <div className="min-w-0">
-              <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
-                <span className="font-semibold uppercase tracking-wider text-[var(--accent)]">
+              <div className="flex items-center gap-1.5 text-[10px] font-medium text-[var(--text-muted)] sm:text-[11px]">
+                <span className="truncate font-semibold uppercase tracking-wider text-[var(--accent)]">
                   {activeGroupLabel}
                 </span>
-                <span aria-hidden="true">/</span>
+                <span aria-hidden="true" className="hidden sm:inline">
+                  /
+                </span>
                 <span className="hidden truncate sm:inline">{CANONICAL_IDENTITY.handle}</span>
               </div>
-              <h1 className="truncate text-base font-bold tracking-tight sm:text-lg">
+              <h1 className="truncate text-sm font-bold tracking-tight sm:text-lg">
                 {activeNavLabel}
               </h1>
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-2">
+          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
             <button
               type="button"
               onClick={() => setPaletteOpen(true)}
               aria-label="Open command palette"
-              className="admin-surface inline-flex min-h-[36px] items-center gap-2.5 rounded-lg px-2.5 text-xs text-[var(--text-muted)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] sm:px-3"
+              className="admin-surface inline-flex h-9 items-center gap-2 rounded-lg px-2 text-xs text-[var(--text-muted)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] sm:px-3"
             >
               <SearchIcon className="h-3.5 w-3.5 shrink-0" />
               <span className="hidden md:inline">Quick jump...</span>
@@ -313,16 +322,17 @@ export function AdminLayout({ children }: { children: ReactNode }) {
               href={PUBLIC_WEB_URL}
               target="_blank"
               rel="noopener noreferrer"
-              className="admin-surface inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-medium text-[var(--text-primary)] transition hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-hover)]"
+              title="View Live Site"
+              aria-label="View Live Site"
+              className="admin-surface inline-flex h-9 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-[var(--text-primary)] transition hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-hover)] sm:px-3"
             >
               <span className="hidden sm:inline">View Live Site</span>
-              <span className="sm:hidden">Live</span>
               <ExternalLinkIcon className="h-3.5 w-3.5 text-[var(--text-muted)]" />
             </a>
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-6xl flex-1 p-4 pb-24 sm:p-6 sm:pb-24 lg:p-8 lg:pb-10">
+        <main className="w-full min-w-0 flex-1 px-2.5 py-3.5 pb-24 sm:px-5 sm:py-5 sm:pb-24 lg:px-6 lg:py-6 lg:pb-8">
           {children}
         </main>
       </div>
@@ -339,6 +349,8 @@ export function AdminLayout({ children }: { children: ReactNode }) {
               key={item.to}
               to={item.to}
               end={item.to === '/'}
+              onMouseEnter={() => prefetchRouteChunk(item.to)}
+              onTouchStart={() => prefetchRouteChunk(item.to)}
               className={({ isActive }) =>
                 `flex flex-col items-center justify-center gap-0.5 rounded-lg py-1 text-[10px] font-medium transition ${
                   isActive

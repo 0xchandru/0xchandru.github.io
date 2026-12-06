@@ -123,6 +123,7 @@ export const publicSocialLinkItemSchema = z.object({
   label: z.string(),
   url: z.string(),
   iconKey: z.string(),
+  iconUrl: z.string().default(''),
   showInHeader: z.boolean(),
   showInFooter: z.boolean(),
   showInContact: z.boolean(),

@@ -56,6 +56,7 @@ export interface PublicSocialLink {
   label: string;
   url: string;
   iconKey: string;
+  iconUrl?: string;
   showInHeader: boolean;
   showInFooter: boolean;
   showInContact: boolean;
@@ -342,6 +343,7 @@ export const STATIC_PORTFOLIO_SNAPSHOT: PortfolioBootstrapData = {
       label: s.label,
       url: s.url,
       iconKey: s.provider,
+      iconUrl: s.iconUrl,
       showInHeader: false,
       showInFooter: true,
       showInContact: true,

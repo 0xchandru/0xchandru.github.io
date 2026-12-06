@@ -10,6 +10,7 @@ import type {
   AdminProjectUpdate,
   AdminSkillCreate,
   AdminSkillUpdate,
+  AdminSocialLinkCreate,
   AdminSocialLinkUpdate,
   AnalyticsEventRequest,
   ContactSubmissionRequest,
@@ -594,7 +595,7 @@ export class PostgresStore implements PortfolioStore {
     const settingsMap = new Map(settingsRes.rows.map((r) => [r.key, r.value_json]));
 
     const socialRes = await this.pool.query(
-      `SELECT provider, label, url, icon_key AS "iconKey",
+      `SELECT provider, label, url, icon_key AS "iconKey", icon_url AS "iconUrl",
               show_in_header AS "showInHeader", show_in_footer AS "showInFooter",
               show_in_contact AS "showInContact", sort_order AS "sortOrder"
          FROM public.social_links
@@ -798,32 +799,42 @@ export class PostgresStore implements PortfolioStore {
 
   async listAdminProjects(): Promise<Array<Record<string, unknown>>> {
     const res = await this.pool.query(
-      `SELECT id, slug, title, subtitle, category, status, editorial_state AS "editorialState",
-              summary, highlights, tech_stack AS "techStack", integrations,
-              github_url AS "githubUrl", live_url AS "liveUrl", featured,
-              sort_order AS "sortOrder", version, published_at AS "publishedAt",
-              created_at AS "createdAt", updated_at AS "updatedAt"
-         FROM public.projects
-        ORDER BY sort_order ASC, created_at DESC`,
+      `SELECT p.id, p.slug, p.title, p.subtitle, p.category, p.status, p.editorial_state AS "editorialState",
+              p.summary, p.highlights, p.tech_stack AS "techStack", p.integrations,
+              p.github_url AS "githubUrl", p.live_url AS "liveUrl",
+              m.public_url AS "coverImageUrl",
+              pm.media_asset_id AS "coverMediaAssetId",
+              p.featured, p.sort_order AS "sortOrder", p.version, p.published_at AS "publishedAt",
+              p.created_at AS "createdAt", p.updated_at AS "updatedAt"
+         FROM public.projects p
+         LEFT JOIN public.project_media pm ON pm.project_id = p.id AND pm.role = 'cover'
+         LEFT JOIN public.media_assets m
+           ON m.id = pm.media_asset_id AND m.bucket_scope = 'public' AND m.status = 'ready'
+        ORDER BY p.sort_order ASC, p.created_at DESC`,
     );
     return res.rows;
   }
 
   async getAdminProjectById(id: string): Promise<Record<string, unknown> | null> {
     const res = await this.pool.query(
-      `SELECT id, slug, title, subtitle, category, status, editorial_state AS "editorialState",
-              summary, problem_md AS "problemMd", solution_md AS "solutionMd",
-              architecture_md AS "architectureMd", implementation_md AS "implementationMd",
-              security_md AS "securityMd", case_study_md AS "caseStudyMd",
-              highlights, tech_stack AS "techStack", integrations,
-              github_url AS "githubUrl", live_url AS "liveUrl",
-              cta_primary_label AS "ctaPrimaryLabel", cta_secondary_label AS "ctaSecondaryLabel",
-              seo_title AS "seoTitle", seo_description AS "seoDescription",
-              canonical_path AS "canonicalPath", featured,
-              sort_order AS "sortOrder", version, published_at AS "publishedAt",
-              created_at AS "createdAt", updated_at AS "updatedAt"
-         FROM public.projects
-        WHERE id = $1
+      `SELECT p.id, p.slug, p.title, p.subtitle, p.category, p.status, p.editorial_state AS "editorialState",
+              p.summary, p.problem_md AS "problemMd", p.solution_md AS "solutionMd",
+              p.architecture_md AS "architectureMd", p.implementation_md AS "implementationMd",
+              p.security_md AS "securityMd", p.case_study_md AS "caseStudyMd",
+              p.highlights, p.tech_stack AS "techStack", p.integrations,
+              p.github_url AS "githubUrl", p.live_url AS "liveUrl",
+              m.public_url AS "coverImageUrl",
+              pm.media_asset_id AS "coverMediaAssetId",
+              p.cta_primary_label AS "ctaPrimaryLabel", p.cta_secondary_label AS "ctaSecondaryLabel",
+              p.seo_title AS "seoTitle", p.seo_description AS "seoDescription",
+              p.canonical_path AS "canonicalPath", p.featured,
+              p.sort_order AS "sortOrder", p.version, p.published_at AS "publishedAt",
+              p.created_at AS "createdAt", p.updated_at AS "updatedAt"
+         FROM public.projects p
+         LEFT JOIN public.project_media pm ON pm.project_id = p.id AND pm.role = 'cover'
+         LEFT JOIN public.media_assets m
+           ON m.id = pm.media_asset_id AND m.bucket_scope = 'public' AND m.status = 'ready'
+        WHERE p.id = $1
         LIMIT 1`,
       [id],
     );
@@ -1043,6 +1054,11 @@ export class PostgresStore implements PortfolioStore {
     }
   }
 
+  async deleteAdminProject(id: string): Promise<boolean> {
+    const res = await this.pool.query(`DELETE FROM public.projects WHERE id = $1`, [id]);
+    return (res.rowCount ?? 0) > 0;
+  }
+
   async publishAdminProject(
     id: string,
     actorAdminId: string,
@@ -1071,11 +1087,44 @@ export class PostgresStore implements PortfolioStore {
     const res = await this.pool.query(
       `SELECT id, provider, label, url, enabled, show_in_header AS "showInHeader",
               show_in_footer AS "showInFooter", show_in_contact AS "showInContact",
-              icon_key AS "iconKey", sort_order AS "sortOrder"
+              icon_key AS "iconKey", icon_url AS "iconUrl", sort_order AS "sortOrder"
          FROM public.social_links
         ORDER BY sort_order ASC, provider ASC`,
     );
     return res.rows;
+  }
+
+  async createAdminSocialLink(input: AdminSocialLinkCreate): Promise<Record<string, unknown>> {
+    const res = await this.pool.query(
+      `INSERT INTO public.social_links (
+         provider, label, url, enabled, show_in_header, show_in_footer, show_in_contact, icon_key, icon_url, sort_order
+       )
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $1, $8, $9)
+       ON CONFLICT (provider) DO UPDATE
+          SET label = EXCLUDED.label,
+              url = EXCLUDED.url,
+              enabled = EXCLUDED.enabled,
+              show_in_header = EXCLUDED.show_in_header,
+              show_in_footer = EXCLUDED.show_in_footer,
+              show_in_contact = EXCLUDED.show_in_contact,
+              icon_url = EXCLUDED.icon_url,
+              sort_order = EXCLUDED.sort_order
+       RETURNING id, provider, label, url, enabled, show_in_header AS "showInHeader",
+                 show_in_footer AS "showInFooter", show_in_contact AS "showInContact",
+                 icon_key AS "iconKey", icon_url AS "iconUrl", sort_order AS "sortOrder"`,
+      [
+        input.provider,
+        input.label,
+        input.url,
+        input.enabled,
+        input.showInHeader,
+        input.showInFooter,
+        input.showInContact,
+        input.iconUrl ?? '',
+        input.sortOrder,
+      ],
+    );
+    return res.rows[0]!;
   }
 
   async updateAdminSocialLink(input: AdminSocialLinkUpdate): Promise<Record<string, unknown>> {
@@ -1087,11 +1136,12 @@ export class PostgresStore implements PortfolioStore {
               show_in_header = $5,
               show_in_footer = $6,
               show_in_contact = $7,
-              sort_order = $8
+              icon_url = COALESCE($8, icon_url),
+              sort_order = $9
         WHERE provider = $1
         RETURNING id, provider, label, url, enabled, show_in_header AS "showInHeader",
                   show_in_footer AS "showInFooter", show_in_contact AS "showInContact",
-                  icon_key AS "iconKey", sort_order AS "sortOrder"`,
+                  icon_key AS "iconKey", icon_url AS "iconUrl", sort_order AS "sortOrder"`,
       [
         input.provider,
         input.label,
@@ -1100,10 +1150,18 @@ export class PostgresStore implements PortfolioStore {
         input.showInHeader,
         input.showInFooter,
         input.showInContact,
+        input.iconUrl ?? '',
         input.sortOrder,
       ],
     );
     return res.rows[0]!;
+  }
+
+  async deleteAdminSocialLink(provider: string): Promise<boolean> {
+    const res = await this.pool.query(`DELETE FROM public.social_links WHERE provider = $1`, [
+      provider,
+    ]);
+    return (res.rowCount ?? 0) > 0;
   }
 
   async reorderAdminSocialLinks(
@@ -2871,8 +2929,9 @@ export class PostgresStore implements PortfolioStore {
     return res.rows;
   }
 
-  async getAdminAnalyticsSummary(days: 7 | 30 | 90): Promise<Record<string, unknown>> {
-    const [totalsRes, dailyRes, pathsRes, projectsRes, referrersRes, devicesRes] =
+  async getAdminAnalyticsSummary(days: 1 | 7 | 30 | 90): Promise<Record<string, unknown>> {
+    const bucketFormat = days === 1 ? 'YYYY-MM-DD HH24:00' : 'YYYY-MM-DD';
+    const [totalsRes, dailyRes, pathsRes, projectsRes, referrersRes, devicesRes, recentRes] =
       await Promise.all([
         this.pool.query<{
           totalEvents: number;
@@ -2902,14 +2961,14 @@ export class PostgresStore implements PortfolioStore {
           pageViews: number;
           interactions: number;
         }>(
-          `SELECT to_char((created_at AT TIME ZONE 'UTC')::date, 'YYYY-MM-DD') AS day,
+          `SELECT to_char(created_at AT TIME ZONE 'Asia/Kolkata', $2) AS day,
                   count(*) FILTER (WHERE event_type = 'page_view')::int AS "pageViews",
                   count(*) FILTER (WHERE event_type <> 'page_view')::int AS "interactions"
              FROM public.analytics_events
             WHERE created_at >= now() - make_interval(days => $1)
             GROUP BY 1
             ORDER BY 1 ASC`,
-          [days],
+          [days, bucketFormat],
         ),
         this.pool.query<{ path: string; count: number }>(
           `SELECT path, count(*)::int AS count
@@ -2958,6 +3017,24 @@ export class PostgresStore implements PortfolioStore {
             ORDER BY count DESC`,
           [days],
         ),
+        this.pool.query<{
+          id: string;
+          eventType: string;
+          path: string;
+          projectSlug: string | null;
+          referrerHost: string | null;
+          deviceCategory: string;
+          createdAt: string;
+        }>(
+          `SELECT id, event_type AS "eventType", path, project_slug AS "projectSlug",
+                  referrer_host AS "referrerHost", device_category AS "deviceCategory",
+                  created_at AS "createdAt"
+             FROM public.analytics_events
+            WHERE created_at >= now() - make_interval(days => $1)
+            ORDER BY created_at DESC
+            LIMIT 20`,
+          [days],
+        ),
       ]);
 
     const toDate = new Date();
@@ -2984,6 +3061,7 @@ export class PostgresStore implements PortfolioStore {
       topProjects: projectsRes.rows,
       topReferrers: referrersRes.rows,
       deviceBreakdown: devicesRes.rows,
+      recentEvents: recentRes.rows,
     };
   }
 

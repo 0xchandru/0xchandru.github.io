@@ -22,19 +22,54 @@ async function computeSha256Hex(file: File): Promise<string> {
     .join('');
 }
 
-async function readImageDimensions(
-  file: File,
-): Promise<{ width: number; height: number; img: HTMLImageElement; url: string }> {
+async function decodeImageSource(file: File): Promise<{
+  width: number;
+  height: number;
+  draw: (ctx: CanvasRenderingContext2D, w: number, h: number) => void;
+  url: string;
+}> {
   const url = URL.createObjectURL(file);
+
+  if (typeof createImageBitmap === 'function') {
+    try {
+      const bitmap = await createImageBitmap(file);
+      return {
+        width: bitmap.width,
+        height: bitmap.height,
+        url,
+        draw: (ctx, w, h) => {
+          ctx.drawImage(bitmap, 0, 0, w, h);
+          bitmap.close();
+        },
+      };
+    } catch {
+      // Fallback to HTMLImageElement below if createImageBitmap rejects on specific codec/orientation
+    }
+  }
+
   return new Promise((resolve, reject) => {
     const img = new Image();
-    img.onload = () => resolve({ width: img.naturalWidth, height: img.naturalHeight, img, url });
+    img.onload = () =>
+      resolve({
+        width: img.naturalWidth,
+        height: img.naturalHeight,
+        url,
+        draw: (ctx, w, h) => ctx.drawImage(img, 0, 0, w, h),
+      });
     img.onerror = () => {
       URL.revokeObjectURL(url);
       reject(new Error('Unable to decode selected image'));
     };
     img.src = url;
   });
+}
+
+function encodeCanvas(
+  canvas: HTMLCanvasElement,
+  mime: string,
+  quality: number,
+): Promise<Blob | null> {
+  return new Promise((resolve) => canvas.toBlob((out) => resolve(out), mime, quality));
 }
 
 export async function prepareMediaForUpload(
@@ -66,17 +101,17 @@ export async function prepareMediaForUpload(
   }
 
   const profile = IMAGE_OPTIMIZATION_PROFILES[preset];
-  const { width, height, img, url } = await readImageDimensions(file);
+  const decoded = await decodeImageSource(file);
 
-  const maxLongEdge = profile.maxLongEdge ?? Math.max(width, height);
-  const scale = Math.min(1, maxLongEdge / Math.max(width, height));
-  const targetWidth = Math.max(1, Math.round(width * scale));
-  const targetHeight = Math.max(1, Math.round(height * scale));
+  const maxLongEdge = profile.maxLongEdge ?? Math.max(decoded.width, decoded.height);
+  const scale = Math.min(1, maxLongEdge / Math.max(decoded.width, decoded.height));
+  const targetWidth = Math.max(1, Math.round(decoded.width * scale));
+  const targetHeight = Math.max(1, Math.round(decoded.height * scale));
 
   const canvas = document.createElement('canvas');
   canvas.width = targetWidth;
   canvas.height = targetHeight;
-  const ctx = canvas.getContext('2d');
+  const ctx = canvas.getContext('2d', { alpha: true });
   if (!ctx) {
     const checksumSha256 = await computeSha256Hex(file);
     return {
@@ -85,10 +120,10 @@ export async function prepareMediaForUpload(
       originalBytes: file.size,
       finalBytes: file.size,
       savingsPercent: 0,
-      width,
-      height,
+      width: decoded.width,
+      height: decoded.height,
       checksumSha256,
-      previewUrl: url,
+      previewUrl: decoded.url,
       usedOriginal: true,
       note: '2D canvas unavailable; preserved original bytes',
     };
@@ -96,17 +131,38 @@ export async function prepareMediaForUpload(
 
   ctx.imageSmoothingEnabled = true;
   ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(img, 0, 0, targetWidth, targetHeight);
+  decoded.draw(ctx, targetWidth, targetHeight);
 
-  const targetMime = profile.outputMime ?? 'image/webp';
-  const quality = profile.quality ?? 0.84;
+  const baseQuality = profile.quality ?? 0.82;
+  const primaryMime = profile.outputMime ?? 'image/webp';
 
-  const blob = await new Promise<Blob | null>((resolve) =>
-    canvas.toBlob((out) => resolve(out), targetMime, quality),
-  );
+  // Encode WebP (and step down quality gracefully for >380 KB raster photos to maximize R2 efficiency)
+  let bestBlob = await encodeCanvas(canvas, primaryMime, baseQuality);
+  if (bestBlob && bestBlob.size > 380 * 1024 && baseQuality > 0.72) {
+    const compactBlob = await encodeCanvas(canvas, primaryMime, Math.max(0.7, baseQuality - 0.1));
+    if (compactBlob && compactBlob.size < bestBlob.size) {
+      bestBlob = compactBlob;
+    }
+  }
 
-  // If compressed result is larger than original, keep original file (per 05-MEDIA-PIPELINE-AND-R2.md)
-  if (!blob || blob.size >= file.size) {
+  // Test AVIF only for heavy assets if supported natively and significantly smaller
+  if (bestBlob && bestBlob.size > 250 * 1024) {
+    const avifCandidate = await encodeCanvas(
+      canvas,
+      'image/avif',
+      Math.max(0.6, baseQuality - 0.14),
+    );
+    if (
+      avifCandidate &&
+      avifCandidate.type === 'image/avif' &&
+      avifCandidate.size < bestBlob.size * 0.88
+    ) {
+      bestBlob = avifCandidate;
+    }
+  }
+
+  // Never upload a larger re-encoded file than the source
+  if (!bestBlob || bestBlob.size >= file.size) {
     const checksumSha256 = await computeSha256Hex(file);
     return {
       preparedFile: file,
@@ -114,18 +170,20 @@ export async function prepareMediaForUpload(
       originalBytes: file.size,
       finalBytes: file.size,
       savingsPercent: 0,
-      width,
-      height,
+      width: decoded.width,
+      height: decoded.height,
       checksumSha256,
-      previewUrl: url,
+      previewUrl: decoded.url,
       usedOriginal: true,
-      note: 'Original file was smaller than optimized WebP; keeping smaller source',
+      note: 'Source file is already optimal; keeping original bytes',
     };
   }
 
-  URL.revokeObjectURL(url);
+  URL.revokeObjectURL(decoded.url);
+  const chosenMime = bestBlob.type === 'image/avif' ? 'image/avif' : 'image/webp';
+  const ext = chosenMime === 'image/avif' ? 'avif' : 'webp';
   const baseName = file.name.replace(/\.[^.]+$/, '') || 'image';
-  const preparedFile = new File([blob], `${baseName}.webp`, { type: targetMime });
+  const preparedFile = new File([bestBlob], `${baseName}.${ext}`, { type: chosenMime });
   const checksumSha256 = await computeSha256Hex(preparedFile);
   const savingsPercent = Math.max(
     0,
@@ -134,7 +192,7 @@ export async function prepareMediaForUpload(
 
   return {
     preparedFile,
-    declaredMime: targetMime,
+    declaredMime: chosenMime,
     originalBytes: file.size,
     finalBytes: preparedFile.size,
     savingsPercent,
@@ -143,6 +201,6 @@ export async function prepareMediaForUpload(
     checksumSha256,
     previewUrl: URL.createObjectURL(preparedFile),
     usedOriginal: false,
-    note: `Optimized to WebP (${targetWidth}x${targetHeight}, -${savingsPercent}%)`,
+    note: `Optimized to ${ext.toUpperCase()} (${targetWidth}x${targetHeight}, -${savingsPercent}%)`,
   };
 }

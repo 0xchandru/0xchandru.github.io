@@ -12,10 +12,12 @@ import {
   adminSiteSettingsUpdateSchema,
   adminSkillCreateSchema,
   adminSkillUpdateSchema,
+  adminSocialLinkCreateSchema,
   adminSocialLinksReorderSchema,
   adminSocialLinkUpdateSchema,
   auditLogFilterQuerySchema,
   projectMediaAttachSchema,
+  socialProviderSchema,
   uuidSchema,
   type AdminCertificationCreate,
   type AdminCertificationUpdate,
@@ -27,6 +29,7 @@ import {
   type AdminProjectUpdate,
   type AdminSkillCreate,
   type AdminSkillUpdate,
+  type AdminSocialLinkCreate,
   type AdminSocialLinksReorder,
   type AdminSocialLinkUpdate,
   type AuditLogFilterQuery,
@@ -196,6 +199,36 @@ export function createAdminRouter(deps: {
     },
   );
 
+  router.delete(
+    '/projects/:id',
+    validateParams(z.object({ id: uuidSchema })),
+    async (_req: Request, res: Response) => {
+      const ctx = res.locals.adminContext as AuthenticatedAdminContext;
+      const { id } = res.locals.validatedParams as { id: string };
+      const deleted = await deps.store.deleteAdminProject(id);
+      if (!deleted) {
+        throw new NotFoundError('PROJECT_NOT_FOUND', 'Project not found');
+      }
+      await deps.store.enqueueOutboxEvent({
+        eventType: 'cms.revalidated',
+        aggregateType: 'projects',
+        aggregateId: id,
+        idempotencyKey: `cms.revalidated:project:del:${id}:${Date.now()}`,
+        payload: { scope: 'projects' },
+      });
+      await deps.store.appendAuditLog({
+        actorAdminId: ctx.adminId,
+        sessionId: ctx.sessionId,
+        action: 'admin.project.deleted',
+        targetType: 'projects',
+        targetId: id,
+        result: 'success',
+        requestId: (res.locals.requestId as string) ?? null,
+      });
+      res.status(200).json({ data: { deleted: true } });
+    },
+  );
+
   router.get(
     '/projects/:id/revisions',
     validateParams(z.object({ id: uuidSchema })),
@@ -291,6 +324,36 @@ export function createAdminRouter(deps: {
         requestId: (res.locals.requestId as string) ?? null,
       });
       res.status(200).json({ data: { project } });
+    },
+  );
+
+  router.delete(
+    '/projects/:id',
+    validateParams(z.object({ id: uuidSchema })),
+    async (_req: Request, res: Response) => {
+      const ctx = res.locals.adminContext as AuthenticatedAdminContext;
+      const { id } = res.locals.validatedParams as { id: string };
+      const deleted = await deps.store.deleteAdminProject(id);
+      if (!deleted) {
+        throw new NotFoundError('PROJECT_NOT_FOUND', 'Project not found');
+      }
+      await deps.store.enqueueOutboxEvent({
+        eventType: 'cms.revalidated',
+        aggregateType: 'projects',
+        aggregateId: id,
+        idempotencyKey: `cms.revalidated:project:del:${id}:${Date.now()}`,
+        payload: { scope: 'projects' },
+      });
+      await deps.store.appendAuditLog({
+        actorAdminId: ctx.adminId,
+        sessionId: ctx.sessionId,
+        action: 'admin.project.deleted',
+        targetType: 'projects',
+        targetId: id,
+        result: 'success',
+        requestId: (res.locals.requestId as string) ?? null,
+      });
+      res.status(200).json({ data: { deleted: true } });
     },
   );
 
@@ -770,6 +833,33 @@ export function createAdminRouter(deps: {
     res.status(200).json({ data: { items } });
   });
 
+  router.post(
+    '/social-links',
+    validateBody(adminSocialLinkCreateSchema),
+    async (_req: Request, res: Response) => {
+      const ctx = res.locals.adminContext as AuthenticatedAdminContext;
+      const body = res.locals.validatedBody as AdminSocialLinkCreate;
+      const created = await deps.store.createAdminSocialLink(body);
+      await deps.store.enqueueOutboxEvent({
+        eventType: 'cms.revalidated',
+        aggregateType: 'social_links',
+        aggregateId: body.provider,
+        idempotencyKey: `cms.revalidated:social:add:${body.provider}:${Date.now()}`,
+        payload: { scope: 'social_links' },
+      });
+      await deps.store.appendAuditLog({
+        actorAdminId: ctx.adminId,
+        sessionId: ctx.sessionId,
+        action: 'admin.social_link.created',
+        targetType: 'social_links',
+        targetId: body.provider,
+        result: 'success',
+        requestId: (res.locals.requestId as string) ?? null,
+      });
+      res.status(201).json({ data: { socialLink: created } });
+    },
+  );
+
   router.put(
     '/social-links',
     validateBody(adminSocialLinkUpdateSchema),
@@ -794,6 +884,36 @@ export function createAdminRouter(deps: {
         requestId: (res.locals.requestId as string) ?? null,
       });
       res.status(200).json({ data: { socialLink: updated } });
+    },
+  );
+
+  router.delete(
+    '/social-links/:provider',
+    validateParams(z.object({ provider: socialProviderSchema })),
+    async (_req: Request, res: Response) => {
+      const ctx = res.locals.adminContext as AuthenticatedAdminContext;
+      const { provider } = res.locals.validatedParams as { provider: string };
+      const deleted = await deps.store.deleteAdminSocialLink(provider);
+      if (!deleted) {
+        throw new NotFoundError('SOCIAL_LINK_NOT_FOUND', 'Social link slot not found');
+      }
+      await deps.store.enqueueOutboxEvent({
+        eventType: 'cms.revalidated',
+        aggregateType: 'social_links',
+        aggregateId: provider,
+        idempotencyKey: `cms.revalidated:social:del:${provider}:${Date.now()}`,
+        payload: { scope: 'social_links' },
+      });
+      await deps.store.appendAuditLog({
+        actorAdminId: ctx.adminId,
+        sessionId: ctx.sessionId,
+        action: 'admin.social_link.deleted',
+        targetType: 'social_links',
+        targetId: provider,
+        result: 'success',
+        requestId: (res.locals.requestId as string) ?? null,
+      });
+      res.status(200).json({ data: { deleted: true } });
     },
   );
 

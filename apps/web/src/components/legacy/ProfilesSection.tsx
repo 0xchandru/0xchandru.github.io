@@ -6,7 +6,7 @@ interface ProfilesSectionProps {
   socialLinks: PublicSocialLink[];
 }
 
-function getProviderIcon(provider: string) {
+function getProviderIcon(provider: string, iconUrl?: string) {
   switch (provider) {
     case 'github':
       return <i className="fa-brands fa-github" style={{ color: '#fff' }} aria-hidden="true" />;
@@ -36,7 +36,27 @@ function getProviderIcon(provider: string) {
       return (
         <i className="fa-brands fa-whatsapp" style={{ color: '#22c55e' }} aria-hidden="true" />
       );
+    case 'gitlab':
+      return <i className="fa-brands fa-gitlab" style={{ color: '#fc6d26' }} aria-hidden="true" />;
+    case 'facebook':
+      return (
+        <i className="fa-brands fa-facebook" style={{ color: '#1877f2' }} aria-hidden="true" />
+      );
+    case 'threads':
+      return <i className="fa-brands fa-threads" style={{ color: '#fff' }} aria-hidden="true" />;
     default:
+      if (iconUrl) {
+        return (
+          /* eslint-disable-next-line @next/next/no-img-element -- Custom admin-uploaded/Lucide icon URL */
+          <img
+            src={iconUrl}
+            alt=""
+            loading="lazy"
+            decoding="async"
+            style={{ width: '28px', height: '28px', objectFit: 'contain' }}
+          />
+        );
+      }
       return <i className="fa-solid fa-globe" style={{ color: '#a855f7' }} aria-hidden="true" />;
   }
 }
@@ -74,7 +94,7 @@ export function ProfilesSection({ fullName, handle, socialLinks }: ProfilesSecti
             rel="noopener noreferrer"
             className="profile-card"
           >
-            <div className="profile-icon">{getProviderIcon(social.provider)}</div>
+            <div className="profile-icon">{getProviderIcon(social.provider, social.iconUrl)}</div>
             <div className="profile-info">
               <h3>{social.label}</h3>
               <p>Explore</p>

@@ -18,6 +18,8 @@
   --accent-hover: #1d4ed8;
   --accent-fg: #ffffff;
   --accent-soft: rgba(37, 99, 235, 0.09);
+  --skeleton-base: rgba(148, 163, 184, 0.16);
+  --skeleton-highlight: rgba(148, 163, 184, 0.28);
   --shadow-card: 0 1px 2px rgba(15, 23, 42, 0.04), 0 4px 12px -4px rgba(15, 23, 42, 0.04);
   --shadow-modal: 0 24px 48px -12px rgba(15, 23, 42, 0.2), 0 0 0 1px rgba(15, 23, 42, 0.06);
 }
@@ -38,6 +40,8 @@
   --accent-hover: #3b82f6;
   --accent-fg: #ffffff;
   --accent-soft: rgba(37, 99, 235, 0.15);
+  --skeleton-base: rgba(148, 163, 184, 0.1);
+  --skeleton-highlight: rgba(148, 163, 184, 0.2);
   --shadow-card: inset 0 1px 0 rgba(255, 255, 255, 0.03), 0 2px 10px -2px rgba(0, 0, 0, 0.35);
   --shadow-modal: 0 25px 50px -12px rgba(0, 0, 0, 0.72), 0 0 0 1px rgba(255, 255, 255, 0.08);
 }
@@ -72,8 +76,14 @@
   background-color: rgba(148, 163, 184, 0.42);
 }
 
+html,
 body {
   margin: 0;
+  overflow-x: hidden;
+  min-width: 280px;
+}
+
+body {
   background-color: var(--bg-canvas);
   color: var(--text-primary);
   font-family:
@@ -83,6 +93,26 @@ body {
     sans-serif;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
+}
+
+/* Ensure crisp pointer feedback on all interactive elements */
+button:not(:disabled),
+a[href],
+summary,
+select:not(:disabled),
+[role='button']:not([aria-disabled='true']),
+[role='tab']:not([aria-disabled='true']),
+label[for],
+[draggable='true'] {
+  cursor: pointer;
+}
+
+button:disabled,
+select:disabled,
+input:disabled,
+textarea:disabled,
+[aria-disabled='true'] {
+  cursor: not-allowed;
 }
 
 code,
@@ -120,10 +150,11 @@ pre,
 
 .admin-input {
   width: 100%;
+  min-width: 0;
   min-height: 40px;
   border-radius: 0.625rem;
   border: 1px solid var(--border-subtle);
-  background-color: var(--bg-canvas);
+  background-color: var(--bg-surface);
   color: var(--text-primary);
   padding: 0.5rem 0.75rem;
   font-size: 0.875rem;
@@ -132,6 +163,11 @@ pre,
     border-color 140ms ease,
     box-shadow 140ms ease,
     background-color 140ms ease;
+}
+
+.admin-input.admin-search-input {
+  padding-left: 2.375rem;
+  padding-right: 2.125rem;
 }
 
 .admin-input::placeholder {
@@ -148,12 +184,30 @@ pre,
   outline: none;
 }
 
-select.admin-input {
-  cursor: pointer;
-}
-
 .tabular-nums {
   font-variant-numeric: tabular-nums;
+}
+
+/* Skeleton shimmer */
+@keyframes adminShimmer {
+  0% {
+    background-position: -200% 0;
+  }
+  100% {
+    background-position: 200% 0;
+  }
+}
+
+.admin-skeleton {
+  background-color: var(--skeleton-base);
+  background-image: linear-gradient(
+    90deg,
+    var(--skeleton-base) 0%,
+    var(--skeleton-highlight) 50%,
+    var(--skeleton-base) 100%
+  );
+  background-size: 200% 100%;
+  animation: adminShimmer 1.45s ease-in-out infinite;
 }
 
 @keyframes adminSheetSlideUp {
@@ -203,7 +257,8 @@ select.admin-input {
 
 @media (prefers-reduced-motion: reduce) {
   .admin-backdrop-in,
-  .admin-sheet-in {
+  .admin-sheet-in,
+  .admin-skeleton {
     animation: none;
   }
 }

@@ -1,8 +1,17 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type ChangeEvent, type FormEvent } from 'react';
+import { useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 import { adminApi, type CertificationRecord, type MediaAssetRecord } from '../lib/apiClient.js';
 import { prepareMediaForUpload } from '../lib/imageOptimizer.js';
-import { Badge, Button, Card, FormSheet, StatePanel } from '../components/ui/Primitives.js';
+import {
+  Badge,
+  Button,
+  CompactToolbar,
+  FilterDrawer,
+  FormSheet,
+  LazyImage,
+  StatePanel,
+} from '../components/ui/Primitives.js';
+import { CardsGridSkeleton } from '../components/ui/Skeletons.js';
 import {
   AwardIcon,
   EditIcon,
@@ -41,11 +50,17 @@ const EMPTY_FORM: CertFormState = {
 export function CertificationsPage() {
   const qc = useQueryClient();
   const { pushToast } = useToast();
+
+  const [search, setSearch] = useState('');
+  const [filter, setFilter] = useState<'all' | CertificationRecord['classification']>('all');
+  const [visibilityFilter, setVisibilityFilter] = useState<'all' | 'visible' | 'hidden'>('all');
+  const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
+
   const [formOpen, setFormOpen] = useState(false);
   const [pickerExpanded, setPickerExpanded] = useState(false);
   const [uploadingImage, setUploadingImage] = useState(false);
-  const [filter, setFilter] = useState<'all' | CertificationRecord['classification']>('all');
   const [form, setForm] = useState<CertFormState>(EMPTY_FORM);
+  const [initialSnapshot, setInitialSnapshot] = useState<string>(JSON.stringify(EMPTY_FORM));
 
   const listQuery = useQuery({
     queryKey: ['admin', 'certifications'],
@@ -54,7 +69,8 @@ export function CertificationsPage() {
 
   const mediaQuery = useQuery({
     queryKey: ['admin', 'media', 'public', 'image'],
-    queryFn: () => adminApi.listMedia({ bucketScope: 'public', kind: 'image', status: 'ready' }),
+    queryFn: () =>
+      adminApi.listMedia({ bucketScope: 'public', kind: 'image', status: 'ready', limit: 60 }),
     enabled: formOpen,
   });
 
@@ -68,12 +84,13 @@ export function CertificationsPage() {
 
   const openCreateModal = () => {
     setForm(EMPTY_FORM);
+    setInitialSnapshot(JSON.stringify(EMPTY_FORM));
     setPickerExpanded(false);
     setFormOpen(true);
   };
 
   const openEditModal = (cert: CertificationRecord) => {
-    setForm({
+    const next: CertFormState = {
       editingId: cert.id,
       version: cert.version,
       title: cert.title,
@@ -83,7 +100,9 @@ export function CertificationsPage() {
       description: cert.description || '',
       mediaAssetId: cert.mediaAssetId ?? null,
       previewImageUrl: cert.imageUrl ?? null,
-    });
+    };
+    setForm(next);
+    setInitialSnapshot(JSON.stringify(next));
     setPickerExpanded(false);
     setFormOpen(true);
   };
@@ -118,6 +137,7 @@ export function CertificationsPage() {
     },
     onSuccess: async () => {
       setForm(EMPTY_FORM);
+      setInitialSnapshot(JSON.stringify(EMPTY_FORM));
       setFormOpen(false);
       await invalidate();
       pushToast({
@@ -197,7 +217,11 @@ export function CertificationsPage() {
         previewImageUrl: completed.asset.publicUrl || prepared.previewUrl,
       }));
       await qc.invalidateQueries({ queryKey: ['admin', 'media'] });
-      pushToast({ tone: 'success', title: 'Certificate image uploaded to R2' });
+      pushToast({
+        tone: 'success',
+        title: 'Certificate image uploaded to R2',
+        detail: prepared.note,
+      });
     } catch (err) {
       pushToast({
         tone: 'error',
@@ -226,53 +250,68 @@ export function CertificationsPage() {
     saveMutation.mutate();
   };
 
-  const items = (listQuery.data?.items ?? []).filter(
-    (c) => filter === 'all' || c.classification === filter,
-  );
+  const items = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return (listQuery.data?.items ?? []).filter((c) => {
+      if (filter !== 'all' && c.classification !== filter) return false;
+      if (visibilityFilter === 'visible' && !c.visible) return false;
+      if (visibilityFilter === 'hidden' && c.visible) return false;
+      if (!q) return true;
+      return (
+        c.title.toLowerCase().includes(q) ||
+        c.issuer.toLowerCase().includes(q) ||
+        c.description.toLowerCase().includes(q)
+      );
+    });
+  }, [listQuery.data?.items, search, filter, visibilityFilter]);
+
+  if (listQuery.isLoading) {
+    return <CardsGridSkeleton />;
+  }
+
+  if (listQuery.isError) {
+    return (
+      <StatePanel
+        kind="error"
+        title="Failed to load credentials"
+        message={listQuery.error.message}
+        action={
+          <Button size="sm" variant="secondary" onClick={() => void listQuery.refetch()}>
+            Retry
+          </Button>
+        }
+      />
+    );
+  }
+
   const storageConfigured = mediaQuery.data?.storageConfigured ?? false;
+  const hasActiveFilters = filter !== 'all' || visibilityFilter !== 'all';
+  const isFormDirty = formOpen && JSON.stringify(form) !== initialSnapshot;
 
   return (
-    <div className="space-y-6">
-      <Card
-        title="Certifications & Certificate Images"
-        description="Starts empty for manual curation. Attach uploaded R2 certificate images to render the classic visual showcase cards on your public site."
-        actions={
-          <Button variant="primary" size="sm" onClick={openCreateModal}>
-            <PlusIcon className="h-3.5 w-3.5" />
+    <div className="space-y-4">
+      <CompactToolbar
+        searchValue={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Search credential title or issuer..."
+        searchAriaLabel="Search certifications"
+        hasActiveFilters={hasActiveFilters}
+        onOpenFilters={() => setFilterDrawerOpen(true)}
+        filterAriaLabel="Filter certifications"
+        primaryAction={
+          <Button variant="primary" size="md" onClick={openCreateModal}>
+            <PlusIcon className="h-4 w-4" />
             <span>Add Credential</span>
           </Button>
         }
-      >
-        <div className="flex flex-wrap gap-1.5">
-          {(['all', 'certification', 'course', 'learning_path', 'workshop'] as const).map((cls) => (
-            <button
-              key={cls}
-              type="button"
-              onClick={() => setFilter(cls)}
-              className={`min-h-[34px] rounded-lg px-3 text-xs font-medium capitalize transition ${
-                filter === cls
-                  ? 'bg-[var(--accent)] text-white shadow-sm shadow-blue-600/20'
-                  : 'bg-[var(--bg-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              {cls.replace('_', ' ')}
-            </button>
-          ))}
-        </div>
-      </Card>
+      />
 
-      {listQuery.isLoading ? (
-        <StatePanel kind="loading" title="Loading credentials..." />
-      ) : listQuery.isError ? (
-        <StatePanel
-          kind="error"
-          title="Failed to load credentials"
-          message={listQuery.error.message}
-        />
-      ) : items.length === 0 ? (
+      {items.length === 0 ? (
         <StatePanel
           kind="empty"
-          title="No credentials added yet"
+          title={
+            hasActiveFilters || search ? 'No matching credentials' : 'No credentials added yet'
+          }
           message="Add your certificates manually and upload their certificate images so they showcase on your portfolio."
           action={
             <Button variant="primary" size="sm" onClick={openCreateModal}>
@@ -289,18 +328,16 @@ export function CertificationsPage() {
               className="admin-surface flex flex-col overflow-hidden rounded-2xl transition hover:border-[var(--border-strong)]"
             >
               <div className="relative aspect-[16/9] w-full overflow-hidden bg-[var(--bg-muted)]">
-                {cert.imageUrl ? (
-                  <img
-                    src={cert.imageUrl}
-                    alt={cert.title}
-                    className="h-full w-full object-cover"
-                  />
-                ) : (
-                  <div className="flex h-full w-full flex-col items-center justify-center gap-1 text-[var(--text-muted)]">
-                    <AwardIcon className="h-7 w-7 opacity-60" />
-                    <span className="text-[11px]">No certificate image</span>
-                  </div>
-                )}
+                <LazyImage
+                  src={cert.imageUrl || ''}
+                  alt={cert.title}
+                  fallback={
+                    <div className="flex h-full w-full flex-col items-center justify-center gap-1 text-[var(--text-muted)]">
+                      <AwardIcon className="h-7 w-7 opacity-60" />
+                      <span className="text-[11px]">No certificate image</span>
+                    </div>
+                  }
+                />
                 <span className="absolute top-2.5 left-2.5 rounded-md bg-black/75 px-2 py-0.5 text-[10px] font-semibold text-white capitalize backdrop-blur-xs">
                   {cert.classification.replace('_', ' ')}
                 </span>
@@ -365,15 +402,59 @@ export function CertificationsPage() {
         </div>
       )}
 
+      <FilterDrawer
+        open={filterDrawerOpen}
+        onClose={() => setFilterDrawerOpen(false)}
+        title="Filter Certifications"
+        onReset={() => {
+          setFilter('all');
+          setVisibilityFilter('all');
+        }}
+      >
+        <div className="space-y-4">
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              Classification
+            </label>
+            <select
+              className="admin-input"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value as typeof filter)}
+            >
+              <option value="all">All types</option>
+              <option value="certification">Professional Certification</option>
+              <option value="course">Course Credential</option>
+              <option value="learning_path">Learning Path</option>
+              <option value="workshop">Workshop</option>
+              <option value="other">Other</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              Visibility
+            </label>
+            <select
+              className="admin-input"
+              value={visibilityFilter}
+              onChange={(e) => setVisibilityFilter(e.target.value as typeof visibilityFilter)}
+            >
+              <option value="all">All</option>
+              <option value="visible">Visible publicly</option>
+              <option value="hidden">Hidden only</option>
+            </select>
+          </div>
+        </div>
+      </FilterDrawer>
+
       <FormSheet
         open={formOpen}
         onClose={() => setFormOpen(false)}
+        isDirty={isFormDirty}
         title={form.editingId ? 'Edit Certification' : 'Add Certification'}
         description="Upload or attach a certificate image from Cloudflare R2 to showcase it in your portfolio card grid."
         maxWidthClass="sm:max-w-xl"
       >
         <form onSubmit={handleSubmit} className="space-y-4">
-          {/* Certificate Image Upload / Preview Block */}
           <div className="admin-muted space-y-3 rounded-xl p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <span className="text-xs font-semibold text-[var(--text-secondary)]">
@@ -471,6 +552,7 @@ export function CertificationsPage() {
                           <img
                             src={thumb}
                             alt={asset.altText || asset.displayFilename}
+                            loading="lazy"
                             className="aspect-[16/10] w-full object-cover"
                           />
                         ) : null}

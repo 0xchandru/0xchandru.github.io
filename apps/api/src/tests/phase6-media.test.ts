@@ -405,11 +405,22 @@ describe('API Phase 6 R2 Media Pipeline & Reference Protection', () => {
     const coverAssetId = coverComplete.body.data.asset.id as string;
     expect(coverComplete.body.data.asset.publicUrl).toContain('https://media.chandraprakash.me/');
 
-    // Attach to secops-console project
-    const projs = await request(app).get('/v1/admin/projects').set('Cookie', cookies);
-    const secopsId = (projs.body.data.items as Array<{ id: string; slug: string }>).find(
-      (p) => p.slug === 'secops-console',
-    )!.id;
+    // Create project and attach uploaded cover media
+    const projRes = await request(app)
+      .post('/v1/admin/projects')
+      .set('Cookie', cookies)
+      .set('Origin', 'http://localhost:5173')
+      .set('X-CSRF-Token', csrf)
+      .send({
+        slug: 'secops-console',
+        title: 'SecOps Console',
+        category: 'Full-Stack Web Application',
+        status: 'completed',
+        editorialState: 'draft',
+        summary: 'Media attachment test project.',
+      });
+    expect(projRes.status).toBe(201);
+    const secopsId = projRes.body.data.project.id as string;
 
     const attachRes = await request(app)
       .post(`/v1/admin/projects/${secopsId}/media`)

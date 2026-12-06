@@ -10,6 +10,7 @@ import type {
   AdminProjectUpdate,
   AdminSkillCreate,
   AdminSkillUpdate,
+  AdminSocialLinkCreate,
   AdminSocialLinkUpdate,
   AnalyticsEventRequest,
   ContactSubmissionRequest,
@@ -182,6 +183,7 @@ export interface PortfolioStore {
     input: AdminProjectUpdate,
   ): Promise<Record<string, unknown> | null>;
   reorderAdminProjects(items: Array<{ id: string; sortOrder: number }>): Promise<void>;
+  deleteAdminProject(id: string): Promise<boolean>;
   publishAdminProject(
     id: string,
     actorAdminId: string,
@@ -215,7 +217,9 @@ export interface PortfolioStore {
   deleteAdminSkill(id: string): Promise<boolean>;
 
   listAdminSocialLinks(): Promise<Array<Record<string, unknown>>>;
+  createAdminSocialLink(input: AdminSocialLinkCreate): Promise<Record<string, unknown>>;
   updateAdminSocialLink(input: AdminSocialLinkUpdate): Promise<Record<string, unknown>>;
+  deleteAdminSocialLink(provider: string): Promise<boolean>;
   reorderAdminSocialLinks(items: Array<{ provider: string; sortOrder: number }>): Promise<void>;
   getAdminSiteSettings(): Promise<Record<string, unknown>>;
   updateAdminSiteSettings(input: {
@@ -432,7 +436,7 @@ export interface PortfolioStore {
     search?: string;
     limit?: number;
   }): Promise<Array<Record<string, unknown>>>;
-  getAdminAnalyticsSummary(days: 7 | 30 | 90): Promise<Record<string, unknown>>;
+  getAdminAnalyticsSummary(days: 1 | 7 | 30 | 90): Promise<Record<string, unknown>>;
   getSystemOperationsSummary(): Promise<Record<string, unknown>>;
   upsertIntegrationHealth(input: {
     provider: 'supabase' | 'r2' | 'resend' | 'gmail' | 'turnstile';

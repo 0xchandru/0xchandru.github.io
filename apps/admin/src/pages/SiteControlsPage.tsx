@@ -3,6 +3,7 @@ import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { adminApi, type SiteSettingsRecord } from '../lib/apiClient.js';
 import { Badge, Button, Card, StatePanel, ToggleSwitch } from '../components/ui/Primitives.js';
+import { TablePageSkeleton } from '../components/ui/Skeletons.js';
 import { ArrowRightIcon, FileTextIcon } from '../components/ui/Icons.js';
 import { useToast } from '../components/ui/ToastProvider.js';
 
@@ -46,7 +47,7 @@ export function SiteControlsPage() {
   });
 
   if (settingsQuery.isLoading || !form) {
-    return <StatePanel kind="loading" title="Loading site controls..." />;
+    return <TablePageSkeleton />;
   }
 
   if (settingsQuery.isError) {

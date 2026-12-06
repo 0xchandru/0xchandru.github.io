@@ -55,8 +55,8 @@ BEGIN
 
   SELECT count(*) INTO v_draft_proj FROM public.projects WHERE editorial_state = 'draft';
   SELECT count(*) INTO v_pub_proj FROM public.projects WHERE editorial_state = 'published';
-  IF v_draft_proj <> 3 OR v_pub_proj <> 0 THEN
-    RAISE EXCEPTION 'Expected 3 draft and 0 published seed projects, got %/%', v_draft_proj, v_pub_proj;
+  IF v_draft_proj <> 0 OR v_pub_proj <> 0 THEN
+    RAISE EXCEPTION 'projects must start empty for manual owner additions, got %/%', v_draft_proj, v_pub_proj;
   END IF;
 
   SELECT count(*) INTO v_social_enabled FROM public.social_links WHERE enabled = true;
@@ -167,12 +167,15 @@ BEGIN
     RAISE EXCEPTION 'Audit log UPDATE was not blocked';
   END IF;
 
-  SELECT id INTO v_proj_id FROM public.projects WHERE slug = 'secops-console';
+  INSERT INTO public.projects (slug, title, category, summary)
+  VALUES ('test-verification-project', 'Test Verification Project', 'Full-Stack Web', 'Integration verification project.')
+  RETURNING id INTO v_proj_id;
+
   INSERT INTO public.media_assets (
     bucket_scope, bucket_name, object_key, public_url, original_filename, display_filename, declared_mime, detected_mime, kind, size_bytes, status
   )
   VALUES (
-    'public', 'portfolio-public', 'projects/secops-console/test.webp', 'https://media.chandraprakash.me/projects/secops-console/test.webp',
+    'public', 'portfolio-public', 'projects/test-verification-project/test.webp', 'https://media.chandraprakash.me/projects/test-verification-project/test.webp',
     'test.webp', 'test.webp', 'image/webp', 'image/webp', 'image', 1024, 'ready'
   )
   RETURNING id INTO v_asset_id;
@@ -202,7 +205,7 @@ DECLARE
   v_outbox_count INTEGER;
 BEGIN
   SELECT id INTO v_admin_id FROM public.admin_allowlist WHERE is_active = true;
-  SELECT id INTO v_proj_id FROM public.projects WHERE slug = 'secops-console';
+  SELECT id INTO v_proj_id FROM public.projects WHERE slug = 'test-verification-project';
 
   SELECT * INTO v_pub FROM app_private.publish_project_atomic(v_proj_id, v_admin_id, 'Initial publish test');
   SELECT count(*) INTO v_rev_count FROM public.content_revisions WHERE id = v_pub.revision_id;

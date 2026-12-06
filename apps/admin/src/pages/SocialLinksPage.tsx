@@ -1,46 +1,192 @@
+import { LUCIDE_ICON_BASE, SOCIAL_PROVIDER_SLOTS } from '@portfolio/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
-import { adminApi, type SocialLinkRecord } from '../lib/apiClient.js';
 import {
-  Badge,
-  Button,
-  Card,
-  FormSheet,
-  StatePanel,
-  ToggleSwitch,
-} from '../components/ui/Primitives.js';
+  useEffect,
+  useRef,
+  useState,
+  type ChangeEvent,
+  type DragEvent,
+  type FormEvent,
+} from 'react';
+import { adminApi, type SocialLinkRecord } from '../lib/apiClient.js';
+import { prepareMediaForUpload } from '../lib/imageOptimizer.js';
+import { Button, FormSheet, StatePanel, ToggleSwitch } from '../components/ui/Primitives.js';
+import { SocialLinksSkeleton } from '../components/ui/Skeletons.js';
 import {
   ChevronDownIcon,
-  ChevronUpIcon,
   EditIcon,
   ExternalLinkIcon,
-  GripIcon,
+  PlusIcon,
+  RefreshIcon,
+  ShareIcon,
   SocialBrandBadge,
+  TrashIcon,
+  UploadIcon,
 } from '../components/ui/Icons.js';
 import { useToast } from '../components/ui/ToastProvider.js';
+
+const LUCIDE_SOCIAL_ICON_PRESETS: Array<{ label: string; slug: string; url: string }> = [
+  { label: 'GitHub', slug: 'github', url: `${LUCIDE_ICON_BASE}/github.svg` },
+  { label: 'Shield', slug: 'shield-check', url: `${LUCIDE_ICON_BASE}/shield-check.svg` },
+  { label: 'LinkedIn', slug: 'linkedin', url: `${LUCIDE_ICON_BASE}/linkedin.svg` },
+  { label: 'Instagram', slug: 'instagram', url: `${LUCIDE_ICON_BASE}/instagram.svg` },
+  {
+    label: 'Message Circle',
+    slug: 'message-circle',
+    url: `${LUCIDE_ICON_BASE}/message-circle.svg`,
+  },
+  { label: 'Send (Telegram)', slug: 'send', url: `${LUCIDE_ICON_BASE}/send.svg` },
+  { label: 'Twitter / X', slug: 'twitter', url: `${LUCIDE_ICON_BASE}/twitter.svg` },
+  { label: 'YouTube', slug: 'youtube', url: `${LUCIDE_ICON_BASE}/youtube.svg` },
+  { label: 'Discord', slug: 'message-square', url: `${LUCIDE_ICON_BASE}/message-square.svg` },
+  { label: 'GitLab', slug: 'gitlab', url: `${LUCIDE_ICON_BASE}/gitlab.svg` },
+  { label: 'Facebook', slug: 'facebook', url: `${LUCIDE_ICON_BASE}/facebook.svg` },
+  { label: 'Threads', slug: 'at-sign', url: `${LUCIDE_ICON_BASE}/at-sign.svg` },
+  { label: 'Website', slug: 'globe', url: `${LUCIDE_ICON_BASE}/globe.svg` },
+  { label: 'Code', slug: 'code-2', url: `${LUCIDE_ICON_BASE}/code-2.svg` },
+  { label: 'Terminal', slug: 'terminal', url: `${LUCIDE_ICON_BASE}/terminal.svg` },
+  { label: 'Link', slug: 'link', url: `${LUCIDE_ICON_BASE}/link.svg` },
+  { label: 'Mail', slug: 'mail', url: `${LUCIDE_ICON_BASE}/mail.svg` },
+];
+
+function getDefaultLucideIcon(provider: string): string {
+  const slot = SOCIAL_PROVIDER_SLOTS.find((s) => s.provider === provider);
+  if (slot) return slot.iconUrl;
+  return `${LUCIDE_ICON_BASE}/globe.svg`;
+}
+
+function slugifyProvider(label: string): string {
+  return label
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9_-]+/g, '-')
+    .replace(/^[^a-z0-9]+|[-_]+$/g, '')
+    .slice(0, 48);
+}
+
+interface SocialFormState {
+  isNew: boolean;
+  provider: string;
+  label: string;
+  url: string;
+  iconUrl: string;
+  enabled: boolean;
+  showInHeader: boolean;
+  showInFooter: boolean;
+  showInContact: boolean;
+  sortOrder: number;
+}
 
 export function SocialLinksPage() {
   const qc = useQueryClient();
   const { pushToast } = useToast();
+
   const [rowsDraft, setRowsDraft] = useState<SocialLinkRecord[] | null>(null);
-  const [editingRow, setEditingRow] = useState<SocialLinkRecord | null>(null);
+  const [draggingProvider, setDraggingProvider] = useState<string | null>(null);
+  const [dragOverProvider, setDragOverProvider] = useState<string | null>(null);
+  const [queueSaving, setQueueSaving] = useState(false);
+
+  const [modalOpen, setModalOpen] = useState(false);
+  const [moreOptionsOpen, setMoreOptionsOpen] = useState(true);
+  const [uploadingIcon, setUploadingIcon] = useState(false);
+  const [form, setForm] = useState<SocialFormState | null>(null);
+  const [initialSnapshot, setInitialSnapshot] = useState<string>('');
+
+  // Serialized queue for lossless rapid drag-and-drop ordering
+  const queuedOrderRef = useRef<Array<{ provider: string; sortOrder: number }> | null>(null);
+  const workerRunningRef = useRef(false);
 
   const listQuery = useQuery({
     queryKey: ['admin', 'social-links'],
     queryFn: () => adminApi.listSocialLinks(),
   });
 
+  const mediaStatusQuery = useQuery({
+    queryKey: ['admin', 'media', 'r2-check'],
+    queryFn: () => adminApi.listMedia({ limit: 1 }),
+    enabled: modalOpen,
+  });
+
   const rows = rowsDraft ?? listQuery.data?.items ?? [];
 
-  const invalidate = () => qc.invalidateQueries({ queryKey: ['admin', 'social-links'] });
+  const invalidate = () =>
+    Promise.all([
+      qc.invalidateQueries({ queryKey: ['admin', 'social-links'] }),
+      qc.invalidateQueries({ queryKey: ['admin', 'overview'] }),
+    ]);
+
+  const flushReorderQueue = async () => {
+    if (workerRunningRef.current) return;
+    workerRunningRef.current = true;
+    setQueueSaving(true);
+    try {
+      while (queuedOrderRef.current) {
+        const batch = queuedOrderRef.current;
+        queuedOrderRef.current = null;
+        await adminApi.reorderSocialLinks({ items: batch });
+      }
+      setRowsDraft(null);
+      await invalidate();
+      pushToast({ tone: 'success', title: 'Display order saved' });
+    } catch (err) {
+      setRowsDraft(null);
+      pushToast({
+        tone: 'error',
+        title: 'Reorder failed',
+        detail: err instanceof Error ? err.message : 'Unable to save order',
+      });
+    } finally {
+      workerRunningRef.current = false;
+      setQueueSaving(false);
+    }
+  };
+
+  const enqueueReorder = (nextRows: SocialLinkRecord[]) => {
+    const normalized = nextRows.map((item, idx) => ({ ...item, sortOrder: idx + 1 }));
+    setRowsDraft(normalized);
+    queuedOrderRef.current = normalized.map((r) => ({
+      provider: r.provider,
+      sortOrder: r.sortOrder,
+    }));
+    void flushReorderQueue();
+  };
 
   const saveRowMutation = useMutation({
+    mutationFn: async (payload: SocialFormState) => {
+      const normalizedProvider = payload.isNew
+        ? slugifyProvider(payload.provider || payload.label) || `link-${Date.now().toString(36)}`
+        : payload.provider;
+      const body = {
+        provider: normalizedProvider,
+        label: payload.label.trim(),
+        url: payload.url.trim(),
+        iconUrl: payload.iconUrl.trim() || getDefaultLucideIcon(normalizedProvider),
+        enabled: payload.enabled,
+        showInHeader: payload.showInHeader,
+        showInFooter: payload.showInFooter,
+        showInContact: payload.showInContact,
+        sortOrder: payload.sortOrder,
+      };
+      return payload.isNew ? adminApi.createSocialLink(body) : adminApi.updateSocialLink(body);
+    },
+    onSuccess: async (res) => {
+      setRowsDraft(null);
+      setModalOpen(false);
+      setForm(null);
+      await invalidate();
+      pushToast({ tone: 'success', title: `Saved ${res.socialLink.label}` });
+    },
+    onError: (err) => pushToast({ tone: 'error', title: 'Validation error', detail: err.message }),
+  });
+
+  const quickToggleMutation = useMutation({
     mutationFn: (row: SocialLinkRecord) =>
       adminApi.updateSocialLink({
         provider: row.provider,
         label: row.label,
         url: row.url.trim(),
-        enabled: row.enabled,
+        iconUrl: row.iconUrl || getDefaultLucideIcon(row.provider),
+        enabled: !row.enabled,
         showInHeader: row.showInHeader,
         showInFooter: row.showInFooter,
         showInContact: row.showInContact,
@@ -48,38 +194,169 @@ export function SocialLinksPage() {
       }),
     onSuccess: async (res) => {
       setRowsDraft(null);
-      setEditingRow(null);
       await invalidate();
-      pushToast({ tone: 'success', title: `Saved ${res.socialLink.label}` });
+      pushToast({
+        tone: 'success',
+        title: `${res.socialLink.label} ${res.socialLink.enabled ? 'enabled' : 'disabled'}`,
+      });
     },
-    onError: (err) => pushToast({ tone: 'error', title: 'Validation error', detail: err.message }),
+    onError: (err) => pushToast({ tone: 'error', title: 'Toggle failed', detail: err.message }),
   });
 
-  const reorderMutation = useMutation({
-    mutationFn: (items: Array<{ provider: SocialLinkRecord['provider']; sortOrder: number }>) =>
-      adminApi.reorderSocialLinks({ items }),
+  const deleteMutation = useMutation({
+    mutationFn: (provider: string) => adminApi.deleteSocialLink(provider),
+    onSuccess: async () => {
+      setRowsDraft(null);
+      setModalOpen(false);
+      setForm(null);
+      await invalidate();
+      pushToast({ tone: 'info', title: 'Social link removed' });
+    },
+    onError: (err) => pushToast({ tone: 'error', title: 'Delete failed', detail: err.message }),
+  });
+
+  const resetDefaultsMutation = useMutation({
+    mutationFn: async () => {
+      for (const slot of SOCIAL_PROVIDER_SLOTS) {
+        const current = rows.find((r) => r.provider === slot.provider);
+        await adminApi.createSocialLink({
+          provider: slot.provider,
+          label: slot.label,
+          url: current?.url ?? slot.url,
+          iconUrl: slot.iconUrl,
+          enabled: current ? current.enabled : slot.enabled,
+          showInHeader: current?.showInHeader ?? false,
+          showInFooter: current?.showInFooter ?? true,
+          showInContact: current?.showInContact ?? true,
+          sortOrder: slot.sortOrder,
+        });
+      }
+    },
     onSuccess: async () => {
       setRowsDraft(null);
       await invalidate();
-      pushToast({ tone: 'success', title: 'Social display order updated' });
+      pushToast({ tone: 'success', title: 'Default Lucide platform slots synced' });
     },
+    onError: (err) => pushToast({ tone: 'error', title: 'Reset failed', detail: err.message }),
   });
 
-  const moveRow = (index: number, delta: -1 | 1) => {
-    const nextIndex = index + delta;
-    if (nextIndex < 0 || nextIndex >= rows.length) return;
-    const next = [...rows];
-    const [moved] = next.splice(index, 1);
-    next.splice(nextIndex, 0, moved!);
-    const reordered = next.map((item, idx) => ({ ...item, sortOrder: idx + 1 }));
-    setRowsDraft(reordered);
-    reorderMutation.mutate(
-      reordered.map((r) => ({ provider: r.provider, sortOrder: r.sortOrder })),
-    );
+  const openEditModal = (row: SocialLinkRecord) => {
+    const next: SocialFormState = {
+      isNew: false,
+      provider: row.provider,
+      label: row.label,
+      url: row.url,
+      iconUrl: row.iconUrl || getDefaultLucideIcon(row.provider),
+      enabled: row.enabled,
+      showInHeader: row.showInHeader,
+      showInFooter: row.showInFooter,
+      showInContact: row.showInContact,
+      sortOrder: row.sortOrder,
+    };
+    setForm(next);
+    setInitialSnapshot(JSON.stringify(next));
+    setMoreOptionsOpen(true);
+    setModalOpen(true);
   };
 
+  const openAddCustomModal = () => {
+    const next: SocialFormState = {
+      isNew: true,
+      provider: '',
+      label: '',
+      url: '',
+      iconUrl: `${LUCIDE_ICON_BASE}/globe.svg`,
+      enabled: true,
+      showInHeader: false,
+      showInFooter: true,
+      showInContact: true,
+      sortOrder: rows.length + 1,
+    };
+    setForm(next);
+    setInitialSnapshot(JSON.stringify(next));
+    setMoreOptionsOpen(true);
+    setModalOpen(true);
+  };
+
+  const handleIconUpload = async (e: ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file || !form) return;
+    setUploadingIcon(true);
+    try {
+      const prepared = await prepareMediaForUpload(file, 'avatar-square');
+      const intentRes = await adminApi.createMediaUploadIntent({
+        bucketScope: 'public',
+        category: 'social_icon',
+        filename: prepared.preparedFile.name,
+        declaredMime: prepared.declaredMime as
+          'image/webp' | 'image/jpeg' | 'image/png' | 'image/avif' | 'image/gif',
+        sizeBytes: prepared.finalBytes,
+        originalBytes: prepared.originalBytes,
+        checksumSha256: prepared.checksumSha256,
+        preset: 'avatar-square',
+        width: prepared.width,
+        height: prepared.height,
+        isMultipart: false,
+        altText: `${form.label || 'Platform'} icon`,
+      });
+      if (!intentRes.upload.url) {
+        throw new Error('Configure Cloudflare R2 credentials on API to upload custom icons');
+      }
+      const putRes = await fetch(intentRes.upload.url, {
+        method: 'PUT',
+        headers: intentRes.upload.requiredHeaders,
+        body: prepared.preparedFile,
+      });
+      if (!putRes.ok) {
+        await adminApi.abortMediaUploadIntent(intentRes.intent.id).catch(() => {});
+        throw new Error(`Upload failed (HTTP ${putRes.status})`);
+      }
+      const completed = await adminApi.completeMediaUploadIntent(intentRes.intent.id, {
+        altText: `${form.label || 'Platform'} icon`,
+        width: prepared.width,
+        height: prepared.height,
+      });
+      const resolvedUrl = completed.asset.publicUrl || '';
+      setForm((prev) => (prev ? { ...prev, iconUrl: resolvedUrl } : prev));
+      pushToast({ tone: 'success', title: 'Custom icon uploaded to R2' });
+    } catch (err) {
+      pushToast({
+        tone: 'error',
+        title: 'Icon upload failed',
+        detail: err instanceof Error ? err.message : 'Unable to upload icon',
+      });
+    } finally {
+      setUploadingIcon(false);
+    }
+  };
+
+  // Full-row hold & drag reorder
+  const handleDropOnRow = (targetProvider: string) => {
+    if (!draggingProvider || draggingProvider === targetProvider) {
+      setDraggingProvider(null);
+      setDragOverProvider(null);
+      return;
+    }
+    const fromIdx = rows.findIndex((r) => r.provider === draggingProvider);
+    const toIdx = rows.findIndex((r) => r.provider === targetProvider);
+    if (fromIdx < 0 || toIdx < 0) return;
+
+    const next = [...rows];
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved!);
+    setDraggingProvider(null);
+    setDragOverProvider(null);
+    enqueueReorder(next);
+  };
+
+  useEffect(() => {
+    return () => {
+      queuedOrderRef.current = null;
+    };
+  }, []);
+
   if (listQuery.isLoading) {
-    return <StatePanel kind="loading" title="Loading social provider slots..." />;
+    return <SocialLinksSkeleton />;
   }
 
   if (listQuery.isError) {
@@ -88,61 +365,127 @@ export function SocialLinksPage() {
         kind="error"
         title="Failed to load social links"
         message={listQuery.error.message}
+        action={
+          <Button size="sm" variant="secondary" onClick={() => void listQuery.refetch()}>
+            Retry
+          </Button>
+        }
       />
     );
   }
 
+  const r2Configured = mediaStatusQuery.data?.storageConfigured ?? false;
+  const isFormDirty = Boolean(modalOpen && form && JSON.stringify(form) !== initialSnapshot);
+
   return (
-    <div className="space-y-6">
-      <Card
-        title="Social Media & Platform Links"
-        description="Reorder slots smoothly, toggle public visibility switches, or edit profile URLs. Disabled slots never render blank icons publicly."
-      >
-        <div className="space-y-2.5">
-          {rows.map((row, idx) => (
+    <div className="space-y-4">
+      {/* Clean Edge-to-Edge Header Matching Reference Screenshot 2 */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="min-w-0">
+          <div className="flex items-center gap-2">
+            <ShareIcon className="h-4 w-4 text-[var(--accent)]" />
+            <h2 className="text-base font-semibold tracking-tight text-[var(--text-primary)]">
+              Social Media & Platform Links
+            </h2>
+            {queueSaving ? (
+              <span className="rounded-full bg-[var(--accent-soft)] px-2 py-0.5 font-mono text-[10px] font-medium text-[var(--accent)]">
+                Saving order...
+              </span>
+            ) : null}
+          </div>
+          <p className="mt-0.5 text-xs text-[var(--text-secondary)]">
+            Hold and drag any link row to reorder smoothly, toggle switches rapidly, or edit/upload
+            custom Lucide icons.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="sm"
+            variant="secondary"
+            disabled={resetDefaultsMutation.isPending}
+            onClick={() => resetDefaultsMutation.mutate()}
+          >
+            <RefreshIcon
+              className={`h-3.5 w-3.5 ${resetDefaultsMutation.isPending ? 'animate-spin' : ''}`}
+            />
+            <span>Reset Defaults</span>
+          </Button>
+          <Button size="sm" variant="primary" onClick={openAddCustomModal}>
+            <PlusIcon className="h-3.5 w-3.5" />
+            <span>Add Custom Platform</span>
+          </Button>
+        </div>
+      </div>
+
+      {/* Borderless Full-Width Draggable Rows (No Left Chevrons) */}
+      <div className="space-y-2.5">
+        {rows.map((row) => {
+          const isDragging = draggingProvider === row.provider;
+          const isOver = dragOverProvider === row.provider && draggingProvider !== row.provider;
+          const displayIconUrl = row.iconUrl || getDefaultLucideIcon(row.provider);
+
+          return (
             <div
               key={row.provider}
-              className="admin-muted flex flex-wrap items-center justify-between gap-4 rounded-xl px-4 py-3.5 transition hover:border-[var(--border-strong)]"
+              draggable
+              onDragStart={(e: DragEvent<HTMLDivElement>) => {
+                setDraggingProvider(row.provider);
+                e.dataTransfer.effectAllowed = 'move';
+                e.dataTransfer.setData('text/plain', row.provider);
+              }}
+              onDragOver={(e: DragEvent<HTMLDivElement>) => {
+                e.preventDefault();
+                e.dataTransfer.dropEffect = 'move';
+                if (dragOverProvider !== row.provider) {
+                  setDragOverProvider(row.provider);
+                }
+              }}
+              onDragLeave={() => {
+                if (dragOverProvider === row.provider) {
+                  setDragOverProvider(null);
+                }
+              }}
+              onDrop={(e: DragEvent<HTMLDivElement>) => {
+                e.preventDefault();
+                handleDropOnRow(row.provider);
+              }}
+              onDragEnd={() => {
+                setDraggingProvider(null);
+                setDragOverProvider(null);
+              }}
+              title="Hold and drag to reorder"
+              className={`admin-surface flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3.5 transition select-none cursor-grab active:cursor-grabbing ${
+                isDragging
+                  ? 'scale-[0.99] opacity-55 ring-1 ring-[var(--accent)]'
+                  : isOver
+                    ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
+                    : 'hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-hover)]'
+              }`}
             >
-              <div className="flex min-w-0 flex-1 items-center gap-3">
-                <div className="flex flex-col items-center gap-0.5">
-                  <button
-                    type="button"
-                    disabled={idx === 0 || reorderMutation.isPending}
-                    onClick={() => moveRow(idx, -1)}
-                    aria-label={`Move ${row.label} up`}
-                    className="rounded p-0.5 text-[var(--text-muted)] transition hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)] disabled:opacity-30"
-                  >
-                    <ChevronUpIcon className="h-3.5 w-3.5" />
-                  </button>
-                  <GripIcon className="h-3.5 w-3.5 text-[var(--text-muted)]" />
-                  <button
-                    type="button"
-                    disabled={idx === rows.length - 1 || reorderMutation.isPending}
-                    onClick={() => moveRow(idx, 1)}
-                    aria-label={`Move ${row.label} down`}
-                    className="rounded p-0.5 text-[var(--text-muted)] transition hover:bg-[var(--bg-surface)] hover:text-[var(--text-primary)] disabled:opacity-30"
-                  >
-                    <ChevronDownIcon className="h-3.5 w-3.5" />
-                  </button>
-                </div>
-
-                <SocialBrandBadge provider={row.provider} />
+              <div className="flex min-w-0 flex-1 items-center gap-3.5">
+                <SocialBrandBadge
+                  provider={row.provider}
+                  iconUrl={displayIconUrl}
+                  label={row.label}
+                />
 
                 <div className="min-w-0 flex-1">
                   <div className="flex flex-wrap items-center gap-2">
                     <span className="text-sm font-semibold text-[var(--text-primary)]">
                       {row.label}
                     </span>
-                    <Badge tone={row.enabled ? 'success' : 'neutral'}>
-                      {row.enabled ? 'Enabled' : 'Off'}
-                    </Badge>
+                    <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                      {row.provider}
+                    </span>
                   </div>
                   {row.url ? (
                     <a
                       href={row.url}
                       target="_blank"
                       rel="noopener noreferrer"
+                      onClick={(e) => e.stopPropagation()}
+                      draggable={false}
                       className="mt-0.5 inline-flex max-w-full items-center gap-1 truncate font-mono text-xs text-[var(--accent)] hover:underline"
                     >
                       <span className="truncate">{row.url}</span>
@@ -156,8 +499,11 @@ export function SocialLinksPage() {
                 </div>
               </div>
 
-              <div className="flex shrink-0 items-center gap-3">
-                <Button size="sm" variant="secondary" onClick={() => setEditingRow({ ...row })}>
+              <div
+                className="flex shrink-0 items-center gap-2.5 sm:gap-3"
+                onClick={(e) => e.stopPropagation()}
+              >
+                <Button size="sm" variant="secondary" onClick={() => openEditModal(row)}>
                   <EditIcon className="h-3.5 w-3.5" />
                   <span>Edit</span>
                 </Button>
@@ -165,87 +511,234 @@ export function SocialLinksPage() {
                 <ToggleSwitch
                   checked={row.enabled}
                   showStateText
-                  disabled={saveRowMutation.isPending}
+                  disabled={quickToggleMutation.isPending}
                   label=""
                   ariaLabel={`Toggle ${row.label} visibility`}
-                  onChange={(nextEnabled) =>
-                    saveRowMutation.mutate({
-                      ...row,
-                      enabled: nextEnabled,
-                    })
-                  }
+                  onChange={() => quickToggleMutation.mutate(row)}
                 />
               </div>
             </div>
-          ))}
-        </div>
-      </Card>
+          );
+        })}
+      </div>
 
+      {/* Edit / Add Custom Platform Modal Matching Reference Screenshot 1 + 3 Toggles */}
       <FormSheet
-        open={Boolean(editingRow)}
-        onClose={() => setEditingRow(null)}
-        title={editingRow ? `Edit ${editingRow.label}` : 'Edit Social Link'}
-        description="Updates label, verified HTTPS profile URL, and placement switches."
+        open={modalOpen && Boolean(form)}
+        onClose={() => {
+          setModalOpen(false);
+          setForm(null);
+        }}
+        isDirty={isFormDirty}
+        title={form ? (form.isNew ? 'Add Custom Platform' : form.label) : 'Social Link'}
+        description="Change name, URL, or upload/paste a custom Lucide icon URL."
       >
-        {editingRow ? (
+        {form ? (
           <form
             className="space-y-4"
             onSubmit={(e: FormEvent) => {
               e.preventDefault();
-              saveRowMutation.mutate(editingRow);
+              saveRowMutation.mutate(form);
             }}
           >
-            <div>
-              <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
-                Display Label
-              </label>
-              <input
-                required
-                className="admin-input"
-                value={editingRow.label}
-                onChange={(e) => setEditingRow({ ...editingRow, label: e.target.value })}
+            <div className="admin-muted flex items-center gap-3 rounded-xl p-3">
+              <SocialBrandBadge
+                provider={form.provider || slugifyProvider(form.label) || 'website'}
+                iconUrl={form.iconUrl}
+                label={form.label || 'Preview'}
               />
+              <div className="min-w-0 flex-1">
+                <p className="truncate text-xs font-semibold text-[var(--text-primary)]">
+                  {form.label || 'New Platform'}
+                </p>
+                <p className="truncate font-mono text-[10px] text-[var(--text-muted)]">
+                  {form.iconUrl || 'Default icon'}
+                </p>
+              </div>
             </div>
 
             <div>
               <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
-                Verified Profile URL (HTTPS)
+                Platform Name *
+              </label>
+              <input
+                required
+                className="admin-input"
+                placeholder="e.g. GitHub, Hugging Face, CodePen"
+                value={form.label}
+                onChange={(e) => {
+                  const nextLabel = e.target.value;
+                  setForm({
+                    ...form,
+                    label: nextLabel,
+                    provider: form.isNew ? slugifyProvider(nextLabel) : form.provider,
+                  });
+                }}
+              />
+            </div>
+
+            {form.isNew ? (
+              <div>
+                <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+                  Platform Key (slug) *
+                </label>
+                <input
+                  required
+                  className="admin-input font-mono"
+                  placeholder="e.g. huggingface"
+                  value={form.provider}
+                  onChange={(e) => setForm({ ...form, provider: slugifyProvider(e.target.value) })}
+                />
+              </div>
+            ) : null}
+
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+                Link URL *
               </label>
               <input
                 type="url"
                 className="admin-input font-mono"
                 placeholder="https://..."
-                value={editingRow.url}
-                onChange={(e) => setEditingRow({ ...editingRow, url: e.target.value })}
+                value={form.url}
+                onChange={(e) => setForm({ ...form, url: e.target.value })}
               />
             </div>
 
-            <div className="admin-muted space-y-3 rounded-xl p-3.5">
-              <ToggleSwitch
-                checked={editingRow.enabled}
-                onChange={(enabled) => setEditingRow({ ...editingRow, enabled })}
-                label="Enable publicly"
-                description="Enabling a slot requires a valid HTTPS URL."
-              />
-              <ToggleSwitch
-                checked={editingRow.showInFooter}
-                onChange={(showInFooter) => setEditingRow({ ...editingRow, showInFooter })}
-                label="Show in Footer"
-              />
-              <ToggleSwitch
-                checked={editingRow.showInContact}
-                onChange={(showInContact) => setEditingRow({ ...editingRow, showInContact })}
-                label="Show in Profiles / Contact"
-              />
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+                Icon (Paste URL or Upload)
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <input
+                  type="url"
+                  className="admin-input min-w-0 flex-1 font-mono text-xs"
+                  placeholder="https://cdn.jsdelivr.net/npm/lucide-static@0.475.0/icons/globe.svg"
+                  value={form.iconUrl}
+                  onChange={(e) => setForm({ ...form, iconUrl: e.target.value })}
+                />
+                <label
+                  className={`admin-surface inline-flex min-h-[40px] shrink-0 items-center gap-1.5 rounded-lg px-3 text-xs font-medium transition hover:border-[var(--border-strong)] ${
+                    uploadingIcon ? 'opacity-60' : ''
+                  }`}
+                >
+                  <input
+                    type="file"
+                    accept="image/png,image/webp,image/jpeg,image/avif"
+                    disabled={!r2Configured || uploadingIcon}
+                    onChange={(e) => void handleIconUpload(e)}
+                    className="sr-only"
+                    aria-label="Upload custom social icon"
+                  />
+                  <UploadIcon className="h-3.5 w-3.5 text-[var(--accent)]" />
+                  <span>{uploadingIcon ? 'Uploading...' : 'Upload'}</span>
+                </label>
+              </div>
+
+              {/* Quick Lucide Icon URL Picker from lucide.dev */}
+              <div className="mt-2.5">
+                <p className="mb-1.5 text-[11px] font-medium text-[var(--text-muted)]">
+                  Lucide.dev Icon Presets (click to apply URL):
+                </p>
+                <div className="flex flex-wrap gap-1.5">
+                  {LUCIDE_SOCIAL_ICON_PRESETS.map((preset) => {
+                    const active = form.iconUrl === preset.url;
+                    return (
+                      <button
+                        key={preset.slug}
+                        type="button"
+                        title={preset.label}
+                        onClick={() => setForm({ ...form, iconUrl: preset.url })}
+                        className={`inline-flex items-center gap-1.5 rounded-lg border px-2 py-1 text-[11px] font-medium transition ${
+                          active
+                            ? 'border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                            : 'border-[var(--border-subtle)] bg-[var(--bg-canvas)] text-[var(--text-secondary)] hover:border-[var(--border-strong)]'
+                        }`}
+                      >
+                        <img
+                          src={preset.url}
+                          alt=""
+                          loading="lazy"
+                          className="h-3.5 w-3.5 dark:invert"
+                        />
+                        <span>{preset.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
             </div>
 
-            <div className="flex flex-wrap justify-end gap-2 border-t border-[var(--border-subtle)] pt-4">
-              <Button type="button" variant="ghost" onClick={() => setEditingRow(null)}>
-                Cancel
-              </Button>
-              <Button type="submit" variant="primary" disabled={saveRowMutation.isPending}>
-                {saveRowMutation.isPending ? 'Saving...' : 'Save Changes'}
-              </Button>
+            {/* Expandable More Options preserving all 3 placement & visibility toggles */}
+            <div className="admin-muted rounded-xl">
+              <button
+                type="button"
+                onClick={() => setMoreOptionsOpen((o) => !o)}
+                className="flex w-full items-center justify-between px-3.5 py-2.5 text-xs font-semibold text-[var(--text-secondary)]"
+              >
+                <span>More options (Visibility & placement switches)</span>
+                <ChevronDownIcon
+                  className={`h-4 w-4 transition-transform ${moreOptionsOpen ? 'rotate-180' : ''}`}
+                />
+              </button>
+
+              {moreOptionsOpen ? (
+                <div className="space-y-3 border-t border-[var(--border-subtle)] px-3.5 py-3">
+                  <ToggleSwitch
+                    checked={form.enabled}
+                    onChange={(enabled) => setForm({ ...form, enabled })}
+                    label="Enable publicly"
+                    description="Enabling a slot requires a valid HTTPS URL."
+                  />
+                  <ToggleSwitch
+                    checked={form.showInFooter}
+                    onChange={(showInFooter) => setForm({ ...form, showInFooter })}
+                    label="Show in Footer"
+                  />
+                  <ToggleSwitch
+                    checked={form.showInContact}
+                    onChange={(showInContact) => setForm({ ...form, showInContact })}
+                    label="Show in Profiles / Contact"
+                  />
+                </div>
+              ) : null}
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-4">
+              {!form.isNew ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="danger"
+                  disabled={deleteMutation.isPending}
+                  onClick={() => deleteMutation.mutate(form.provider)}
+                >
+                  <TrashIcon className="h-3.5 w-3.5" />
+                  <span>Delete</span>
+                </Button>
+              ) : (
+                <span />
+              )}
+
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  onClick={() => {
+                    setModalOpen(false);
+                    setForm(null);
+                  }}
+                >
+                  Cancel
+                </Button>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  disabled={saveRowMutation.isPending || uploadingIcon}
+                >
+                  {saveRowMutation.isPending ? 'Saving...' : 'Save'}
+                </Button>
+              </div>
             </div>
           </form>
         ) : null}

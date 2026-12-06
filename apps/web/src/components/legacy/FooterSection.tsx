@@ -72,25 +72,54 @@ export function FooterSection({
         </ul>
 
         <div className="footer-socials">
-          {socialLinks.map((social) => (
-            <a
-              key={social.provider}
-              href={social.url}
-              target="_blank"
-              rel="noopener noreferrer"
-              className={`social-link ${social.provider}`}
-              aria-label={social.label}
-            >
-              <i
-                className={
-                  social.provider === 'tryhackme'
-                    ? 'fa-solid fa-shield-halved'
-                    : `fa-brands fa-${social.provider}`
-                }
-                aria-hidden="true"
-              />
-            </a>
-          ))}
+          {socialLinks.map((social) => {
+            const isBuiltinBrand = [
+              'github',
+              'tryhackme',
+              'linkedin',
+              'x',
+              'youtube',
+              'instagram',
+              'discord',
+              'telegram',
+              'whatsapp',
+              'gitlab',
+              'facebook',
+              'threads',
+            ].includes(social.provider);
+            return (
+              <a
+                key={social.provider}
+                href={social.url}
+                target="_blank"
+                rel="noopener noreferrer"
+                className={`social-link ${social.provider}`}
+                aria-label={social.label}
+              >
+                {!isBuiltinBrand && social.iconUrl ? (
+                  /* eslint-disable-next-line @next/next/no-img-element -- Custom admin-uploaded/Lucide icon URL */
+                  <img
+                    src={social.iconUrl}
+                    alt=""
+                    loading="lazy"
+                    decoding="async"
+                    style={{ width: '18px', height: '18px', objectFit: 'contain' }}
+                  />
+                ) : (
+                  <i
+                    className={
+                      social.provider === 'tryhackme'
+                        ? 'fa-solid fa-shield-halved'
+                        : social.provider === 'x'
+                          ? 'fa-brands fa-x-twitter'
+                          : `fa-brands fa-${social.provider}`
+                    }
+                    aria-hidden="true"
+                  />
+                )}
+              </a>
+            );
+          })}
           <a
             href={`mailto:${CANONICAL_IDENTITY.email}`}
             className="social-link email"

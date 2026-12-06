@@ -43,7 +43,7 @@ export const certificationClassificationSchema = z.enum([
   'other',
 ]);
 
-export const socialProviderSchema = z.enum([
+export const BUILT_IN_SOCIAL_PROVIDERS = [
   'github',
   'linkedin',
   'instagram',
@@ -53,7 +53,20 @@ export const socialProviderSchema = z.enum([
   'youtube',
   'discord',
   'tryhackme',
-]);
+  'gitlab',
+  'facebook',
+  'threads',
+  'website',
+] as const;
+
+export const socialProviderSchema = z
+  .string()
+  .trim()
+  .toLowerCase()
+  .regex(
+    /^[a-z0-9][a-z0-9_-]{0,48}$/,
+    'Platform key must be lowercase alphanumeric with hyphens or underscores',
+  );
 
 export const availabilitySettingSchema = z.object({
   enabled: z.boolean(),

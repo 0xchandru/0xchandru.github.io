@@ -187,22 +187,54 @@ describe('Admin Phase 5 Auth Gate & Connected CMS', () => {
       expect(screen.getByText(/Public Pill Active/i)).toBeTruthy();
     });
 
-    // Verify instant Light / Dark theme toggle button updates data-theme
+    // Verify icon-only Light / Dark theme toggle button updates data-theme without text label
     const themeToggle = screen.getByRole('button', { name: /Switch to (light|dark) mode/i });
+    expect(themeToggle.textContent).toBe('');
     const initialTheme = document.documentElement.dataset.theme;
     fireEvent.click(themeToggle);
     expect(document.documentElement.dataset.theme).not.toBe(initialTheme);
 
-    // Navigate to Media Library and verify honest unconfigured R2 notice + FormSheet drawer
+    // Navigate to Media Library and verify honest unconfigured R2 notice, Filter Drawer, & FormSheet dirty guard
     fireEvent.click(screen.getAllByRole('link', { name: /Media Library/i })[0]!);
     await waitFor(() => {
       expect(screen.getByText(/Cloudflare R2 credentials not configured/i)).toBeTruthy();
     });
     expect(screen.getByText(/R2 Disabled/i)).toBeTruthy();
 
-    fireEvent.click(screen.getAllByRole('button', { name: /Upload Media/i })[0]!);
+    // Test compact Filter Drawer
+    fireEvent.click(screen.getByRole('button', { name: /Filter media assets/i }));
     await waitFor(() => {
-      expect(screen.getByRole('dialog', { name: /Upload Media to R2/i })).toBeTruthy();
+      expect(screen.getByRole('dialog', { name: /Filter Media Library/i })).toBeTruthy();
+    });
+    fireEvent.click(screen.getByRole('button', { name: /Apply & Done/i }));
+
+    // Open Upload dialog -> click outside unmodified closes directly
+    fireEvent.click(screen.getAllByRole('button', { name: /Upload Media/i })[0]!);
+    const dialog = await screen.findByRole('dialog', { name: /Upload Media to R2/i });
+    fireEvent.click(dialog);
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: /Upload Media to R2/i })).toBeNull();
+    });
+
+    // Open Upload dialog -> modify Alt Text -> click outside triggers Stay / Leave guard
+    fireEvent.click(screen.getAllByRole('button', { name: /Upload Media/i })[0]!);
+    await screen.findByRole('dialog', { name: /Upload Media to R2/i });
+    fireEvent.change(screen.getByPlaceholderText(/Descriptive alt text/i), {
+      target: { value: 'Unsaved architecture diagram' },
+    });
+    fireEvent.click(screen.getByRole('dialog', { name: /Upload Media to R2/i }));
+    await waitFor(() => {
+      expect(screen.getByRole('alertdialog', { name: /Discard unsaved changes/i })).toBeTruthy();
+    });
+    // Stay keeps form open
+    fireEvent.click(screen.getByRole('button', { name: /^Stay$/i }));
+    expect(screen.queryByRole('alertdialog', { name: /Discard unsaved changes/i })).toBeNull();
+    expect(screen.getByRole('dialog', { name: /Upload Media to R2/i })).toBeTruthy();
+    // Click outside again -> Leave discards and closes
+    fireEvent.click(screen.getByRole('dialog', { name: /Upload Media to R2/i }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Leave$/i }));
+    await waitFor(() => {
+      expect(screen.queryByRole('dialog', { name: /Upload Media to R2/i })).toBeNull();
     });
   });
 

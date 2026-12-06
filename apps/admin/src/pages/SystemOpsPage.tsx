@@ -2,9 +2,25 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import { Badge, Button, Card, StatePanel } from '../components/ui/Primitives.js';
+import { TablePageSkeleton } from '../components/ui/Skeletons.js';
 import { ArrowRightIcon, DownloadIcon, RefreshIcon } from '../components/ui/Icons.js';
 import { useToast } from '../components/ui/ToastProvider.js';
 import { adminApi } from '../lib/apiClient.js';
+
+function statusBadgeTone(status: string): 'success' | 'danger' | 'info' | 'warning' | 'neutral' {
+  switch (status) {
+    case 'connected':
+      return 'success';
+    case 'configured':
+      return 'info';
+    case 'disabled':
+    case 'error':
+    case 'revoked':
+      return 'danger';
+    default:
+      return 'neutral';
+  }
+}
 
 export function SystemOpsPage() {
   const queryClient = useQueryClient();
@@ -14,6 +30,7 @@ export function SystemOpsPage() {
   const opsQuery = useQuery({
     queryKey: ['admin', 'operations', 'status'],
     queryFn: () => adminApi.getOperationsStatus(),
+    refetchOnMount: 'always',
   });
 
   const testMutation = useMutation({
@@ -22,9 +39,25 @@ export function SystemOpsPage() {
     onSuccess: (res) => {
       void queryClient.invalidateQueries({ queryKey: ['admin', 'operations'] });
       pushToast({
-        tone: res.integration.status === 'error' ? 'error' : 'success',
+        tone:
+          res.integration.status === 'error' || res.integration.status === 'disabled'
+            ? 'error'
+            : 'success',
         title: `${res.integration.provider}: ${res.integration.status}`,
       });
+    },
+    onError: (err) => pushToast({ tone: 'error', title: err.message }),
+  });
+
+  const runAllChecksMutation = useMutation({
+    mutationFn: async () => {
+      for (const provider of ['supabase', 'r2', 'resend', 'turnstile'] as const) {
+        await adminApi.testIntegrationConnection(provider);
+      }
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['admin', 'operations'] });
+      pushToast({ tone: 'success', title: 'All live integration checks completed' });
     },
     onError: (err) => pushToast({ tone: 'error', title: err.message }),
   });
@@ -58,7 +91,7 @@ export function SystemOpsPage() {
   });
 
   if (opsQuery.isLoading) {
-    return <StatePanel kind="loading" title="Loading system operations & integration status..." />;
+    return <TablePageSkeleton />;
   }
 
   if (opsQuery.isError) {
@@ -83,30 +116,48 @@ export function SystemOpsPage() {
     key: 'supabase' | 'r2' | 'resend' | 'turnstile';
     label: string;
     configured: boolean;
+    liveStatus: string;
     details: string;
   }> = [
     {
       key: 'supabase',
       label: 'Supabase Postgres & Auth',
       configured: ops.providers.supabase.configured && ops.database.connected,
+      liveStatus:
+        ops.providers.supabase.liveStatus ||
+        (ops.providers.supabase.configured && ops.database.connected
+          ? 'connected'
+          : ops.providers.supabase.configured
+            ? 'configured'
+            : 'disabled'),
       details: `DB Latency: ${ops.database.latencyMs}ms · Allowlist: ${ops.providers.supabase.adminAllowlistConfigured ? 'Set' : 'Missing'}`,
     },
     {
       key: 'r2',
       label: 'Cloudflare R2 Storage',
       configured: ops.providers.r2.configured,
-      details: `Public: ${ops.providers.r2.publicBucket} · Private: ${ops.providers.r2.privateBucket}`,
+      liveStatus:
+        ops.providers.r2.liveStatus || (ops.providers.r2.configured ? 'configured' : 'disabled'),
+      details: ops.providers.r2.configured
+        ? `Public: ${ops.providers.r2.publicBucket} · Private: ${ops.providers.r2.privateBucket}`
+        : 'R2 credentials disabled in environment',
     },
     {
       key: 'resend',
       label: 'Resend Portfolio Mail',
       configured: ops.providers.resend.configured,
+      liveStatus:
+        ops.providers.resend.liveStatus ||
+        (ops.providers.resend.configured ? 'configured' : 'disabled'),
       details: `Webhook secret: ${ops.providers.resend.webhookConfigured ? 'Set' : 'Missing'} · Inbound: ${ops.providers.resend.inboundEnabled ? 'Enabled' : 'Off'}`,
     },
     {
       key: 'turnstile',
       label: 'Cloudflare Turnstile',
       configured: ops.providers.turnstile.configured,
+      liveStatus:
+        ops.providers.turnstile.liveStatus ||
+        (ops.providers.turnstile.configured ? 'configured' : 'disabled'),
       details: ops.providers.turnstile.configured
         ? 'Secret key configured'
         : 'Disabled in environment',
@@ -114,108 +165,106 @@ export function SystemOpsPage() {
   ];
 
   return (
-    <div className="space-y-6">
-      <Card
-        title="System Operations & Integrations"
-        description="Safe live health probes, background outbox state, retention cleanup, and audited content exports. Full secrets are never exposed."
-        actions={
-          <div className="flex flex-wrap gap-2">
-            <Badge tone="neutral">Env: {ops.nodeEnv}</Badge>
-            <Badge dot tone="info">
-              Outbox Poller: {ops.inlineOutboxPoller ? 'Inline' : 'External Worker'}
-            </Badge>
-            <Badge dot tone={ops.crossSiteCookieMode ? 'warning' : 'success'}>
-              Cookie Mode: {ops.crossSiteCookieMode ? 'Cross-Site Staging' : 'Same-Site Strict'}
-            </Badge>
-          </div>
-        }
-      >
-        <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
-          {providerCards.map((p) => {
-            const saved = savedByProvider.get(p.key);
-            return (
-              <div
-                key={p.key}
-                className="admin-muted flex flex-col justify-between gap-3 rounded-xl p-4"
-              >
-                <div>
-                  <div className="flex items-center justify-between gap-2">
-                    <p className="text-sm font-semibold text-[var(--text-primary)]">{p.label}</p>
-                    <Badge
-                      dot
-                      tone={
-                        saved?.status === 'error'
-                          ? 'danger'
-                          : saved?.status === 'connected' || p.configured
-                            ? 'success'
-                            : 'warning'
-                      }
-                    >
-                      {saved?.status ?? (p.configured ? 'configured' : 'disabled')}
-                    </Badge>
-                  </div>
-                  <p className="mt-1.5 text-xs text-[var(--text-secondary)]">{p.details}</p>
-                  {saved?.lastCheckedAt ? (
-                    <p className="mt-1 font-mono text-[11px] text-[var(--text-muted)]">
-                      Last checked:{' '}
-                      {new Date(saved.lastCheckedAt).toLocaleString('en-IN', {
-                        timeZone: 'Asia/Kolkata',
-                      })}{' '}
-                      IST
-                    </p>
-                  ) : null}
-                  {saved?.lastErrorSummary ? (
-                    <p className="mt-1 text-xs text-rose-500">{saved.lastErrorSummary}</p>
-                  ) : null}
-                </div>
-                <div>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    disabled={testMutation.isPending}
-                    onClick={() => testMutation.mutate(p.key)}
-                  >
-                    <RefreshIcon className="h-3.5 w-3.5" />
-                    <span>Run Health Check</span>
-                  </Button>
-                </div>
-              </div>
-            );
-          })}
+    <div className="space-y-5">
+      {/* Compact System Runtime Strip */}
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-2">
+          <Badge tone="neutral">Env: {ops.nodeEnv}</Badge>
+          <Badge dot tone="info">
+            Outbox Poller: {ops.inlineOutboxPoller ? 'Inline' : 'External Worker'}
+          </Badge>
+          <Badge dot tone={ops.crossSiteCookieMode ? 'warning' : 'success'}>
+            Cookie Mode: {ops.crossSiteCookieMode ? 'Cross-Site Staging' : 'Same-Site Strict'}
+          </Badge>
         </div>
+        <Button
+          size="sm"
+          variant="primary"
+          disabled={runAllChecksMutation.isPending}
+          onClick={() => runAllChecksMutation.mutate()}
+        >
+          <RefreshIcon
+            className={`h-3.5 w-3.5 ${runAllChecksMutation.isPending ? 'animate-spin' : ''}`}
+          />
+          <span>{runAllChecksMutation.isPending ? 'Probing...' : 'Run All Health Checks'}</span>
+        </Button>
+      </div>
 
-        <div className="admin-muted mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl px-4 py-3 text-xs">
-          <div>
-            <p className="font-semibold text-[var(--text-primary)]">Gmail OAuth Connector</p>
-            <p className="text-[var(--text-muted)]">
-              Strictly isolated from Resend Portfolio Mail with AES-256-GCM encrypted refresh
-              tokens.
-            </p>
-          </div>
-          <div className="flex items-center gap-2">
-            <Badge
-              dot
-              tone={
-                ops.providers.gmail.status === 'connected'
-                  ? 'success'
-                  : ops.providers.gmail.enabled
-                    ? 'info'
-                    : 'neutral'
-              }
+      {/* Integration Status Cards (Auto-shows real live state + RED for disabled) */}
+      <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+        {providerCards.map((p) => {
+          const saved = savedByProvider.get(p.key);
+          // Disabled in live env overrides stale historical status so disabled always shows red immediately
+          const effectiveStatus = !p.configured
+            ? 'disabled'
+            : saved?.status === 'connected' || saved?.status === 'error'
+              ? saved.status
+              : p.liveStatus;
+
+          return (
+            <div
+              key={p.key}
+              className="admin-surface flex flex-col justify-between gap-3 rounded-2xl p-4 sm:p-5"
             >
-              {ops.providers.gmail.status}
-            </Badge>
-            <Link to="/gmail">
-              <Button size="sm" variant="secondary">
-                <span>Open Gmail Module</span>
-                <ArrowRightIcon className="h-3 w-3" />
-              </Button>
-            </Link>
-          </div>
-        </div>
-      </Card>
+              <div>
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-sm font-semibold text-[var(--text-primary)]">{p.label}</p>
+                  <Badge dot tone={statusBadgeTone(effectiveStatus)}>
+                    {effectiveStatus}
+                  </Badge>
+                </div>
+                <p className="mt-1.5 text-xs text-[var(--text-secondary)]">{p.details}</p>
+                {saved?.lastCheckedAt ? (
+                  <p className="mt-1 font-mono text-[11px] text-[var(--text-muted)]">
+                    Last probed:{' '}
+                    {new Date(saved.lastCheckedAt).toLocaleString('en-IN', {
+                      timeZone: 'Asia/Kolkata',
+                    })}{' '}
+                    IST
+                  </p>
+                ) : null}
+                {saved?.lastErrorSummary && effectiveStatus === 'error' ? (
+                  <p className="mt-1 text-xs text-rose-500">{saved.lastErrorSummary}</p>
+                ) : null}
+              </div>
+              <div>
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={testMutation.isPending || runAllChecksMutation.isPending}
+                  onClick={() => testMutation.mutate(p.key)}
+                >
+                  <RefreshIcon className="h-3.5 w-3.5" />
+                  <span>Run Health Check</span>
+                </Button>
+              </div>
+            </div>
+          );
+        })}
+      </div>
 
-      <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+      {/* Gmail Connector Row */}
+      <div className="admin-surface flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3.5 text-xs sm:px-5">
+        <div>
+          <p className="font-semibold text-[var(--text-primary)]">Gmail OAuth Connector</p>
+          <p className="text-[var(--text-muted)]">
+            Strictly isolated from Resend Portfolio Mail with AES-256-GCM encrypted refresh tokens.
+          </p>
+        </div>
+        <div className="flex items-center gap-2">
+          <Badge dot tone={statusBadgeTone(ops.providers.gmail.status)}>
+            {ops.providers.gmail.status}
+          </Badge>
+          <Link to="/gmail">
+            <Button size="sm" variant="secondary">
+              <span>Open Gmail Module</span>
+              <ArrowRightIcon className="h-3 w-3" />
+            </Button>
+          </Link>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
         <Card
           title="Outbox Queue & Retention Maintenance"
           description="Monitor background delivery backlog and prune expired sessions, OTP challenges, and aged raw telemetry."

@@ -1,27 +1,59 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
+import { useMemo, useState, type FormEvent } from 'react';
 import { adminApi, type ExperienceRecord } from '../lib/apiClient.js';
 import {
   Badge,
   Button,
-  Card,
+  CompactToolbar,
+  FilterDrawer,
   FormSheet,
   StatePanel,
   ToggleSwitch,
 } from '../components/ui/Primitives.js';
-import { BriefcaseIcon, PlusIcon, TrashIcon } from '../components/ui/Icons.js';
+import { ExperienceListSkeleton } from '../components/ui/Skeletons.js';
+import { BriefcaseIcon, EditIcon, PlusIcon, TrashIcon } from '../components/ui/Icons.js';
 import { useToast } from '../components/ui/ToastProvider.js';
+
+interface ExperienceFormState {
+  editingId: string | null;
+  version: number | null;
+  role: string;
+  employer: string;
+  employmentType: string;
+  location: string;
+  startDate: string;
+  endDate: string;
+  isCurrent: boolean;
+  summary: string;
+  externalUrl: string;
+}
+
+const EMPTY_EXP_FORM: ExperienceFormState = {
+  editingId: null,
+  version: null,
+  role: '',
+  employer: '',
+  employmentType: '',
+  location: '',
+  startDate: '2026-01-01',
+  endDate: '',
+  isCurrent: false,
+  summary: '',
+  externalUrl: '',
+};
 
 export function ExperiencePage() {
   const qc = useQueryClient();
   const { pushToast } = useToast();
+
+  const [search, setSearch] = useState('');
+  const [visibilityFilter, setVisibilityFilter] = useState<'all' | 'published' | 'draft'>('all');
+  const [currentOnly, setCurrentOnly] = useState(false);
+  const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
+
   const [formOpen, setFormOpen] = useState(false);
-  const [role, setRole] = useState('');
-  const [employer, setEmployer] = useState('');
-  const [startDate, setStartDate] = useState('2026-01-01');
-  const [endDate, setEndDate] = useState('');
-  const [isCurrent, setIsCurrent] = useState(false);
-  const [summary, setSummary] = useState('');
+  const [form, setForm] = useState<ExperienceFormState>(EMPTY_EXP_FORM);
+  const [initialSnapshot, setInitialSnapshot] = useState<string>(JSON.stringify(EMPTY_EXP_FORM));
 
   const listQuery = useQuery({
     queryKey: ['admin', 'experiences'],
@@ -35,32 +67,72 @@ export function ExperiencePage() {
     ]);
   };
 
-  const createMutation = useMutation({
-    mutationFn: () =>
-      adminApi.createExperience({
-        role,
-        employer,
-        employmentType: '',
-        location: '',
-        startDate,
-        endDate: isCurrent ? null : endDate || null,
-        isCurrent,
-        summary,
+  const openCreateModal = () => {
+    setForm(EMPTY_EXP_FORM);
+    setInitialSnapshot(JSON.stringify(EMPTY_EXP_FORM));
+    setFormOpen(true);
+  };
+
+  const openEditModal = (exp: ExperienceRecord) => {
+    const next: ExperienceFormState = {
+      editingId: exp.id,
+      version: exp.version,
+      role: exp.role,
+      employer: exp.employer,
+      employmentType: exp.employmentType || '',
+      location: exp.location || '',
+      startDate: exp.startDate,
+      endDate: exp.endDate || '',
+      isCurrent: exp.isCurrent,
+      summary: exp.summary || '',
+      externalUrl: exp.externalUrl || '',
+    };
+    setForm(next);
+    setInitialSnapshot(JSON.stringify(next));
+    setFormOpen(true);
+  };
+
+  const saveMutation = useMutation({
+    mutationFn: () => {
+      if (form.editingId && form.version !== null) {
+        return adminApi.updateExperience(form.editingId, {
+          version: form.version,
+          role: form.role.trim(),
+          employer: form.employer.trim(),
+          employmentType: form.employmentType.trim(),
+          location: form.location.trim(),
+          startDate: form.startDate,
+          endDate: form.isCurrent ? null : form.endDate || null,
+          isCurrent: form.isCurrent,
+          summary: form.summary.trim(),
+          externalUrl: form.externalUrl.trim(),
+        });
+      }
+      return adminApi.createExperience({
+        role: form.role.trim(),
+        employer: form.employer.trim(),
+        employmentType: form.employmentType.trim(),
+        location: form.location.trim(),
+        startDate: form.startDate,
+        endDate: form.isCurrent ? null : form.endDate || null,
+        isCurrent: form.isCurrent,
+        summary: form.summary.trim(),
         highlights: [],
-        externalUrl: '',
+        externalUrl: form.externalUrl.trim(),
         editorialState: 'draft',
         visible: false,
         sortOrder: (listQuery.data?.items.length ?? 0) + 1,
-      }),
+      });
+    },
     onSuccess: async () => {
-      setRole('');
-      setEmployer('');
-      setEndDate('');
-      setSummary('');
-      setIsCurrent(false);
+      setForm(EMPTY_EXP_FORM);
+      setInitialSnapshot(JSON.stringify(EMPTY_EXP_FORM));
       setFormOpen(false);
       await invalidate();
-      pushToast({ tone: 'success', title: 'Experience saved as draft' });
+      pushToast({
+        tone: 'success',
+        title: form.editingId ? 'Experience record updated' : 'Experience saved as draft',
+      });
     },
     onError: (err) => {
       pushToast({ tone: 'error', title: 'Validation error', detail: err.message });
@@ -92,46 +164,73 @@ export function ExperiencePage() {
     onError: (err) => pushToast({ tone: 'error', title: 'Delete failed', detail: err.message }),
   });
 
-  const handleSubmit = (e: FormEvent) => {
-    e.preventDefault();
-    createMutation.mutate();
-  };
+  const filteredItems = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return (listQuery.data?.items ?? []).filter((exp) => {
+      const isPub = exp.visible && exp.editorialState === 'published';
+      if (visibilityFilter === 'published' && !isPub) return false;
+      if (visibilityFilter === 'draft' && isPub) return false;
+      if (currentOnly && !exp.isCurrent) return false;
+      if (!q) return true;
+      return (
+        exp.role.toLowerCase().includes(q) ||
+        exp.employer.toLowerCase().includes(q) ||
+        exp.summary.toLowerCase().includes(q)
+      );
+    });
+  }, [listQuery.data?.items, search, visibilityFilter, currentOnly]);
+
+  if (listQuery.isLoading) {
+    return <ExperienceListSkeleton />;
+  }
+
+  if (listQuery.isError) {
+    return (
+      <StatePanel
+        kind="error"
+        title="Failed to load experience"
+        message={listQuery.error.message}
+        action={
+          <Button size="sm" variant="secondary" onClick={() => void listQuery.refetch()}>
+            Retry
+          </Button>
+        }
+      />
+    );
+  }
+
+  const hasActiveFilters = visibilityFilter !== 'all' || currentOnly;
+  const isFormDirty = formOpen && JSON.stringify(form) !== initialSnapshot;
 
   return (
-    <div className="space-y-6">
-      <Card
-        title="Verified Experience"
-        description="Starts empty unless verified employment, internship, or fellowship records exist."
-        actions={
-          <Button variant="primary" size="sm" onClick={() => setFormOpen(true)}>
-            <PlusIcon className="h-3.5 w-3.5" />
+    <div className="space-y-4">
+      <CompactToolbar
+        searchValue={search}
+        onSearchChange={setSearch}
+        searchPlaceholder="Search role or organization..."
+        searchAriaLabel="Search experience"
+        hasActiveFilters={hasActiveFilters}
+        onOpenFilters={() => setFilterDrawerOpen(true)}
+        filterAriaLabel="Filter experience records"
+        primaryAction={
+          <Button variant="primary" size="md" onClick={openCreateModal}>
+            <PlusIcon className="h-4 w-4" />
             <span>Add Experience</span>
           </Button>
         }
-      >
-        <div className="flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
-          <Badge tone="neutral">{listQuery.data?.items.length ?? 0} total record(s)</Badge>
-          <span>
-            Unpublished drafts remain hidden from the public timeline until explicitly published.
-          </span>
-        </div>
-      </Card>
+      />
 
-      {listQuery.isLoading ? (
-        <StatePanel kind="loading" title="Loading experience records..." />
-      ) : listQuery.isError ? (
-        <StatePanel
-          kind="error"
-          title="Failed to load experience"
-          message={listQuery.error.message}
-        />
-      ) : listQuery.data?.items.length === 0 ? (
+      {filteredItems.length === 0 ? (
         <StatePanel
           kind="empty"
-          title="No experience records yet"
+          title={
+            hasActiveFilters || search
+              ? 'No matching experience records'
+              : 'No experience records yet'
+          }
           message="The public portfolio omits the experience section cleanly until a published verified record exists."
           action={
-            <Button variant="primary" size="sm" onClick={() => setFormOpen(true)}>
+            <Button variant="primary" size="sm" onClick={openCreateModal}>
               <PlusIcon className="h-3.5 w-3.5" />
               <span>Add Experience</span>
             </Button>
@@ -139,89 +238,172 @@ export function ExperiencePage() {
         />
       ) : (
         <div className="space-y-3">
-          {listQuery.data?.items.map((exp) => (
-            <Card
-              key={exp.id}
-              title={`${exp.role} — ${exp.employer}`}
-              description={`${exp.startDate} to ${exp.isCurrent ? 'Present' : exp.endDate || 'N/A'}`}
-              actions={
-                <>
-                  <Badge
-                    dot
-                    tone={exp.visible && exp.editorialState === 'published' ? 'success' : 'warning'}
-                  >
-                    {exp.visible && exp.editorialState === 'published'
-                      ? 'Published'
-                      : 'Draft / Hidden'}
-                  </Badge>
-                  <Button
-                    size="sm"
-                    variant="secondary"
-                    onClick={() => togglePublishMutation.mutate(exp)}
-                  >
-                    {exp.visible && exp.editorialState === 'published' ? 'Hide' : 'Publish'}
-                  </Button>
-                  <Button size="sm" variant="danger" onClick={() => deleteMutation.mutate(exp.id)}>
-                    <TrashIcon className="h-3.5 w-3.5" />
-                    <span>Delete</span>
-                  </Button>
-                </>
-              }
-            >
-              <div className="flex items-start gap-3">
-                <span className="admin-muted mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--accent)]">
-                  <BriefcaseIcon className="h-4 w-4" />
-                </span>
-                <p className="text-sm leading-relaxed text-[var(--text-secondary)]">
-                  {exp.summary || 'No summary'}
-                </p>
-              </div>
-            </Card>
-          ))}
+          {filteredItems.map((exp) => {
+            const isPub = exp.visible && exp.editorialState === 'published';
+            return (
+              <article
+                key={exp.id}
+                className="admin-surface rounded-2xl p-4 transition hover:border-[var(--border-strong)] sm:p-5"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="flex min-w-0 items-start gap-3">
+                    <span className="admin-muted mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--accent)]">
+                      <BriefcaseIcon className="h-4 w-4" />
+                    </span>
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-semibold text-[var(--text-primary)] sm:text-base">
+                        {exp.role} — {exp.employer}
+                      </h3>
+                      <p className="mt-0.5 font-mono text-xs text-[var(--text-muted)]">
+                        {exp.startDate} → {exp.isCurrent ? 'Present' : exp.endDate || 'N/A'}
+                        {exp.location ? ` · ${exp.location}` : ''}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <Badge dot tone={isPub ? 'success' : 'warning'}>
+                      {isPub ? 'Published' : 'Draft / Hidden'}
+                    </Badge>
+                    <Button size="sm" variant="secondary" onClick={() => openEditModal(exp)}>
+                      <EditIcon className="h-3.5 w-3.5" />
+                      <span>Edit</span>
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      disabled={togglePublishMutation.isPending}
+                      onClick={() => togglePublishMutation.mutate(exp)}
+                    >
+                      {isPub ? 'Hide' : 'Publish'}
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="text-rose-500 hover:bg-rose-500/10 hover:text-rose-500"
+                      disabled={deleteMutation.isPending}
+                      onClick={() => deleteMutation.mutate(exp.id)}
+                    >
+                      <TrashIcon className="h-3.5 w-3.5" />
+                      <span>Delete</span>
+                    </Button>
+                  </div>
+                </div>
+                {exp.summary ? (
+                  <p className="mt-3 text-xs leading-relaxed text-[var(--text-secondary)] sm:text-sm">
+                    {exp.summary}
+                  </p>
+                ) : null}
+              </article>
+            );
+          })}
         </div>
       )}
+
+      <FilterDrawer
+        open={filterDrawerOpen}
+        onClose={() => setFilterDrawerOpen(false)}
+        title="Filter Experience"
+        onReset={() => {
+          setVisibilityFilter('all');
+          setCurrentOnly(false);
+        }}
+      >
+        <div className="space-y-4">
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              Visibility Status
+            </label>
+            <select
+              className="admin-input"
+              value={visibilityFilter}
+              onChange={(e) => setVisibilityFilter(e.target.value as typeof visibilityFilter)}
+            >
+              <option value="all">All records</option>
+              <option value="published">Published only</option>
+              <option value="draft">Draft / hidden only</option>
+            </select>
+          </div>
+          <div className="admin-muted rounded-xl p-3">
+            <ToggleSwitch
+              checked={currentOnly}
+              onChange={setCurrentOnly}
+              label="Currently active roles only"
+            />
+          </div>
+        </div>
+      </FilterDrawer>
 
       <FormSheet
         open={formOpen}
         onClose={() => setFormOpen(false)}
-        title="Add Verified Experience"
+        isDirty={isFormDirty}
+        title={form.editingId ? 'Edit Experience' : 'Add Verified Experience'}
         description="Starts as a draft until reviewed and published to the public timeline."
       >
-        <form onSubmit={handleSubmit} className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+        <form
+          onSubmit={(e: FormEvent) => {
+            e.preventDefault();
+            saveMutation.mutate();
+          }}
+          className="grid grid-cols-1 gap-4 sm:grid-cols-2"
+        >
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
-              Role Title
+              Role Title *
             </label>
             <input
               required
               className="admin-input"
               placeholder="e.g. Full-Stack Engineering Intern"
-              value={role}
-              onChange={(e) => setRole(e.target.value)}
+              value={form.role}
+              onChange={(e) => setForm({ ...form, role: e.target.value })}
             />
           </div>
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
-              Employer / Organization
+              Employer / Organization *
             </label>
             <input
               required
               className="admin-input"
               placeholder="Organization name"
-              value={employer}
-              onChange={(e) => setEmployer(e.target.value)}
+              value={form.employer}
+              onChange={(e) => setForm({ ...form, employer: e.target.value })}
             />
           </div>
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
-              Start Date
+              Employment Type
+            </label>
+            <input
+              className="admin-input"
+              placeholder="e.g. Full-time, Internship"
+              value={form.employmentType}
+              onChange={(e) => setForm({ ...form, employmentType: e.target.value })}
+            />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              Location
+            </label>
+            <input
+              className="admin-input"
+              placeholder="e.g. Remote / Chennai"
+              value={form.location}
+              onChange={(e) => setForm({ ...form, location: e.target.value })}
+            />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              Start Date *
             </label>
             <input
               type="date"
               required
               className="admin-input"
-              value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
+              value={form.startDate}
+              onChange={(e) => setForm({ ...form, startDate: e.target.value })}
             />
           </div>
           <div>
@@ -230,17 +412,29 @@ export function ExperiencePage() {
             </label>
             <input
               type="date"
-              disabled={isCurrent}
+              disabled={form.isCurrent}
               className="admin-input disabled:opacity-50"
-              value={isCurrent ? '' : endDate}
-              onChange={(e) => setEndDate(e.target.value)}
+              value={form.isCurrent ? '' : form.endDate}
+              onChange={(e) => setForm({ ...form, endDate: e.target.value })}
             />
           </div>
           <div className="sm:col-span-2 admin-muted rounded-xl p-3">
             <ToggleSwitch
-              checked={isCurrent}
-              onChange={setIsCurrent}
+              checked={form.isCurrent}
+              onChange={(isCurrent) => setForm({ ...form, isCurrent })}
               label="Currently active role"
+            />
+          </div>
+          <div className="sm:col-span-2">
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              Organization URL (optional)
+            </label>
+            <input
+              type="url"
+              className="admin-input font-mono"
+              placeholder="https://..."
+              value={form.externalUrl}
+              onChange={(e) => setForm({ ...form, externalUrl: e.target.value })}
             />
           </div>
           <div className="sm:col-span-2">
@@ -251,16 +445,20 @@ export function ExperiencePage() {
               rows={3}
               className="admin-input"
               placeholder="Concise summary of verified scope and outcomes..."
-              value={summary}
-              onChange={(e) => setSummary(e.target.value)}
+              value={form.summary}
+              onChange={(e) => setForm({ ...form, summary: e.target.value })}
             />
           </div>
           <div className="sm:col-span-2 flex flex-wrap justify-end gap-2 border-t border-[var(--border-subtle)] pt-4">
             <Button type="button" variant="ghost" onClick={() => setFormOpen(false)}>
               Cancel
             </Button>
-            <Button type="submit" variant="primary" disabled={createMutation.isPending}>
-              {createMutation.isPending ? 'Saving...' : 'Save Draft'}
+            <Button type="submit" variant="primary" disabled={saveMutation.isPending}>
+              {saveMutation.isPending
+                ? 'Saving...'
+                : form.editingId
+                  ? 'Save Changes'
+                  : 'Save Draft'}
             </Button>
           </div>
         </form>

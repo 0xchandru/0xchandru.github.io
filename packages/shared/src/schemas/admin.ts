@@ -216,6 +216,7 @@ export const adminSocialLinkUpdateSchema = z
     provider: socialProviderSchema,
     label: z.string().trim().min(1).max(60),
     url: z.union([safeHttpUrlSchema, z.literal('')]),
+    iconUrl: z.union([safeHttpUrlSchema, z.literal('')]).default(''),
     enabled: z.boolean(),
     showInHeader: z.boolean().default(false),
     showInFooter: z.boolean().default(true),
@@ -227,6 +228,8 @@ export const adminSocialLinkUpdateSchema = z
     path: ['url'],
   });
 
+export const adminSocialLinkCreateSchema = adminSocialLinkUpdateSchema;
+
 export const adminSocialLinksReorderSchema = z.object({
   items: z
     .array(
@@ -236,7 +239,7 @@ export const adminSocialLinksReorderSchema = z.object({
       }),
     )
     .min(1)
-    .max(20),
+    .max(50),
 });
 
 export const runtimeControlsSchema = z.object({
@@ -323,4 +326,5 @@ export type AdminEducationUpdate = z.infer<typeof adminEducationUpdateSchema>;
 export type AdminSkillCreate = z.infer<typeof adminSkillCreateSchema>;
 export type AdminSkillUpdate = z.infer<typeof adminSkillUpdateSchema>;
 export type AdminSocialLinkUpdate = z.infer<typeof adminSocialLinkUpdateSchema>;
+export type AdminSocialLinkCreate = z.infer<typeof adminSocialLinkCreateSchema>;
 export type AdminSocialLinksReorder = z.infer<typeof adminSocialLinksReorderSchema>;

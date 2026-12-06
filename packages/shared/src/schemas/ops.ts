@@ -4,7 +4,10 @@ export const analyticsWindowQuerySchema = z.object({
   days: z.coerce
     .number()
     .int()
-    .refine((v): v is 7 | 30 | 90 => v === 7 || v === 30 || v === 90, 'days must be 7, 30, or 90')
+    .refine(
+      (v): v is 1 | 7 | 30 | 90 => v === 1 || v === 7 || v === 30 || v === 90,
+      'days must be 1, 7, 30, or 90',
+    )
     .default(30),
 });
 

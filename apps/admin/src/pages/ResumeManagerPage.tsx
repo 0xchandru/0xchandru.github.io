@@ -3,6 +3,7 @@ import { useState, type ChangeEvent } from 'react';
 import { adminApi, type MediaAssetRecord } from '../lib/apiClient.js';
 import { prepareMediaForUpload } from '../lib/imageOptimizer.js';
 import { Badge, Button, Card, FormSheet, StatePanel } from '../components/ui/Primitives.js';
+import { SkeletonBlock } from '../components/ui/Skeletons.js';
 import { DownloadIcon, FileTextIcon, PlusIcon, UploadIcon } from '../components/ui/Icons.js';
 import { useToast } from '../components/ui/ToastProvider.js';
 
@@ -145,7 +146,10 @@ export function ResumeManagerPage() {
         description="Shows exact recorded publish timestamps only; never invents updated dates."
       >
         {resumesQuery.isLoading ? (
-          <StatePanel kind="loading" title="Loading resume versions..." />
+          <div className="space-y-3">
+            <SkeletonBlock className="h-16 w-full rounded-xl" />
+            <SkeletonBlock className="h-16 w-full rounded-xl" />
+          </div>
         ) : resumesQuery.data?.items.length === 0 ? (
           <StatePanel
             kind="empty"

@@ -47,6 +47,8 @@ function buildControlledObjectKey(input: MediaUploadIntentRequest): string {
       return `resume/${uid}/resume.pdf`;
     case 'profile_avatar':
       return `profile/${hashPrefix}-${uid.slice(0, 8)}.${ext}`;
+    case 'social_icon':
+      return `icons/${hashPrefix}-${uid.slice(0, 8)}.${ext}`;
     case 'certificate':
       return `certificates/${hashPrefix}-${uid.slice(0, 8)}.${ext}`;
     case 'project_cover':
@@ -82,6 +84,8 @@ export function createMediaAdminRoutes(deps: {
     const kindParam = req.query.kind;
     const statusParam = req.query.status;
     const searchParam = req.query.search;
+    const rawLimit = Number(req.query.limit);
+    const limit = Number.isFinite(rawLimit) && rawLimit >= 1 && rawLimit <= 200 ? rawLimit : 60;
 
     const bucketScope =
       scopeParam === 'public' || scopeParam === 'private' ? scopeParam : undefined;
@@ -95,7 +99,7 @@ export function createMediaAdminRoutes(deps: {
         ...(kind ? { kind } : {}),
         ...(status ? { status } : {}),
         ...(search ? { search } : {}),
-        limit: 100,
+        limit,
       }),
       deps.store.getMediaUsageSummary(),
     ]);

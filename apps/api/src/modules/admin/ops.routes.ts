@@ -53,26 +53,40 @@ export function createOpsAdminRoutes(deps: {
 
   // Operations Health, Integration Status, Maintenance & Audited CMS Export
   router.get('/operations/status', async (_req: Request, res: Response) => {
-    const [dbSummary, gmailState] = await Promise.all([
+    const [dbSummary, gmailState, allowlist] = await Promise.all([
       deps.store.getSystemOperationsSummary(),
       deps.store.getGmailConnectionState(),
+      deps.store.getActiveAdminAllowlist(),
     ]);
+    const dbConnected = Boolean(
+      (dbSummary as { database?: { connected?: boolean } }).database?.connected,
+    );
+    const supabaseConfigured = deps.identityProvider.isConfigured();
+    const supabaseLiveStatus =
+      dbConnected && supabaseConfigured && Boolean(allowlist)
+        ? 'connected'
+        : supabaseConfigured
+          ? 'configured'
+          : 'disabled';
     res.status(200).json({
       data: {
         ...dbSummary,
         providers: {
           supabase: {
-            configured: deps.identityProvider.isConfigured(),
-            adminAllowlistConfigured: Boolean(deps.env.SUPABASE_AUTH_ADMIN_USER_ID),
+            configured: supabaseConfigured,
+            liveStatus: supabaseLiveStatus,
+            adminAllowlistConfigured: Boolean(allowlist || deps.env.SUPABASE_AUTH_ADMIN_USER_ID),
           },
           r2: {
             configured: deps.storage.isConfigured(),
+            liveStatus: deps.storage.isConfigured() ? 'configured' : 'disabled',
             publicBucket: deps.env.R2_PUBLIC_BUCKET,
             privateBucket: deps.env.R2_PRIVATE_BUCKET,
             publicBaseUrl: deps.env.R2_PUBLIC_BASE_URL,
           },
           resend: {
             configured: deps.emailProvider.isConfigured(),
+            liveStatus: deps.emailProvider.isConfigured() ? 'configured' : 'disabled',
             inboundEnabled:
               deps.runtimeFlags?.get().resendInboundEnabled ??
               deps.env.RESEND_INBOUND_ENABLED === 'true',
@@ -80,6 +94,7 @@ export function createOpsAdminRoutes(deps: {
           },
           turnstile: {
             configured: deps.turnstile.isConfigured(),
+            liveStatus: deps.turnstile.isConfigured() ? 'configured' : 'disabled',
           },
           gmail: {
             enabled: deps.gmailProvider.isOAuthConfigured(),

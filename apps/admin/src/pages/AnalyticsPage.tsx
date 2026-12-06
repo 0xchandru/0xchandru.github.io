@@ -1,22 +1,26 @@
 import { useQuery } from '@tanstack/react-query';
 import { useState } from 'react';
 import { Badge, Button, Card, StatePanel } from '../components/ui/Primitives.js';
-import { RefreshIcon } from '../components/ui/Icons.js';
+import { AnalyticsSkeleton } from '../components/ui/Skeletons.js';
+import { DownloadIcon, RefreshIcon } from '../components/ui/Icons.js';
 import { adminApi } from '../lib/apiClient.js';
 
 export function AnalyticsPage() {
-  const [days, setDays] = useState<7 | 30 | 90>(30);
+  const [days, setDays] = useState<1 | 7 | 30 | 90>(30);
   const [seriesMetric, setSeriesMetric] = useState<'combined' | 'pageViews' | 'interactions'>(
     'combined',
   );
+  const [livePolling, setLivePolling] = useState(true);
 
   const query = useQuery({
     queryKey: ['admin', 'analytics', days],
     queryFn: () => adminApi.getAnalytics(days),
+    refetchInterval: livePolling ? 15_000 : false,
+    refetchIntervalInBackground: false,
   });
 
   if (query.isLoading) {
-    return <StatePanel kind="loading" title="Loading aggregate analytics..." />;
+    return <AnalyticsSkeleton />;
   }
 
   if (query.isError) {
@@ -44,22 +48,46 @@ export function AnalyticsPage() {
   );
   const maxDaily = Math.max(1, ...seriesValues);
 
+  const totalInteractions =
+    data.totals.projectViews +
+    data.totals.githubClicks +
+    data.totals.liveClicks +
+    data.totals.resumeDownloads +
+    data.totals.socialClicks +
+    data.totals.contactSubmits;
+
+  const engagementRatio =
+    data.totals.pageViews > 0 ? Math.round((totalInteractions / data.totals.pageViews) * 100) : 0;
+
   const kpis = [
-    { label: 'Total Events', value: data.totals.totalEvents },
-    { label: 'Page Views', value: data.totals.pageViews },
-    { label: 'Project Views', value: data.totals.projectViews },
-    { label: 'GitHub Clicks', value: data.totals.githubClicks },
-    { label: 'Live Demo Clicks', value: data.totals.liveClicks },
-    { label: 'Resume Downloads', value: data.totals.resumeDownloads },
-    { label: 'Social Clicks', value: data.totals.socialClicks },
-    { label: 'Contact Submissions', value: data.totals.contactSubmits },
+    {
+      label: 'Total Events',
+      value: data.totals.totalEvents,
+      hint: `${days === 1 ? '24h' : `${days}d`} real events`,
+    },
+    { label: 'Page Views', value: data.totals.pageViews, hint: 'Route & landing views' },
+    { label: 'Project Views', value: data.totals.projectViews, hint: 'Detail & modal opens' },
+    { label: 'GitHub Clicks', value: data.totals.githubClicks, hint: 'Repository outbound' },
+    { label: 'Live Demo Clicks', value: data.totals.liveClicks, hint: 'Production demo clicks' },
+    {
+      label: 'Resume Downloads',
+      value: data.totals.resumeDownloads,
+      hint: 'CV PDF views/downloads',
+    },
+    { label: 'Social Clicks', value: data.totals.socialClicks, hint: 'Profile outbound clicks' },
+    { label: 'Contact Submits', value: data.totals.contactSubmits, hint: 'Verified form leads' },
   ];
 
-  // Build crisp responsive SVG chart coordinates when series data exists
-  const chartW = 720;
-  const chartH = 200;
-  const padX = 24;
-  const padY = 18;
+  const totalDevices = Math.max(
+    1,
+    data.deviceBreakdown.reduce((acc, item) => acc + item.count, 0),
+  );
+
+  // Responsive SVG chart geometry
+  const chartW = 760;
+  const chartH = 210;
+  const padX = 28;
+  const padY = 20;
   const innerW = chartW - padX * 2;
   const innerH = chartH - padY * 2;
   const pts = data.dailySeries.map((row, idx) => {
@@ -69,7 +97,7 @@ export function AnalyticsPage() {
         ? padX + innerW / 2
         : padX + (idx / (data.dailySeries.length - 1)) * innerW;
     const y = padY + innerH - (val / maxDaily) * innerH;
-    return { x, y, val, day: row.day };
+    return { x, y, val, day: row.day, pageViews: row.pageViews, interactions: row.interactions };
   });
 
   const linePath = pts
@@ -80,80 +108,129 @@ export function AnalyticsPage() {
       ? `${linePath} L ${pts[pts.length - 1]!.x.toFixed(1)} ${(padY + innerH).toFixed(1)} L ${pts[0]!.x.toFixed(1)} ${(padY + innerH).toFixed(1)} Z`
       : '';
 
+  const exportCsv = () => {
+    const lines = [
+      'bucket,page_views,interactions,total',
+      ...data.dailySeries.map(
+        (d) =>
+          `${JSON.stringify(d.day)},${d.pageViews},${d.interactions},${d.pageViews + d.interactions}`,
+      ),
+    ];
+    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `portfolio-analytics-${days}d-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   return (
-    <div className="space-y-6">
-      {/* Control bar matching reference */}
-      <div className="admin-surface rounded-2xl p-4 sm:p-5">
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div
-            className="flex flex-wrap items-center gap-1.5"
-            role="group"
-            aria-label="Analytics window"
-          >
-            {([7, 30, 90] as const).map((w) => (
-              <button
-                key={w}
-                type="button"
-                onClick={() => setDays(w)}
-                className={`min-h-[34px] rounded-lg px-3 text-xs font-semibold transition ${
-                  days === w
-                    ? 'bg-[var(--accent)] text-white shadow-sm shadow-blue-600/25'
-                    : 'bg-[var(--bg-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                }`}
-              >
-                {w}D
-              </button>
-            ))}
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            <Badge tone="info" dot>
-              Last {data.windowDays} days
-            </Badge>
-            <Button
-              size="sm"
-              variant="primary"
-              onClick={() => void query.refetch()}
-              disabled={query.isFetching}
+    <div className="space-y-5">
+      {/* Compact Edge-to-Edge Real-Time Control Header */}
+      <div className="flex flex-wrap items-center justify-between gap-2.5">
+        <div
+          className="flex flex-wrap items-center gap-1.5"
+          role="group"
+          aria-label="Analytics window"
+        >
+          {(
+            [
+              [1, '24H'],
+              [7, '7D'],
+              [30, '30D'],
+              [90, '90D'],
+            ] as const
+          ).map(([w, label]) => (
+            <button
+              key={w}
+              type="button"
+              onClick={() => setDays(w)}
+              className={`min-h-[36px] rounded-lg px-3 text-xs font-semibold transition ${
+                days === w
+                  ? 'bg-[var(--accent)] text-white shadow-sm shadow-blue-600/25'
+                  : 'admin-surface text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+              }`}
             >
-              <RefreshIcon className={`h-3.5 w-3.5 ${query.isFetching ? 'animate-spin' : ''}`} />
-              <span>Refresh</span>
-            </Button>
-          </div>
+              {label}
+            </button>
+          ))}
         </div>
 
-        <div className="mt-3 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3 text-xs text-[var(--text-muted)]">
-          <span>
-            {new Date(data.fromDate).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })} →{' '}
-            {new Date(data.toDate).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })} (IST)
-            · {data.privacyMode}
-          </span>
-          <span className="font-mono">Source: {data.dataSource}</span>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setLivePolling((v) => !v)}
+            className="admin-surface inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+            title="Toggle 15-second live polling"
+          >
+            <span
+              className={`h-2 w-2 rounded-full ${
+                livePolling ? 'animate-pulse bg-emerald-500' : 'bg-[var(--text-muted)]'
+              }`}
+              aria-hidden="true"
+            />
+            <span>{livePolling ? 'Live · 15s' : 'Paused'}</span>
+          </button>
+
+          <Button size="sm" variant="secondary" onClick={exportCsv}>
+            <DownloadIcon className="h-3.5 w-3.5" />
+            <span>CSV</span>
+          </Button>
+
+          <Button
+            size="sm"
+            variant="primary"
+            onClick={() => void query.refetch()}
+            disabled={query.isFetching}
+          >
+            <RefreshIcon className={`h-3.5 w-3.5 ${query.isFetching ? 'animate-spin' : ''}`} />
+            <span>Refresh</span>
+          </Button>
         </div>
+      </div>
+
+      {/* Meta strip */}
+      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
+        <span>
+          {new Date(data.fromDate).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} →{' '}
+          {new Date(data.toDate).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} (IST) ·{' '}
+          {data.privacyMode}
+        </span>
+        <span className="font-mono">
+          Updated{' '}
+          {query.dataUpdatedAt
+            ? new Date(query.dataUpdatedAt).toLocaleTimeString('en-IN', {
+                timeZone: 'Asia/Kolkata',
+              })
+            : new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' })}{' '}
+          · {data.dataSource}
+        </span>
       </div>
 
       {data.totals.totalEvents === 0 ? (
         <StatePanel
           kind="empty"
-          title={`No real analytics events recorded in the last ${days} days`}
-          message="This view intentionally stays empty until real visitors browse the public site (DNT & opt-out choices are respected; no sample metrics are synthesized)."
+          title={`No real analytics events recorded in the last ${days === 1 ? '24 hours' : `${days} days`}`}
+          message="This dashboard displays strictly verified real visitor telemetry from PostgreSQL (DNT & opt-out choices are respected; zero sample data is fabricated)."
         />
       ) : (
         <>
-          <div className="grid grid-cols-2 gap-3.5 sm:grid-cols-4">
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
             {kpis.map((item) => (
-              <div key={item.label} className="admin-surface rounded-2xl p-4 sm:p-5">
+              <div key={item.label} className="admin-surface rounded-2xl p-4">
                 <p className="text-xs font-medium text-[var(--text-secondary)]">{item.label}</p>
-                <p className="mt-2.5 font-mono text-2xl font-bold tracking-tight tabular-nums text-[var(--text-primary)] sm:text-3xl">
+                <p className="mt-2 font-mono text-2xl font-bold tracking-tight tabular-nums text-[var(--text-primary)] sm:text-3xl">
                   {item.value.toLocaleString()}
                 </p>
+                <p className="mt-1 text-[11px] text-[var(--text-muted)]">{item.hint}</p>
               </div>
             ))}
           </div>
 
           <Card
-            title="Traffic Trend"
-            description="Daily performance across page views and portfolio interactions."
+            title="Real-Time Traffic & Interaction Trend"
+            description={`${days === 1 ? 'Hourly' : 'Daily'} breakdown (${engagementRatio}% interactions-to-views ratio).`}
             actions={
               <div className="flex items-center gap-1 rounded-xl bg-[var(--bg-muted)] p-1 text-xs">
                 {(
@@ -180,15 +257,15 @@ export function AnalyticsPage() {
             }
           >
             {data.dailySeries.length === 0 ? (
-              <p className="text-xs text-[var(--text-muted)]">No daily activity yet.</p>
+              <p className="text-xs text-[var(--text-muted)]">No series points yet.</p>
             ) : (
               <div className="space-y-4">
                 <div className="w-full overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3">
                   <svg
                     viewBox={`0 0 ${chartW} ${chartH}`}
-                    className="h-48 w-full overflow-visible"
+                    className="h-48 w-full overflow-visible sm:h-56"
                     role="img"
-                    aria-label="Daily analytics trend chart"
+                    aria-label="Analytics trend chart"
                   >
                     <defs>
                       <linearGradient id="analyticsAreaGrad" x1="0" y1="0" x2="0" y2="1">
@@ -213,7 +290,7 @@ export function AnalyticsPage() {
                             x={4}
                             y={y + 3}
                             fill="currentColor"
-                            opacity={0.45}
+                            opacity={0.48}
                             fontSize={10}
                             fontFamily="monospace"
                           >
@@ -240,12 +317,12 @@ export function AnalyticsPage() {
                         <circle
                           cx={p.x}
                           cy={p.y}
-                          r={pts.length > 20 ? 3 : 4}
+                          r={pts.length > 20 ? 3 : 4.5}
                           fill="#2563eb"
                           stroke="var(--bg-surface)"
                           strokeWidth={1.5}
                         >
-                          <title>{`${p.day}: ${p.val}`}</title>
+                          <title>{`${p.day} — Views: ${p.pageViews}, Interactions: ${p.interactions}`}</title>
                         </circle>
                       </g>
                     ))}
@@ -253,15 +330,15 @@ export function AnalyticsPage() {
                 </div>
 
                 <div className="space-y-2">
-                  {data.dailySeries.map((row) => {
+                  {data.dailySeries.slice(-10).map((row) => {
                     const total = row.pageViews + row.interactions;
                     const pct = Math.max(4, Math.round((total / maxDaily) * 100));
                     return (
-                      <div key={row.day} className="grid grid-cols-12 items-center gap-3 text-xs">
-                        <span className="col-span-3 font-mono text-[var(--text-muted)] sm:col-span-2">
+                      <div key={row.day} className="grid grid-cols-12 items-center gap-2 text-xs">
+                        <span className="col-span-4 truncate font-mono text-[var(--text-muted)] sm:col-span-2">
                           {row.day}
                         </span>
-                        <div className="col-span-6 h-2.5 overflow-hidden rounded-full bg-[var(--bg-muted)] sm:col-span-8">
+                        <div className="col-span-5 h-2 overflow-hidden rounded-full bg-[var(--bg-muted)] sm:col-span-8">
                           <div
                             className="h-full rounded-full bg-[var(--accent)]"
                             style={{ width: `${pct}%` }}
@@ -278,7 +355,7 @@ export function AnalyticsPage() {
             )}
           </Card>
 
-          <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
             <Card
               title="Popular Paths"
               description="Top visited routes inside the selected window."
@@ -290,7 +367,7 @@ export function AnalyticsPage() {
                   {data.popularPaths.map((p) => (
                     <li
                       key={p.path}
-                      className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2.5 last:border-b-0 last:pb-0"
+                      className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5 last:border-b-0 last:pb-0"
                     >
                       <span className="truncate font-mono font-medium">{p.path}</span>
                       <Badge tone="neutral">{p.count}</Badge>
@@ -338,7 +415,7 @@ export function AnalyticsPage() {
                   {data.topReferrers.map((r) => (
                     <li
                       key={r.referrerHost}
-                      className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2.5 last:border-b-0 last:pb-0"
+                      className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5 last:border-b-0 last:pb-0"
                     >
                       <span className="truncate font-mono">{r.referrerHost}</span>
                       <Badge tone="neutral">{r.count}</Badge>
@@ -355,20 +432,76 @@ export function AnalyticsPage() {
               {data.deviceBreakdown.length === 0 ? (
                 <p className="text-xs text-[var(--text-muted)]">No device stats yet.</p>
               ) : (
-                <ul className="space-y-2.5 text-xs">
-                  {data.deviceBreakdown.map((d) => (
-                    <li
-                      key={d.deviceCategory}
-                      className="flex items-center justify-between border-b border-[var(--border-subtle)] pb-2.5 last:border-b-0 last:pb-0"
-                    >
-                      <span className="font-medium capitalize">{d.deviceCategory}</span>
-                      <Badge tone="neutral">{d.count}</Badge>
-                    </li>
-                  ))}
+                <ul className="space-y-3 text-xs">
+                  {data.deviceBreakdown.map((d) => {
+                    const pct = Math.round((d.count / totalDevices) * 100);
+                    return (
+                      <li key={d.deviceCategory} className="space-y-1">
+                        <div className="flex items-center justify-between">
+                          <span className="font-medium capitalize">{d.deviceCategory}</span>
+                          <span className="font-mono tabular-nums text-[var(--text-secondary)]">
+                            {d.count} ({pct}%)
+                          </span>
+                        </div>
+                        <div className="h-2 overflow-hidden rounded-full bg-[var(--bg-muted)]">
+                          <div
+                            className="h-full rounded-full bg-[var(--accent)]"
+                            style={{ width: `${Math.max(4, pct)}%` }}
+                          />
+                        </div>
+                      </li>
+                    );
+                  })}
                 </ul>
               )}
             </Card>
           </div>
+
+          {data.recentEvents?.length ? (
+            <Card
+              title="Live Visitor Activity Stream"
+              description="Latest privacy-safe events recorded directly from your public portfolio."
+            >
+              <div className="overflow-x-auto">
+                <table className="w-full border-collapse text-left text-xs">
+                  <thead>
+                    <tr className="border-b border-[var(--border-subtle)] text-[var(--text-muted)]">
+                      <th className="py-2 pr-3 font-semibold">Time (IST)</th>
+                      <th className="py-2 pr-3 font-semibold">Event</th>
+                      <th className="py-2 pr-3 font-semibold">Path / Target</th>
+                      <th className="py-2 pr-3 font-semibold">Referrer</th>
+                      <th className="py-2 font-semibold">Device</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[var(--border-subtle)]">
+                    {data.recentEvents.map((ev) => (
+                      <tr key={ev.id} className="hover:bg-[var(--bg-surface-hover)]">
+                        <td className="py-2.5 pr-3 font-mono whitespace-nowrap text-[var(--text-muted)]">
+                          {new Date(ev.createdAt).toLocaleTimeString('en-IN', {
+                            timeZone: 'Asia/Kolkata',
+                          })}
+                        </td>
+                        <td className="py-2.5 pr-3">
+                          <Badge tone={ev.eventType === 'page_view' ? 'info' : 'success'}>
+                            {ev.eventType}
+                          </Badge>
+                        </td>
+                        <td className="py-2.5 pr-3 font-mono text-[var(--text-primary)]">
+                          {ev.projectSlug ? `${ev.path} (${ev.projectSlug})` : ev.path}
+                        </td>
+                        <td className="py-2.5 pr-3 font-mono text-[var(--text-secondary)]">
+                          {ev.referrerHost || 'Direct'}
+                        </td>
+                        <td className="py-2.5 capitalize text-[var(--text-secondary)]">
+                          {ev.deviceCategory}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            </Card>
+          ) : null}
         </>
       )}
     </div>

@@ -6,17 +6,12 @@ import {
   Button,
   Card,
   FormSheet,
+  SearchBar,
   StatePanel,
   ToggleSwitch,
 } from '../components/ui/Primitives.js';
-import {
-  DownloadIcon,
-  EditIcon,
-  MailIcon,
-  RefreshIcon,
-  SearchIcon,
-  SendIcon,
-} from '../components/ui/Icons.js';
+import { InboxSplitSkeleton, TablePageSkeleton } from '../components/ui/Skeletons.js';
+import { DownloadIcon, EditIcon, MailIcon, RefreshIcon, SendIcon } from '../components/ui/Icons.js';
 import { useToast } from '../components/ui/ToastProvider.js';
 import { adminApi, type GmailMessageRecord } from '../lib/apiClient.js';
 
@@ -133,7 +128,7 @@ export function GmailPage() {
   };
 
   if (statusQuery.isLoading) {
-    return <StatePanel kind="loading" title="Checking Gmail connector status..." />;
+    return <TablePageSkeleton />;
   }
 
   if (statusQuery.isError || !status) {
@@ -393,20 +388,17 @@ export function GmailPage() {
                 </button>
               ))}
             </div>
-            <div className="relative w-full max-w-xs">
-              <SearchIcon className="pointer-events-none absolute top-1/2 left-3 h-4 w-4 -translate-y-1/2 text-[var(--text-muted)]" />
-              <input
-                type="search"
-                placeholder="Search synced Gmail messages..."
-                value={search}
-                onChange={(e) => setSearch(e.target.value)}
-                className="admin-input pl-9"
-              />
-            </div>
+            <SearchBar
+              placeholder="Search synced Gmail messages..."
+              ariaLabel="Search synced Gmail messages"
+              value={search}
+              onChange={setSearch}
+              className="w-full sm:max-w-xs"
+            />
           </div>
 
           {listQuery.isLoading ? (
-            <StatePanel kind="loading" title="Loading synced Gmail messages..." />
+            <InboxSplitSkeleton />
           ) : (listQuery.data?.items.length ?? 0) === 0 ? (
             <StatePanel
               kind="empty"
