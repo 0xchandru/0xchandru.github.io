@@ -7,7 +7,7 @@ import {
   FilterDrawer,
   StatePanel,
 } from '../components/ui/Primitives.js';
-import { TablePageSkeleton } from '../components/ui/Skeletons.js';
+import { SkeletonBlock } from '../components/ui/Skeletons.js';
 import { adminApi } from '../lib/apiClient.js';
 
 export function AuditLogPage() {
@@ -27,10 +27,6 @@ export function AuditLogPage() {
       }),
     placeholderData: (prev) => prev,
   });
-
-  if (query.isLoading) {
-    return <TablePageSkeleton />;
-  }
 
   if (query.isError) {
     return (
@@ -62,10 +58,20 @@ export function AuditLogPage() {
         filterAriaLabel="Filter audit logs"
       />
 
-      {items.length === 0 ? (
+      {query.isLoading ? (
+        <div
+          className="admin-surface space-y-2.5 rounded-2xl p-4"
+          role="status"
+          aria-label="Loading audit entries"
+        >
+          {Array.from({ length: 6 }).map((_, idx) => (
+            <SkeletonBlock key={idx} className="h-11 w-full rounded-xl" />
+          ))}
+        </div>
+      ) : items.length === 0 ? (
         <StatePanel kind="empty" title="No matching audit entries" />
       ) : (
-        <div className="admin-surface overflow-hidden rounded-2xl">
+        <div className="admin-stage admin-surface overflow-hidden rounded-2xl">
           <div className="admin-scroll-area max-h-[540px] overflow-x-auto">
             <table className="w-full border-collapse text-left text-xs">
               <thead className="sticky top-0 z-10 bg-[var(--bg-muted)]">

@@ -769,3 +769,27 @@ export function SafeMarkdownPreview({ markdown }: { markdown: string }) {
   flushList('end');
   return <div className="space-y-1">{blocks}</div>;
 }
+
+/**
+ * Lightweight progressive reveal wrapper so page sections & cards appear
+ * crisply one-by-one without blocking static chrome or sibling queries.
+ */
+export function ProgressiveStage({
+  index = 0,
+  className = '',
+  children,
+}: {
+  index?: number;
+  className?: string;
+  children: ReactNode;
+}) {
+  const delayMs = Math.min(Math.max(index, 0), 8) * 28;
+  return (
+    <div
+      className={`admin-stage ${className}`}
+      style={delayMs > 0 ? { animationDelay: `${delayMs}ms` } : undefined}
+    >
+      {children}
+    </div>
+  );
+}

@@ -11,7 +11,7 @@ import {
   StatePanel,
   ToggleSwitch,
 } from '../components/ui/Primitives.js';
-import { ExperienceListSkeleton } from '../components/ui/Skeletons.js';
+import { SkeletonBlock } from '../components/ui/Skeletons.js';
 import { BriefcaseIcon, EditIcon, PlusIcon, TrashIcon } from '../components/ui/Icons.js';
 import { useToast } from '../components/ui/ToastProvider.js';
 
@@ -181,10 +181,6 @@ export function ExperiencePage() {
     });
   }, [listQuery.data?.items, search, visibilityFilter, currentOnly]);
 
-  if (listQuery.isLoading) {
-    return <ExperienceListSkeleton />;
-  }
-
   if (listQuery.isError) {
     return (
       <StatePanel
@@ -221,7 +217,22 @@ export function ExperiencePage() {
         }
       />
 
-      {filteredItems.length === 0 ? (
+      {listQuery.isLoading ? (
+        <div className="space-y-3" role="status" aria-label="Loading experience records">
+          {Array.from({ length: 3 }).map((_, idx) => (
+            <div key={idx} className="admin-surface space-y-3 rounded-2xl p-5">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <div className="space-y-1.5">
+                  <SkeletonBlock className="h-4 w-48" />
+                  <SkeletonBlock className="h-3 w-36" />
+                </div>
+                <SkeletonBlock className="h-8 w-36 rounded-lg" />
+              </div>
+              <SkeletonBlock className="h-3.5 w-full" />
+            </div>
+          ))}
+        </div>
+      ) : filteredItems.length === 0 ? (
         <StatePanel
           kind="empty"
           title={
@@ -238,7 +249,7 @@ export function ExperiencePage() {
           }
         />
       ) : (
-        <div className="space-y-3">
+        <div className="admin-stage space-y-3">
           {filteredItems.map((exp) => {
             const isPub = exp.visible && exp.editorialState === 'published';
             return (

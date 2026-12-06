@@ -21,7 +21,7 @@ import {
   SlidersIcon,
   UserIcon,
 } from '../components/ui/Icons.js';
-import { Badge, Button, Card, StatePanel } from '../components/ui/Primitives.js';
+import { Badge, Button, Card, ProgressiveStage, StatePanel } from '../components/ui/Primitives.js';
 import { AnalyticsBodySkeleton } from '../components/ui/Skeletons.js';
 import { useToast } from '../components/ui/ToastProvider.js';
 import { adminApi } from '../lib/apiClient.js';
@@ -608,8 +608,8 @@ export function AnalyticsPage() {
         </div>
       </div>
 
-      {/* 9-TAB HORIZONTAL RAIL */}
-      {report ? (
+      {/* 9-TAB HORIZONTAL RAIL (stays mounted cleanly at 0ms unless GA4 OAuth is unconfigured) */}
+      {!configBlocked ? (
         <div
           className="flex items-center gap-1.5 overflow-x-auto pb-1"
           role="tablist"
@@ -654,7 +654,9 @@ export function AnalyticsPage() {
           }
         />
       ) : report ? (
-        <div
+        <ProgressiveStage
+          key={activeTab}
+          index={0}
           className={`transition-opacity duration-150 ${reportQuery.isFetching ? 'opacity-70' : 'opacity-100'}`}
         >
           <Ga4TabsView
@@ -669,7 +671,7 @@ export function AnalyticsPage() {
             onFilterCountry={(c) => setCountryFilter((prev) => (prev === c ? '' : c))}
             onFilterSource={(s) => setSourceFilter((prev) => (prev === s ? '' : s))}
           />
-        </div>
+        </ProgressiveStage>
       ) : (
         /* GA4 OAuth Connect Card + Immediate Live First-Party PostgreSQL Analytics */
         <div className="space-y-5">

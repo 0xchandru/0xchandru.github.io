@@ -1,7 +1,71 @@
+import { CANONICAL_IDENTITY } from '@portfolio/shared';
+import {
+  ActivityIcon,
+  AnalyticsIcon,
+  AwardIcon,
+  BriefcaseIcon,
+  ClipboardIcon,
+  DashboardIcon,
+  FileTextIcon,
+  ImageIcon,
+  InboxIcon,
+  MailIcon,
+  ProjectsIcon,
+  ShareIcon,
+  ShieldIcon,
+  SlidersIcon,
+} from './Icons.js';
+
 /**
  * Component-matched skeleton loaders mirroring exact layout geometry
  * across every page and lazy-loaded route in the Admin Control Plane.
  */
+
+const SHELL_NAV_GROUPS = [
+  {
+    label: 'Workspace',
+    items: [
+      { to: '/', label: 'Overview', icon: DashboardIcon },
+      { to: '/analytics', label: 'Analytics', icon: AnalyticsIcon },
+    ],
+  },
+  {
+    label: 'CMS & Media',
+    items: [
+      { to: '/projects', label: 'Projects', icon: ProjectsIcon },
+      { to: '/experience', label: 'Experience', icon: BriefcaseIcon },
+      { to: '/certifications', label: 'Certifications', icon: AwardIcon },
+      { to: '/social-links', label: 'Social Links', icon: ShareIcon },
+      { to: '/media', label: 'Media Library', icon: ImageIcon },
+      { to: '/resume', label: 'Resume Manager', icon: FileTextIcon },
+    ],
+  },
+  {
+    label: 'Communications',
+    items: [
+      { to: '/enquiries', label: 'Contact Enquiries', icon: InboxIcon },
+      { to: '/mail', label: 'Portfolio Mail', tag: 'Resend', icon: MailIcon },
+      { to: '/gmail', label: 'Gmail Mailbox', tag: 'OAuth', icon: MailIcon },
+    ],
+  },
+  {
+    label: 'Control Plane',
+    items: [
+      { to: '/settings', label: 'Site Controls', icon: SlidersIcon },
+      { to: '/security', label: 'Security & Sessions', icon: ShieldIcon },
+      { to: '/operations', label: 'Operations & Health', icon: ActivityIcon },
+      { to: '/audit-logs', label: 'Audit Log', icon: ClipboardIcon },
+    ],
+  },
+];
+
+const SHELL_MOBILE_DOCK = [
+  { to: '/', label: 'Overview', icon: DashboardIcon },
+  { to: '/projects', label: 'Projects', icon: ProjectsIcon },
+  { to: '/certifications', label: 'Certs', icon: AwardIcon },
+  { to: '/enquiries', label: 'Inbox', icon: InboxIcon },
+  { to: '/settings', label: 'Controls', icon: SlidersIcon },
+];
 
 export function SkeletonBlock({ className = '' }: { className?: string }) {
   return <div aria-hidden="true" className={`admin-skeleton rounded-lg ${className}`} />;
@@ -326,51 +390,117 @@ export function RouteSuspenseFallback({ pathname }: { pathname: string }) {
  * instead of a centered preloader spinner.
  */
 export function AdminShellSkeleton({ pathname }: { pathname: string }) {
+  let activeGroupLabel = 'Workspace';
+  let activeNavLabel = 'Admin Console';
+  for (const group of SHELL_NAV_GROUPS) {
+    const match = group.items.find((item) => item.to === pathname);
+    if (match) {
+      activeGroupLabel = group.label;
+      activeNavLabel = match.label;
+      break;
+    }
+  }
+
   return (
     <div
       role="status"
       aria-label="Loading administrator workspace"
       className="flex min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-primary)] lg:h-dvh lg:overflow-hidden"
     >
+      {/* Instant Left Sidebar Chrome (renders immediately at Frame 1) */}
       <aside className="admin-sidebar hidden h-full w-60 shrink-0 border-r lg:block">
-        <div className="flex h-full flex-col justify-between p-4">
-          <div className="space-y-6">
-            <div className="flex items-center gap-3 px-2 py-1">
-              <SkeletonBlock className="h-9 w-9 rounded-xl" />
-              <div className="space-y-1.5">
-                <SkeletonBlock className="h-4 w-24" />
-                <SkeletonBlock className="h-2.5 w-20" />
+        <div className="flex h-full flex-col">
+          <div className="shrink-0 border-b border-[var(--border-subtle)] px-4 py-3.5">
+            <div className="flex items-center gap-2.5">
+              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent)] font-mono text-[11px] font-bold text-white shadow-sm shadow-blue-600/30">
+                0x
+              </span>
+              <div className="min-w-0">
+                <p className="truncate text-[13px] font-bold tracking-tight text-[var(--text-primary)]">
+                  {CANONICAL_IDENTITY.handle}
+                </p>
+                <p className="truncate text-[10px] font-medium text-[var(--text-muted)]">
+                  Control Plane
+                </p>
               </div>
             </div>
-            <div className="space-y-4">
-              {[2, 6, 3, 4].map((count, gIdx) => (
-                <div key={gIdx} className="space-y-1.5">
-                  <SkeletonBlock className="mx-2 h-2.5 w-20" />
-                  {Array.from({ length: count }).map((_, iIdx) => (
-                    <SkeletonBlock key={iIdx} className="h-8 w-full rounded-xl" />
-                  ))}
-                </div>
-              ))}
-            </div>
           </div>
-          <div className="admin-surface flex items-center gap-2.5 rounded-2xl p-2.5">
-            <SkeletonBlock className="h-8 w-8 rounded-full" />
-            <div className="flex-1 space-y-1.5">
-              <SkeletonBlock className="h-3 w-24" />
-              <SkeletonBlock className="h-2.5 w-16" />
+
+          <nav
+            aria-label="Admin sections preview"
+            className="flex-1 space-y-4 overflow-y-auto px-3 py-3.5"
+          >
+            {SHELL_NAV_GROUPS.map((group) => (
+              <div key={group.label}>
+                <p className="mb-1 px-2.5 text-[10px] font-semibold uppercase tracking-widest text-[var(--text-muted)]">
+                  {group.label}
+                </p>
+                <ul className="space-y-0.5">
+                  {group.items.map((item) => {
+                    const Icon = item.icon;
+                    const active = item.to === pathname;
+                    return (
+                      <li key={item.to}>
+                        <div
+                          className={`flex min-h-[34px] items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] ${
+                            active
+                              ? 'bg-[var(--accent)] font-semibold text-white shadow-sm shadow-blue-600/25'
+                              : 'font-medium text-[var(--text-secondary)]'
+                          }`}
+                        >
+                          <span className="flex min-w-0 items-center gap-2.5">
+                            <Icon
+                              className={`h-4 w-4 shrink-0 ${
+                                active ? 'text-white' : 'text-[var(--text-muted)]'
+                              }`}
+                            />
+                            <span className="truncate">{item.label}</span>
+                          </span>
+                          {'tag' in item && item.tag ? (
+                            <span
+                              className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] ${
+                                active
+                                  ? 'bg-white/20 text-white'
+                                  : 'bg-[var(--bg-muted)] text-[var(--text-muted)]'
+                              }`}
+                            >
+                              {item.tag}
+                            </span>
+                          ) : null}
+                        </div>
+                      </li>
+                    );
+                  })}
+                </ul>
+              </div>
+            ))}
+          </nav>
+
+          <div className="shrink-0 border-t border-[var(--border-subtle)] p-3">
+            <div className="admin-surface flex items-center gap-2.5 rounded-xl p-2.5">
+              <SkeletonBlock className="h-8 w-8 rounded-lg" />
+              <div className="flex-1 space-y-1.5">
+                <SkeletonBlock className="h-3 w-24" />
+                <SkeletonBlock className="h-2.5 w-16" />
+              </div>
             </div>
           </div>
         </div>
       </aside>
 
       <div className="flex min-w-0 flex-1 flex-col lg:h-full lg:overflow-hidden">
-        <header className="admin-sidebar sticky top-0 z-30 flex shrink-0 items-center justify-between gap-2 border-b px-4 py-2.5 sm:gap-3 sm:px-7 lg:px-10">
-          <div className="flex items-center gap-3">
-            <SkeletonBlock className="h-9 w-9 rounded-full lg:hidden" />
-            <div className="space-y-1.5">
-              <SkeletonBlock className="h-2.5 w-24" />
-              <SkeletonBlock className="h-5 w-36" />
+        <header className="admin-sidebar sticky top-0 z-30 flex shrink-0 items-center justify-between gap-2 border-b px-4 py-2.5 backdrop-blur-md sm:gap-3 sm:px-7 lg:px-10">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 text-[10px] font-medium text-[var(--text-muted)] sm:text-[11px]">
+              <span className="truncate font-semibold uppercase tracking-wider text-[var(--accent)]">
+                {activeGroupLabel}
+              </span>
+              <span aria-hidden="true" className="hidden sm:inline">
+                /
+              </span>
+              <span className="hidden truncate sm:inline">{CANONICAL_IDENTITY.handle}</span>
             </div>
+            <p className="truncate text-sm font-bold tracking-tight sm:text-lg">{activeNavLabel}</p>
           </div>
           <div className="flex items-center gap-2">
             <SkeletonBlock className="h-9 w-9 rounded-full sm:w-40" />
@@ -388,11 +518,23 @@ export function AdminShellSkeleton({ pathname }: { pathname: string }) {
 
       <nav
         aria-hidden="true"
-        className="admin-sidebar fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 gap-2 border-t px-3 py-2 lg:hidden"
+        className="admin-sidebar fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t px-1 py-1.5 backdrop-blur-md lg:hidden"
       >
-        {Array.from({ length: 5 }).map((_, idx) => (
-          <SkeletonBlock key={idx} className="h-10 rounded-xl" />
-        ))}
+        {SHELL_MOBILE_DOCK.map((item) => {
+          const Icon = item.icon;
+          const active = item.to === pathname;
+          return (
+            <div
+              key={item.to}
+              className={`flex flex-col items-center justify-center gap-0.5 rounded-lg py-1 text-[10px] font-medium ${
+                active ? 'text-[var(--accent)]' : 'text-[var(--text-muted)]'
+              }`}
+            >
+              <Icon className="h-4 w-4" />
+              <span className="truncate">{item.label}</span>
+            </div>
+          );
+        })}
       </nav>
     </div>
   );

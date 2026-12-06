@@ -9,7 +9,7 @@ import {
   SearchBar,
   StatePanel,
 } from '../components/ui/Primitives.js';
-import { InboxSplitSkeleton } from '../components/ui/Skeletons.js';
+import { SkeletonBlock } from '../components/ui/Skeletons.js';
 import { DownloadIcon, EditIcon, MailIcon, RefreshIcon, SendIcon } from '../components/ui/Icons.js';
 import { useToast } from '../components/ui/ToastProvider.js';
 import { adminApi, type PortfolioMailMessageRecord } from '../lib/apiClient.js';
@@ -131,10 +131,6 @@ export function PortfolioMailPage() {
     setComposeThreadId(msg.threadId ?? undefined);
     setComposeOpen(true);
   };
-
-  if (mailQuery.isLoading) {
-    return <InboxSplitSkeleton />;
-  }
 
   if (mailQuery.isError) {
     return (
@@ -331,12 +327,21 @@ export function PortfolioMailPage() {
         </div>
 
         <div className="mt-3 flex flex-wrap items-center gap-2 border-t border-[var(--border-subtle)] pt-3 text-xs">
-          <Badge tone={config?.inboundEnabled ? 'success' : 'neutral'}>
-            Inbound Domain: {config?.inboundEnabled ? 'Enabled' : 'Disabled'}
-          </Badge>
-          <Badge tone={config?.webhookConfigured ? 'success' : 'warning'}>
-            Svix Webhook Secret: {config?.webhookConfigured ? 'Configured' : 'Missing'}
-          </Badge>
+          {config ? (
+            <>
+              <Badge tone={config.inboundEnabled ? 'success' : 'neutral'}>
+                Inbound Domain: {config.inboundEnabled ? 'Enabled' : 'Disabled'}
+              </Badge>
+              <Badge tone={config.webhookConfigured ? 'success' : 'warning'}>
+                Svix Webhook Secret: {config.webhookConfigured ? 'Configured' : 'Missing'}
+              </Badge>
+            </>
+          ) : (
+            <>
+              <SkeletonBlock className="h-6 w-36 rounded-full" />
+              <SkeletonBlock className="h-6 w-40 rounded-full" />
+            </>
+          )}
         </div>
       </div>
 
@@ -455,6 +460,23 @@ export function PortfolioMailPage() {
             </Card>
           </div>
         )
+      ) : mailQuery.isLoading ? (
+        <div
+          className="grid grid-cols-1 gap-5 lg:grid-cols-12"
+          role="status"
+          aria-label="Loading portfolio mail"
+        >
+          <div className="admin-surface space-y-2.5 rounded-2xl p-4 lg:col-span-5">
+            {Array.from({ length: 5 }).map((_, idx) => (
+              <SkeletonBlock key={idx} className="h-16 w-full rounded-xl" />
+            ))}
+          </div>
+          <div className="admin-surface hidden space-y-3 rounded-2xl p-6 lg:col-span-7 lg:block">
+            <SkeletonBlock className="h-5 w-48" />
+            <SkeletonBlock className="h-4 w-64" />
+            <SkeletonBlock className="h-40 w-full rounded-xl" />
+          </div>
+        </div>
       ) : items.length === 0 ? (
         <StatePanel
           kind="empty"
@@ -462,7 +484,7 @@ export function PortfolioMailPage() {
           message="Outbound replies, visitor acknowledgements, and Resend inbound emails appear here once triggered."
         />
       ) : (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <div className="admin-stage grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div className="admin-surface overflow-hidden rounded-2xl lg:col-span-5">
             <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-2.5 text-xs text-[var(--text-muted)]">
               <span className="font-medium">Messages</span>

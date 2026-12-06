@@ -14,6 +14,7 @@ function makeJsonResponse(body: unknown, status = 200) {
 describe('Admin Phase 5 Auth Gate & Connected CMS', () => {
   beforeEach(() => {
     setCsrfToken(null);
+    window.localStorage.removeItem('0xchandru_admin_ui_hint_v1');
     window.history.pushState({}, '', '/');
   });
 
@@ -359,5 +360,43 @@ describe('Admin Phase 5 Auth Gate & Connected CMS', () => {
       expect.stringContaining('/v1/auth/csrf'),
       expect.any(Object),
     );
+  });
+
+  it('renders Left Sidebar + Overview shortcuts immediately via session hint and fails closed on 401', async () => {
+    window.localStorage.setItem(
+      '0xchandru_admin_ui_hint_v1',
+      JSON.stringify({ displayName: 'Chandraprakash C', updatedAt: Date.now() }),
+    );
+
+    let resolveSession!: (res: Response) => void;
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/v1/auth/session')) {
+        return new Promise<Response>((resolve) => {
+          resolveSession = resolve;
+        });
+      }
+      if (url.endsWith('/v1/admin/overview')) {
+        return new Promise<Response>(() => {});
+      }
+      return Promise.resolve(makeJsonResponse({ data: { items: [] } }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <App queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })} />,
+    );
+
+    // Immediately on Frame 1 before /v1/auth/session resolves: Left Sidebar + Quick Shortcuts render
+    expect(screen.getByRole('navigation', { name: /Admin sections/i })).toBeTruthy();
+    expect(screen.getByText(/Quick Management Shortcuts/i)).toBeTruthy();
+
+    // If background session check comes back 401, clear hint and fall back cleanly to LoginPage
+    resolveSession(makeJsonResponse({ status: 401, code: 'UNAUTHENTICATED' }, 401));
+
+    await waitFor(() => {
+      expect(screen.getByRole('heading', { name: /0xchandru Admin Console/i })).toBeTruthy();
+    });
+    expect(window.localStorage.getItem('0xchandru_admin_ui_hint_v1')).toBeNull();
   });
 });

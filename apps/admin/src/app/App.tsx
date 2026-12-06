@@ -59,6 +59,8 @@ const defaultQueryClient = new QueryClient({
   defaultOptions: {
     queries: {
       retry: 1,
+      staleTime: 30_000,
+      gcTime: 10 * 60_000,
       refetchOnWindowFocus: false,
     },
   },
@@ -140,7 +142,17 @@ function RoutedContent() {
 }
 
 function AdminGate() {
-  const { status, errorMessage, refreshSession } = useAuth();
+  const { status, hasSessionHint, errorMessage, refreshSession } = useAuth();
+
+  // Instant Left Sidebar + Selected Route streaming when returning admin session hint is present;
+  // falls back immediately to LoginPage if background /v1/auth/session returns 401.
+  if (status === 'loading' && hasSessionHint) {
+    return (
+      <AdminLayout>
+        <RoutedContent />
+      </AdminLayout>
+    );
+  }
 
   if (status === 'loading') {
     const initialPath = typeof window !== 'undefined' ? window.location.pathname : '/';

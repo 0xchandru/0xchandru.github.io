@@ -5,7 +5,7 @@ import type {
   MetricSummary,
   RealtimePayload,
 } from '@portfolio/shared';
-import { Badge, Button, Card, StatePanel } from '../ui/Primitives.js';
+import { Badge, Button, Card, ProgressiveStage, StatePanel } from '../ui/Primitives.js';
 import { RefreshIcon } from '../ui/Icons.js';
 import { SkeletonBlock } from '../ui/Skeletons.js';
 import {
@@ -129,79 +129,85 @@ export function Ga4TabsView({
 
     return (
       <div className="space-y-5">
-        <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
-          {kpiCards.map((k) => (
-            <div key={k.label} className="admin-surface rounded-2xl p-4">
-              <p className="text-[11px] font-medium text-[var(--text-secondary)]">{k.label}</p>
-              <p className="mt-2 font-mono text-2xl font-bold tracking-tight tabular-nums text-[var(--text-primary)]">
-                {k.format ? k.format(k.metric.value) : k.metric.value.toLocaleString()}
-              </p>
-              <div className="mt-2">
-                <DeltaBadge delta={k.metric.delta} invertColors={Boolean(k.invert)} />
+        <ProgressiveStage index={0}>
+          <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+            {kpiCards.map((k) => (
+              <div key={k.label} className="admin-surface rounded-2xl p-4">
+                <p className="text-[11px] font-medium text-[var(--text-secondary)]">{k.label}</p>
+                <p className="mt-2 font-mono text-2xl font-bold tracking-tight tabular-nums text-[var(--text-primary)]">
+                  {k.format ? k.format(k.metric.value) : k.metric.value.toLocaleString()}
+                </p>
+                <div className="mt-2">
+                  <DeltaBadge delta={k.metric.delta} invertColors={Boolean(k.invert)} />
+                </div>
               </div>
-            </div>
-          ))}
-        </div>
+            ))}
+          </div>
+        </ProgressiveStage>
 
-        <Card
-          title="Traffic Trend"
-          description={`Daily performance in ${report.timezone} (${report.range.preset.toUpperCase()}).`}
-          actions={
-            <div className="flex flex-wrap items-center gap-1 rounded-xl bg-[var(--bg-muted)] p-1 text-xs">
-              {(
-                [
-                  ['users', 'Users'],
-                  ['sessions', 'Sessions'],
-                  ['views', 'Views'],
-                  ['conversions', 'Key Events'],
-                ] as const
-              ).map(([key, label]) => (
-                <button
-                  key={key}
-                  type="button"
-                  onClick={() => setTrendMetric(key)}
-                  className={`rounded-lg px-2.5 py-1 font-medium transition ${
-                    trendMetric === key
-                      ? 'bg-[var(--accent)] text-white shadow-xs'
-                      : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                  }`}
-                >
-                  {label}
-                </button>
-              ))}
-            </div>
-          }
-        >
-          <TrendLineChart points={trendPoints} />
-        </Card>
+        <ProgressiveStage index={1}>
+          <Card
+            title="Traffic Trend"
+            description={`Daily performance in ${report.timezone} (${report.range.preset.toUpperCase()}).`}
+            actions={
+              <div className="flex flex-wrap items-center gap-1 rounded-xl bg-[var(--bg-muted)] p-1 text-xs">
+                {(
+                  [
+                    ['users', 'Users'],
+                    ['sessions', 'Sessions'],
+                    ['views', 'Views'],
+                    ['conversions', 'Key Events'],
+                  ] as const
+                ).map(([key, label]) => (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => setTrendMetric(key)}
+                    className={`rounded-lg px-2.5 py-1 font-medium transition ${
+                      trendMetric === key
+                        ? 'bg-[var(--accent)] text-white shadow-xs'
+                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            }
+          >
+            <TrendLineChart points={trendPoints} />
+          </Card>
+        </ProgressiveStage>
 
-        <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
-          <DonutChartCard
-            title="Traffic Channels"
-            centerSubtitle="Sessions"
-            slices={report.traffic.channels.map((c) => ({ label: c.channel, value: c.sessions }))}
-          />
-          <HorizontalBarList
-            title="Top Pages"
-            items={report.pages.topPages.map((p, idx) => ({
-              key: `${p.path}-${idx}`,
-              label: p.path,
-              ...(p.title ? { subLabel: p.title } : {}),
-              value: p.views,
-              rightLabel: `${p.views.toLocaleString()} views`,
-            }))}
-          />
-          <HorizontalBarList
-            title="Top Countries"
-            barColorClass="bg-emerald-500"
-            items={report.geography.countries.map((c) => ({
-              label: c.country,
-              value: c.activeUsers,
-              rightLabel: `${c.activeUsers.toLocaleString()} users`,
-            }))}
-            onSelect={onFilterCountry}
-          />
-        </div>
+        <ProgressiveStage index={2}>
+          <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+            <DonutChartCard
+              title="Traffic Channels"
+              centerSubtitle="Sessions"
+              slices={report.traffic.channels.map((c) => ({ label: c.channel, value: c.sessions }))}
+            />
+            <HorizontalBarList
+              title="Top Pages"
+              items={report.pages.topPages.map((p, idx) => ({
+                key: `${p.path}-${idx}`,
+                label: p.path,
+                ...(p.title ? { subLabel: p.title } : {}),
+                value: p.views,
+                rightLabel: `${p.views.toLocaleString()} views`,
+              }))}
+            />
+            <HorizontalBarList
+              title="Top Countries"
+              barColorClass="bg-emerald-500"
+              items={report.geography.countries.map((c) => ({
+                label: c.country,
+                value: c.activeUsers,
+                rightLabel: `${c.activeUsers.toLocaleString()} users`,
+              }))}
+              onSelect={onFilterCountry}
+            />
+          </div>
+        </ProgressiveStage>
       </div>
     );
   }

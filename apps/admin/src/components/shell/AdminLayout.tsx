@@ -1,8 +1,14 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type ComponentType, type ReactNode, type SVGProps } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { CANONICAL_IDENTITY } from '@portfolio/shared';
 import { useAuth } from '../../lib/authContext.js';
-import { prefetchRouteChunk, scheduleIdleRoutePrefetch } from '../../lib/routePrefetch.js';
+import {
+  prefetchRoute,
+  prefetchRouteChunk,
+  prefetchRouteData,
+  scheduleIdleRoutePrefetch,
+} from '../../lib/routePrefetch.js';
 import { CommandPalette } from './CommandPalette.js';
 import { ThemeToggleButton } from '../ui/Primitives.js';
 import {
@@ -39,7 +45,7 @@ interface NavGroup {
   items: NavItem[];
 }
 
-const NAV_GROUPS: NavGroup[] = [
+export const NAV_GROUPS: NavGroup[] = [
   {
     label: 'Workspace',
     items: [
@@ -77,7 +83,7 @@ const NAV_GROUPS: NavGroup[] = [
   },
 ];
 
-const MOBILE_DOCK_ITEMS: Array<{
+export const MOBILE_DOCK_ITEMS: Array<{
   to: string;
   label: string;
   icon: ComponentType<SVGProps<SVGSVGElement>>;
@@ -100,10 +106,16 @@ function getInitials(name?: string | null) {
 }
 
 export function AdminLayout({ children }: { children: ReactNode }) {
-  const { session, logout } = useAuth();
+  const queryClient = useQueryClient();
+  const { status, session, optimisticDisplayName, logout } = useAuth();
   const location = useLocation();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+
+  useEffect(() => {
+    prefetchRouteChunk(location.pathname);
+    prefetchRouteData(queryClient, location.pathname);
+  }, [location.pathname, queryClient]);
 
   useEffect(() => {
     const cancelIdle = scheduleIdleRoutePrefetch();
@@ -131,7 +143,8 @@ export function AdminLayout({ children }: { children: ReactNode }) {
     }
   }
 
-  const initials = getInitials(session?.displayName || CANONICAL_IDENTITY.name);
+  const resolvedDisplayName = session?.displayName || optimisticDisplayName || 'Chandraprakash C';
+  const initials = getInitials(resolvedDisplayName || CANONICAL_IDENTITY.name);
 
   const renderSidebarInner = (isMobile = false) => (
     <div className="flex h-full flex-col">
@@ -183,8 +196,9 @@ export function AdminLayout({ children }: { children: ReactNode }) {
                     <NavLink
                       to={item.to}
                       end={item.to === '/'}
-                      onMouseEnter={() => prefetchRouteChunk(item.to)}
-                      onFocus={() => prefetchRouteChunk(item.to)}
+                      onMouseEnter={() => prefetchRoute(queryClient, item.to)}
+                      onFocus={() => prefetchRoute(queryClient, item.to)}
+                      onTouchStart={() => prefetchRoute(queryClient, item.to)}
                       onClick={() => setDrawerOpen(false)}
                       className={({ isActive }) =>
                         `flex min-h-[34px] items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] transition-all duration-150 ${
@@ -234,10 +248,10 @@ export function AdminLayout({ children }: { children: ReactNode }) {
           </span>
           <div className="min-w-0 flex-1">
             <p className="truncate text-xs font-semibold text-[var(--text-primary)]">
-              {session?.displayName || 'Chandraprakash C'}
+              {resolvedDisplayName}
             </p>
             <p className="truncate font-mono text-[10px] font-medium text-[var(--accent)]">
-              super_admin
+              {status === 'loading' ? 'verifying session...' : 'super_admin'}
             </p>
           </div>
           <button
@@ -351,8 +365,8 @@ export function AdminLayout({ children }: { children: ReactNode }) {
               key={item.to}
               to={item.to}
               end={item.to === '/'}
-              onMouseEnter={() => prefetchRouteChunk(item.to)}
-              onTouchStart={() => prefetchRouteChunk(item.to)}
+              onMouseEnter={() => prefetchRoute(queryClient, item.to)}
+              onTouchStart={() => prefetchRoute(queryClient, item.to)}
               className={({ isActive }) =>
                 `flex flex-col items-center justify-center gap-0.5 rounded-lg py-1 text-[10px] font-medium transition ${
                   isActive

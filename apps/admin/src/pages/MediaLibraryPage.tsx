@@ -17,7 +17,7 @@ import {
   LazyImage,
   StatePanel,
 } from '../components/ui/Primitives.js';
-import { MediaLibrarySkeleton } from '../components/ui/Skeletons.js';
+import { SkeletonBlock } from '../components/ui/Skeletons.js';
 import {
   DownloadIcon,
   FileTextIcon,
@@ -189,10 +189,6 @@ export function MediaLibraryPage() {
     }
   };
 
-  if (mediaQuery.isLoading) {
-    return <MediaLibrarySkeleton />;
-  }
-
   if (mediaQuery.isError) {
     return (
       <StatePanel
@@ -208,14 +204,14 @@ export function MediaLibraryPage() {
     );
   }
 
-  const data = mediaQuery.data!;
-  const publicBase = data.publicBaseUrl?.replace(/\/+$/, '') ?? '';
+  const data = mediaQuery.data;
+  const publicBase = data?.publicBaseUrl?.replace(/\/+$/, '') ?? '';
   const hasActiveFilters = bucketScope !== 'all' || kindFilter !== '' || statusFilter !== 'ready';
   const uploadFormDirty = Boolean(prepared || altText.trim().length > 0);
 
   return (
     <div className="space-y-4">
-      {!data.storageConfigured ? (
+      {data && !data.storageConfigured ? (
         <div
           role="status"
           className="rounded-2xl border border-amber-500/35 bg-amber-500/10 p-3.5 text-xs text-amber-700 dark:text-amber-300"
@@ -228,36 +224,52 @@ export function MediaLibraryPage() {
         </div>
       ) : null}
 
-      {/* 4 Compact R2 Usage Stat Widgets */}
+      {/* 4 Compact R2 Usage Stat Widgets (Instant Static Shell) */}
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
         <div className="admin-surface rounded-2xl p-4">
           <p className="text-xs font-medium text-[var(--text-secondary)]">Public R2 Usage</p>
-          <p className="tabular-nums mt-1.5 font-mono text-lg font-bold sm:text-xl">
-            {formatBytes(data.usage.publicBytes)}
-          </p>
+          {data ? (
+            <p className="tabular-nums mt-1.5 font-mono text-lg font-bold sm:text-xl">
+              {formatBytes(data.usage.publicBytes)}
+            </p>
+          ) : (
+            <SkeletonBlock className="mt-2 h-6 w-20" />
+          )}
         </div>
         <div className="admin-surface rounded-2xl p-4">
           <p className="text-xs font-medium text-[var(--text-secondary)]">Private R2 Usage</p>
-          <p className="tabular-nums mt-1.5 font-mono text-lg font-bold sm:text-xl">
-            {formatBytes(data.usage.privateBytes)}
-          </p>
+          {data ? (
+            <p className="tabular-nums mt-1.5 font-mono text-lg font-bold sm:text-xl">
+              {formatBytes(data.usage.privateBytes)}
+            </p>
+          ) : (
+            <SkeletonBlock className="mt-2 h-6 w-20" />
+          )}
         </div>
         <div className="admin-surface rounded-2xl p-4">
           <p className="text-xs font-medium text-[var(--text-secondary)]">Tracked Assets</p>
-          <p className="tabular-nums mt-1.5 font-mono text-lg font-bold sm:text-xl">
-            {data.usage.totalAssets}
-          </p>
+          {data ? (
+            <p className="tabular-nums mt-1.5 font-mono text-lg font-bold sm:text-xl">
+              {data.usage.totalAssets}
+            </p>
+          ) : (
+            <SkeletonBlock className="mt-2 h-6 w-14" />
+          )}
         </div>
         <div className="admin-surface rounded-2xl p-4">
           <p className="text-xs font-medium text-[var(--text-secondary)]">Storage Quota</p>
-          <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5">
-            <p className="tabular-nums font-mono text-lg font-bold sm:text-xl">
-              {formatBytes(data.usage.quotaBytes)}
-            </p>
-            <Badge tone={data.storageConfigured ? 'success' : 'danger'} dot>
-              {data.storageConfigured ? 'R2 Ready' : 'R2 Disabled'}
-            </Badge>
-          </div>
+          {data ? (
+            <div className="mt-1.5 flex flex-wrap items-center justify-between gap-1.5">
+              <p className="tabular-nums font-mono text-lg font-bold sm:text-xl">
+                {formatBytes(data.usage.quotaBytes)}
+              </p>
+              <Badge tone={data.storageConfigured ? 'success' : 'danger'} dot>
+                {data.storageConfigured ? 'R2 Ready' : 'R2 Disabled'}
+              </Badge>
+            </div>
+          ) : (
+            <SkeletonBlock className="mt-2 h-6 w-24" />
+          )}
         </div>
       </div>
 
@@ -290,7 +302,23 @@ export function MediaLibraryPage() {
       />
 
       {/* Full-Width Borderless Media Cards Grid with Lazy Progressive Loading */}
-      {data.items.length === 0 ? (
+      {!data ? (
+        <div
+          className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
+          role="status"
+          aria-label="Loading media assets"
+        >
+          {Array.from({ length: 6 }).map((_, idx) => (
+            <div key={idx} className="admin-surface overflow-hidden rounded-2xl">
+              <SkeletonBlock className="aspect-[16/10] w-full rounded-none" />
+              <div className="space-y-2.5 p-4">
+                <SkeletonBlock className="h-4 w-2/3" />
+                <SkeletonBlock className="h-3 w-1/3" />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : data.items.length === 0 ? (
         <StatePanel
           kind="empty"
           title="No media assets match current filters"
@@ -303,7 +331,7 @@ export function MediaLibraryPage() {
         />
       ) : (
         <>
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+          <div className="admin-stage grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
             {data.items.map((asset) => {
               const thumbUrl =
                 asset.bucketScope === 'public' && asset.kind === 'image' && publicBase
@@ -628,7 +656,7 @@ export function MediaLibraryPage() {
                 <Button
                   size="sm"
                   variant="primary"
-                  disabled={!data.storageConfigured || uploadMutation.isPending}
+                  disabled={!data?.storageConfigured || uploadMutation.isPending}
                   onClick={() => uploadMutation.mutate(prepared)}
                 >
                   {uploadMutation.isPending ? 'Uploading...' : 'Upload to R2'}

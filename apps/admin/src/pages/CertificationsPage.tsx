@@ -12,7 +12,7 @@ import {
   LazyImage,
   StatePanel,
 } from '../components/ui/Primitives.js';
-import { CardsGridSkeleton } from '../components/ui/Skeletons.js';
+import { SkeletonBlock } from '../components/ui/Skeletons.js';
 import {
   AwardIcon,
   EditIcon,
@@ -266,10 +266,6 @@ export function CertificationsPage() {
     });
   }, [listQuery.data?.items, search, filter, visibilityFilter]);
 
-  if (listQuery.isLoading) {
-    return <CardsGridSkeleton />;
-  }
-
   if (listQuery.isError) {
     return (
       <StatePanel
@@ -307,7 +303,24 @@ export function CertificationsPage() {
         }
       />
 
-      {items.length === 0 ? (
+      {listQuery.isLoading ? (
+        <div
+          className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3"
+          role="status"
+          aria-label="Loading certifications"
+        >
+          {Array.from({ length: 6 }).map((_, idx) => (
+            <div key={idx} className="admin-surface overflow-hidden rounded-2xl">
+              <SkeletonBlock className="aspect-[16/9] w-full rounded-none" />
+              <div className="space-y-3 p-4">
+                <SkeletonBlock className="h-4 w-3/4" />
+                <SkeletonBlock className="h-3 w-1/2" />
+                <SkeletonBlock className="h-8 w-full" />
+              </div>
+            </div>
+          ))}
+        </div>
+      ) : items.length === 0 ? (
         <StatePanel
           kind="empty"
           title={
@@ -322,7 +335,7 @@ export function CertificationsPage() {
           }
         />
       ) : (
-        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
+        <div className="admin-stage grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
           {items.map((cert) => (
             <article
               key={cert.id}

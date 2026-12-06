@@ -8,7 +8,7 @@ import {
   SearchBar,
   StatePanel,
 } from '../components/ui/Primitives.js';
-import { InboxSplitSkeleton } from '../components/ui/Skeletons.js';
+import { SkeletonBlock } from '../components/ui/Skeletons.js';
 import { DownloadIcon, InboxIcon, SendIcon } from '../components/ui/Icons.js';
 import { useToast } from '../components/ui/ToastProvider.js';
 import { adminApi, type EnquiryListItem } from '../lib/apiClient.js';
@@ -128,10 +128,6 @@ export function EnquiriesPage() {
     setReplyMessage('');
     setMobileDetailOpen(true);
   };
-
-  if (listQuery.isLoading) {
-    return <InboxSplitSkeleton />;
-  }
 
   if (listQuery.isError) {
     return (
@@ -356,14 +352,31 @@ export function EnquiriesPage() {
         onChange={setSearch}
       />
 
-      {items.length === 0 ? (
+      {listQuery.isLoading ? (
+        <div
+          className="grid grid-cols-1 gap-5 lg:grid-cols-12"
+          role="status"
+          aria-label="Loading enquiries"
+        >
+          <div className="admin-surface space-y-2.5 rounded-2xl p-4 lg:col-span-5">
+            {Array.from({ length: 5 }).map((_, idx) => (
+              <SkeletonBlock key={idx} className="h-16 w-full rounded-xl" />
+            ))}
+          </div>
+          <div className="admin-surface hidden space-y-3 rounded-2xl p-6 lg:col-span-7 lg:block">
+            <SkeletonBlock className="h-5 w-48" />
+            <SkeletonBlock className="h-4 w-64" />
+            <SkeletonBlock className="h-40 w-full rounded-xl" />
+          </div>
+        </div>
+      ) : items.length === 0 ? (
         <StatePanel
           kind="empty"
           title="No contact enquiries match"
           message="Submissions from your public contact form appear here immediately, even during Resend outages."
         />
       ) : (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+        <div className="admin-stage grid grid-cols-1 gap-6 lg:grid-cols-12">
           <div className="admin-surface overflow-hidden rounded-2xl lg:col-span-5">
             <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-2.5 text-xs text-[var(--text-muted)]">
               <span className="font-medium">Inbox</span>
