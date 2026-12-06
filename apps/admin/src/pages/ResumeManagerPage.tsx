@@ -2,7 +2,14 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type ChangeEvent } from 'react';
 import { adminApi, type MediaAssetRecord } from '../lib/apiClient.js';
 import { prepareMediaForUpload } from '../lib/imageOptimizer.js';
-import { Badge, Button, Card, FormSheet, StatePanel } from '../components/ui/Primitives.js';
+import {
+  Badge,
+  Button,
+  Card,
+  FloatingAddButton,
+  FormSheet,
+  StatePanel,
+} from '../components/ui/Primitives.js';
 import { SkeletonBlock } from '../components/ui/Skeletons.js';
 import { DownloadIcon, FileTextIcon, PlusIcon, UploadIcon } from '../components/ui/Icons.js';
 import { useToast } from '../components/ui/ToastProvider.js';
@@ -128,7 +135,12 @@ export function ResumeManagerPage() {
             <Badge dot tone={storageConfigured ? 'success' : 'warning'}>
               {storageConfigured ? 'R2 Ready' : 'R2 Disabled'}
             </Badge>
-            <Button variant="primary" size="sm" onClick={() => setUploadOpen(true)}>
+            <Button
+              variant="primary"
+              size="sm"
+              className="hidden sm:inline-flex"
+              onClick={() => setUploadOpen(true)}
+            >
               <PlusIcon className="h-3.5 w-3.5" />
               <span>Upload Resume PDF</span>
             </Button>
@@ -274,6 +286,8 @@ export function ResumeManagerPage() {
           </div>
         </div>
       </FormSheet>
+
+      <FloatingAddButton onClick={() => setUploadOpen(true)} label="Upload Resume PDF" />
     </div>
   );
 }

@@ -6,6 +6,7 @@ import {
   Button,
   CompactToolbar,
   FilterDrawer,
+  FloatingAddButton,
   FormSheet,
   StatePanel,
   ToggleSwitch,
@@ -463,6 +464,8 @@ export function ExperiencePage() {
           </div>
         </form>
       </FormSheet>
+
+      <FloatingAddButton onClick={openCreateModal} label="Add Experience" />
     </div>
   );
 }

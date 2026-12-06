@@ -12,6 +12,7 @@ import {
   Button,
   CompactToolbar,
   FilterDrawer,
+  FloatingAddButton,
   FormSheet,
   LazyImage,
   SafeMarkdownPreview,
@@ -1189,6 +1190,8 @@ export function ProjectsPage() {
           </div>
         ) : null}
       </FormSheet>
+
+      <FloatingAddButton onClick={openCreateSheet} label="Add Project" />
     </div>
   );
 }

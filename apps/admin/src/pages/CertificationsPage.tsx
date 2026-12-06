@@ -7,6 +7,7 @@ import {
   Button,
   CompactToolbar,
   FilterDrawer,
+  FloatingAddButton,
   FormSheet,
   LazyImage,
   StatePanel,
@@ -661,6 +662,8 @@ export function CertificationsPage() {
           </div>
         </form>
       </FormSheet>
+
+      <FloatingAddButton onClick={openCreateModal} label="Add Credential" />
     </div>
   );
 }

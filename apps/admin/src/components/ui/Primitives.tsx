@@ -14,6 +14,7 @@ import {
   FilterIcon,
   InboxIcon,
   MoonIcon,
+  PlusIcon,
   SearchIcon,
   SunIcon,
 } from './Icons.js';
@@ -105,7 +106,7 @@ export function Card({
   className?: string;
 }) {
   return (
-    <section className={`admin-surface min-w-0 rounded-2xl p-4 sm:p-5 ${className}`}>
+    <section className={`admin-surface min-w-0 rounded-2xl p-4 sm:p-6 ${className}`}>
       {title || actions ? (
         <header className="mb-4 flex flex-wrap items-start justify-between gap-3">
           <div className="min-w-0">
@@ -276,8 +277,38 @@ export function CompactToolbar({
       ) : null}
 
       {extraActions}
-      {primaryAction}
+      {primaryAction ? (
+        <div className="hidden shrink-0 items-center sm:flex">{primaryAction}</div>
+      ) : null}
     </div>
+  );
+}
+
+/**
+ * Mobile bottom-right floating action button (+), positioned cleanly above the mobile bottom dock.
+ */
+export function FloatingAddButton({
+  onClick,
+  label,
+  disabled = false,
+  icon,
+}: {
+  onClick: () => void;
+  label: string;
+  disabled?: boolean;
+  icon?: ReactNode;
+}) {
+  return (
+    <button
+      type="button"
+      onClick={onClick}
+      disabled={disabled}
+      aria-label={label}
+      title={label}
+      className="fixed right-4 bottom-20 z-30 inline-flex h-14 w-14 items-center justify-center rounded-full bg-[var(--accent)] text-white shadow-xl shadow-blue-600/35 transition hover:bg-[var(--accent-hover)] active:scale-95 disabled:opacity-50 sm:hidden"
+    >
+      {icon ?? <PlusIcon className="h-6 w-6" />}
+    </button>
   );
 }
 

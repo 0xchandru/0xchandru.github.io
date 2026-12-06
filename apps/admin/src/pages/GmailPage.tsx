@@ -5,6 +5,7 @@ import {
   Badge,
   Button,
   Card,
+  FloatingAddButton,
   FormSheet,
   SearchBar,
   StatePanel,
@@ -278,6 +279,7 @@ export function GmailPage() {
                   <Button
                     size="sm"
                     variant="primary"
+                    className="hidden sm:inline-flex"
                     onClick={() => {
                       setReplyThreadId(undefined);
                       setComposeOpen(true);
@@ -538,6 +540,16 @@ export function GmailPage() {
           </div>
         </form>
       </FormSheet>
+
+      {connected && status.capabilities.canSend ? (
+        <FloatingAddButton
+          onClick={() => {
+            setReplyThreadId(undefined);
+            setComposeOpen(true);
+          }}
+          label="Compose Gmail"
+        />
+      ) : null}
     </div>
   );
 }

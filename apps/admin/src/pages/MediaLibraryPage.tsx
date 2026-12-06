@@ -12,6 +12,7 @@ import {
   Button,
   CompactToolbar,
   FilterDrawer,
+  FloatingAddButton,
   FormSheet,
   LazyImage,
   StatePanel,
@@ -637,6 +638,8 @@ export function MediaLibraryPage() {
           ) : null}
         </div>
       </FormSheet>
+
+      <FloatingAddButton onClick={() => setUploadOpen(true)} label="Upload Media" />
     </div>
   );
 }

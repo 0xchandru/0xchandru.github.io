@@ -10,7 +10,13 @@ import {
 } from 'react';
 import { adminApi, type SocialLinkRecord } from '../lib/apiClient.js';
 import { prepareMediaForUpload } from '../lib/imageOptimizer.js';
-import { Button, FormSheet, StatePanel, ToggleSwitch } from '../components/ui/Primitives.js';
+import {
+  Button,
+  FloatingAddButton,
+  FormSheet,
+  StatePanel,
+  ToggleSwitch,
+} from '../components/ui/Primitives.js';
 import { SocialLinksSkeleton } from '../components/ui/Skeletons.js';
 import {
   ChevronDownIcon,
@@ -411,7 +417,12 @@ export function SocialLinksPage() {
             />
             <span>Reset Defaults</span>
           </Button>
-          <Button size="sm" variant="primary" onClick={openAddCustomModal}>
+          <Button
+            size="sm"
+            variant="primary"
+            className="hidden sm:inline-flex"
+            onClick={openAddCustomModal}
+          >
             <PlusIcon className="h-3.5 w-3.5" />
             <span>Add Custom Platform</span>
           </Button>
@@ -743,6 +754,8 @@ export function SocialLinksPage() {
           </form>
         ) : null}
       </FormSheet>
+
+      <FloatingAddButton onClick={openAddCustomModal} label="Add Custom Platform" />
     </div>
   );
 }

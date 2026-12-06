@@ -4,6 +4,7 @@ import {
   Badge,
   Button,
   Card,
+  FloatingAddButton,
   FormSheet,
   SearchBar,
   StatePanel,
@@ -316,6 +317,7 @@ export function PortfolioMailPage() {
             <Button
               size="sm"
               variant="primary"
+              className="hidden sm:inline-flex"
               onClick={() => {
                 setComposeThreadId(undefined);
                 setComposeOpen(true);
@@ -610,6 +612,14 @@ export function PortfolioMailPage() {
           </div>
         </form>
       </FormSheet>
+
+      <FloatingAddButton
+        onClick={() => {
+          setComposeThreadId(undefined);
+          setComposeOpen(true);
+        }}
+        label="Compose Email"
+      />
     </div>
   );
 }
