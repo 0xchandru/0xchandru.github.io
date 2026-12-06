@@ -40,15 +40,6 @@ export function createPublicRouter(deps: {
     maxHits: 60,
   });
 
-  router.get('/profile', async (_req: Request, res: Response) => {
-    const profile = await deps.store.getPublicProfile();
-    if (!profile) {
-      throw new NotFoundError('PROFILE_NOT_FOUND', 'Public profile not found');
-    }
-    res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
-    res.status(200).json({ data: profile });
-  });
-
   router.get('/projects', async (_req: Request, res: Response) => {
     const items = await deps.store.listPublicProjects();
     res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');

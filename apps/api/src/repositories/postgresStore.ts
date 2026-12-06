@@ -4,14 +4,10 @@ import {
   SOCIAL_PROVIDER_SLOTS,
   type AdminCertificationCreate,
   type AdminCertificationUpdate,
-  type AdminEducationUpdate,
   type AdminExperienceCreate,
   type AdminExperienceUpdate,
-  type AdminProfileUpdate,
   type AdminProjectCreate,
   type AdminProjectUpdate,
-  type AdminSkillCreate,
-  type AdminSkillUpdate,
   type AdminSocialLinkCreate,
   type AdminSocialLinkUpdate,
   type AnalyticsEventRequest,
@@ -504,70 +500,6 @@ export class PostgresStore implements PortfolioStore {
       [limit],
     );
     return res.rows;
-  }
-
-  async getPublicProfile(): Promise<Record<string, unknown> | null> {
-    const profileRes = await this.pool.query(
-      `SELECT full_name AS "fullName", handle, primary_role AS "primaryRole",
-              secondary_positioning AS "secondaryPositioning", location, email,
-              tagline, alternative_tagline AS "alternativeTagline",
-              hero_summary AS "heroSummary", about_markdown AS "aboutMarkdown"
-         FROM public.profile
-        WHERE is_primary = true
-        LIMIT 1`,
-    );
-    const profile = profileRes.rows[0];
-    if (!profile) return null;
-
-    const eduRes = await this.pool.query(
-      `SELECT id, degree, institution, university, start_year AS "startYear",
-              end_year AS "endYear", cgpa, description
-         FROM public.education
-        WHERE published = true
-        ORDER BY sort_order ASC, start_year DESC`,
-    );
-
-    const groupsRes = await this.pool.query<{
-      id: string;
-      slug: string;
-      name: string;
-      description: string;
-      isSecondaryEdge: boolean;
-    }>(
-      `SELECT id, slug, name, description, is_secondary_edge AS "isSecondaryEdge"
-         FROM public.skill_groups
-        WHERE published = true
-        ORDER BY sort_order ASC`,
-    );
-
-    const skillsRes = await this.pool.query<{
-      id: string;
-      groupId: string;
-      name: string;
-      categoryKey: string;
-      iconClass: string;
-    }>(
-      `SELECT id, group_id AS "groupId", name, category_key AS "categoryKey", icon_class AS "iconClass"
-         FROM public.skills
-        WHERE published = true
-        ORDER BY sort_order ASC`,
-    );
-
-    const skillsByGroup = new Map<string, Array<Record<string, unknown>>>();
-    for (const s of skillsRes.rows) {
-      const list = skillsByGroup.get(s.groupId) ?? [];
-      list.push({ id: s.id, name: s.name, categoryKey: s.categoryKey, iconClass: s.iconClass });
-      skillsByGroup.set(s.groupId, list);
-    }
-
-    return {
-      profile,
-      education: eduRes.rows,
-      skillGroups: groupsRes.rows.map((g) => ({
-        ...g,
-        skills: skillsByGroup.get(g.id) ?? [],
-      })),
-    };
   }
 
   async listPublicProjects(): Promise<Array<Record<string, unknown>>> {
@@ -1672,196 +1604,6 @@ export class PostgresStore implements PortfolioStore {
     return (res.rowCount ?? 0) > 0;
   }
 
-  async getAdminProfileBundle(): Promise<Record<string, unknown> | null> {
-    const profileRes = await this.pool.query(
-      `SELECT id, full_name AS "fullName", handle, primary_role AS "primaryRole",
-              secondary_positioning AS "secondaryPositioning", location, email,
-              tagline, alternative_tagline AS "alternativeTagline",
-              hero_summary AS "heroSummary", about_markdown AS "aboutMarkdown",
-              version, updated_at AS "updatedAt"
-         FROM public.profile
-        WHERE is_primary = true
-        LIMIT 1`,
-    );
-    const profile = profileRes.rows[0];
-    if (!profile) return null;
-
-    const eduRes = await this.pool.query(
-      `SELECT id, degree, institution, university, start_year AS "startYear",
-              end_year AS "endYear", cgpa, description, sort_order AS "sortOrder", published
-         FROM public.education
-        ORDER BY sort_order ASC, start_year DESC`,
-    );
-
-    const groupsRes = await this.pool.query<{
-      id: string;
-      slug: string;
-      name: string;
-      description: string;
-      isSecondaryEdge: boolean;
-      sortOrder: number;
-      published: boolean;
-    }>(
-      `SELECT id, slug, name, description, is_secondary_edge AS "isSecondaryEdge",
-              sort_order AS "sortOrder", published
-         FROM public.skill_groups
-        ORDER BY sort_order ASC`,
-    );
-
-    const skillsRes = await this.pool.query<{
-      id: string;
-      groupId: string;
-      name: string;
-      categoryKey: string;
-      iconClass: string;
-      sortOrder: number;
-      published: boolean;
-    }>(
-      `SELECT id, group_id AS "groupId", name, category_key AS "categoryKey",
-              icon_class AS "iconClass", sort_order AS "sortOrder", published
-         FROM public.skills
-        ORDER BY sort_order ASC, name ASC`,
-    );
-
-    const skillsByGroup = new Map<string, Array<Record<string, unknown>>>();
-    for (const s of skillsRes.rows) {
-      const list = skillsByGroup.get(s.groupId) ?? [];
-      list.push(s);
-      skillsByGroup.set(s.groupId, list);
-    }
-
-    return {
-      profile,
-      education: eduRes.rows,
-      skillGroups: groupsRes.rows.map((g) => ({
-        ...g,
-        skills: skillsByGroup.get(g.id) ?? [],
-      })),
-    };
-  }
-
-  async updateAdminProfile(input: AdminProfileUpdate): Promise<Record<string, unknown> | null> {
-    const res = await this.pool.query(
-      `UPDATE public.profile
-          SET full_name = COALESCE($2, full_name),
-              handle = COALESCE($3, handle),
-              primary_role = COALESCE($4, primary_role),
-              secondary_positioning = COALESCE($5, secondary_positioning),
-              location = COALESCE($6, location),
-              email = COALESCE($7, email),
-              tagline = COALESCE($8, tagline),
-              alternative_tagline = COALESCE($9, alternative_tagline),
-              hero_summary = COALESCE($10, hero_summary),
-              about_markdown = COALESCE($11, about_markdown),
-              version = version + 1
-        WHERE is_primary = true AND version = $1
-        RETURNING id, full_name AS "fullName", handle, primary_role AS "primaryRole",
-                  secondary_positioning AS "secondaryPositioning", location, email,
-                  tagline, alternative_tagline AS "alternativeTagline",
-                  hero_summary AS "heroSummary", about_markdown AS "aboutMarkdown",
-                  version, updated_at AS "updatedAt"`,
-      [
-        input.version,
-        input.fullName ?? null,
-        input.handle ?? null,
-        input.primaryRole ?? null,
-        input.secondaryPositioning ?? null,
-        input.location ?? null,
-        input.email ?? null,
-        input.tagline ?? null,
-        input.alternativeTagline ?? null,
-        input.heroSummary ?? null,
-        input.aboutMarkdown ?? null,
-      ],
-    );
-    return res.rows[0] ?? null;
-  }
-
-  async updateAdminEducation(
-    id: string,
-    input: AdminEducationUpdate,
-  ): Promise<Record<string, unknown> | null> {
-    const res = await this.pool.query(
-      `UPDATE public.education
-          SET degree = COALESCE($2, degree),
-              institution = COALESCE($3, institution),
-              university = COALESCE($4, university),
-              start_year = COALESCE($5, start_year),
-              end_year = CASE WHEN $6::boolean THEN $7 ELSE end_year END,
-              cgpa = CASE WHEN $8::boolean THEN $9 ELSE cgpa END,
-              description = COALESCE($10, description),
-              published = COALESCE($11, published)
-        WHERE id = $1
-        RETURNING id, degree, institution, university, start_year AS "startYear",
-                  end_year AS "endYear", cgpa, description, sort_order AS "sortOrder", published`,
-      [
-        id,
-        input.degree ?? null,
-        input.institution ?? null,
-        input.university ?? null,
-        input.startYear ?? null,
-        input.endYear !== undefined,
-        input.endYear ?? null,
-        input.cgpa !== undefined,
-        input.cgpa ?? null,
-        input.description ?? null,
-        input.published ?? null,
-      ],
-    );
-    return res.rows[0] ?? null;
-  }
-
-  async createAdminSkill(input: AdminSkillCreate): Promise<Record<string, unknown>> {
-    const res = await this.pool.query(
-      `INSERT INTO public.skills (group_id, name, category_key, icon_class, sort_order, published)
-       VALUES ($1, $2, $3, $4, $5, $6)
-       RETURNING id, group_id AS "groupId", name, category_key AS "categoryKey",
-                 icon_class AS "iconClass", sort_order AS "sortOrder", published`,
-      [
-        input.groupId,
-        input.name,
-        input.categoryKey,
-        input.iconClass,
-        input.sortOrder,
-        input.published,
-      ],
-    );
-    return res.rows[0]!;
-  }
-
-  async updateAdminSkill(
-    id: string,
-    input: AdminSkillUpdate,
-  ): Promise<Record<string, unknown> | null> {
-    const res = await this.pool.query(
-      `UPDATE public.skills
-          SET group_id = COALESCE($2, group_id),
-              name = COALESCE($3, name),
-              category_key = COALESCE($4, category_key),
-              icon_class = COALESCE($5, icon_class),
-              sort_order = COALESCE($6, sort_order),
-              published = COALESCE($7, published)
-        WHERE id = $1
-        RETURNING id, group_id AS "groupId", name, category_key AS "categoryKey",
-                  icon_class AS "iconClass", sort_order AS "sortOrder", published`,
-      [
-        id,
-        input.groupId ?? null,
-        input.name ?? null,
-        input.categoryKey ?? null,
-        input.iconClass ?? null,
-        input.sortOrder ?? null,
-        input.published ?? null,
-      ],
-    );
-    return res.rows[0] ?? null;
-  }
-
-  async deleteAdminSkill(id: string): Promise<boolean> {
-    const res = await this.pool.query(`DELETE FROM public.skills WHERE id = $1`, [id]);
-    return (res.rowCount ?? 0) > 0;
-  }
-
   async getAdminSiteSettings(): Promise<Record<string, unknown>> {
     const res = await this.pool.query<{ key: string; value_json: Record<string, unknown> }>(
       `SELECT key, value_json
@@ -2224,7 +1966,7 @@ export class PostgresStore implements PortfolioStore {
         }>(
           `SELECT
              (SELECT count(*)::int FROM public.project_media WHERE media_asset_id = $1) AS "projectLinks",
-             (SELECT count(*)::int FROM public.profile WHERE avatar_media_id = $1) AS "profileAvatars",
+             0::int AS "profileAvatars",
              (SELECT count(*)::int FROM public.experiences WHERE logo_media_id = $1) AS "experienceLogos",
              (SELECT count(*)::int FROM public.certifications WHERE media_asset_id = $1) AS "certifications",
              (SELECT count(*)::int FROM public.resume_versions WHERE media_asset_id = $1) AS "resumeVersions"`,
@@ -2245,7 +1987,7 @@ export class PostgresStore implements PortfolioStore {
       }>(
         `SELECT
            (SELECT count(*)::int FROM public.project_media WHERE media_asset_id = $1) AS "projectLinks",
-           (SELECT count(*)::int FROM public.profile WHERE avatar_media_id = $1) AS "profileAvatars",
+           0::int AS "profileAvatars",
            (SELECT count(*)::int FROM public.experiences WHERE logo_media_id = $1) AS "experienceLogos",
            0::int AS "certifications",
            (SELECT count(*)::int FROM public.resume_versions WHERE media_asset_id = $1) AS "resumeVersions"`,
@@ -3544,21 +3286,18 @@ export class PostgresStore implements PortfolioStore {
   }
 
   async exportCmsContentBackup(): Promise<Record<string, unknown>> {
-    const [profileBundle, projects, experiences, certifications, socialLinks, siteSettings] =
-      await Promise.all([
-        this.getAdminProfileBundle(),
-        this.listAdminProjects(),
-        this.listAdminExperiences(),
-        this.listAdminCertifications(),
-        this.listAdminSocialLinks(),
-        this.getAdminSiteSettings(),
-      ]);
+    const [projects, experiences, certifications, socialLinks, siteSettings] = await Promise.all([
+      this.listAdminProjects(),
+      this.listAdminExperiences(),
+      this.listAdminCertifications(),
+      this.listAdminSocialLinks(),
+      this.getAdminSiteSettings(),
+    ]);
 
     return {
       format: 'portfolio-cms-export-v1',
       exportedAt: new Date().toISOString(),
-      note: 'Structured CMS snapshot only. Does not replace automated Supabase Postgres dumps or R2 binary object backups.',
-      profileBundle,
+      note: 'Structured CMS snapshot of dynamic portfolio records. Static about, education, and skills live in frontend code.',
       projects,
       experiences,
       certifications,

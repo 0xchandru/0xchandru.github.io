@@ -28,11 +28,8 @@ DECLARE
   v_denied BOOLEAN;
 BEGIN
   -- Allowed public reads
-  SELECT count(*) INTO v_cnt FROM public.profile;
-  IF v_cnt <> 1 THEN RAISE EXCEPTION 'anon should read profile'; END IF;
-
-  SELECT count(*) INTO v_cnt FROM public.education;
-  IF v_cnt <> 1 THEN RAISE EXCEPTION 'anon should read published education'; END IF;
+  SELECT count(*) INTO v_cnt FROM public.site_settings;
+  IF v_cnt < 1 THEN RAISE EXCEPTION 'anon should read site_settings'; END IF;
 
   SELECT count(*) INTO v_cnt FROM public.certifications;
   IF v_cnt <> 0 THEN RAISE EXCEPTION 'anon should read 0 seeded certifications initially, got %', v_cnt; END IF;

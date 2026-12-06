@@ -2,16 +2,12 @@ import { Router, type Request, type Response } from 'express';
 import {
   adminCertificationCreateSchema,
   adminCertificationUpdateSchema,
-  adminEducationUpdateSchema,
   adminExperienceCreateSchema,
   adminExperienceUpdateSchema,
-  adminProfileUpdateSchema,
   adminProjectCreateSchema,
   adminProjectReorderSchema,
   adminProjectUpdateSchema,
   adminSiteSettingsUpdateSchema,
-  adminSkillCreateSchema,
-  adminSkillUpdateSchema,
   adminSocialLinkCreateSchema,
   adminSocialLinksReorderSchema,
   adminSocialLinkUpdateSchema,
@@ -21,14 +17,10 @@ import {
   uuidSchema,
   type AdminCertificationCreate,
   type AdminCertificationUpdate,
-  type AdminEducationUpdate,
   type AdminExperienceCreate,
   type AdminExperienceUpdate,
-  type AdminProfileUpdate,
   type AdminProjectCreate,
   type AdminProjectUpdate,
-  type AdminSkillCreate,
-  type AdminSkillUpdate,
   type AdminSocialLinkCreate,
   type AdminSocialLinksReorder,
   type AdminSocialLinkUpdate,
@@ -659,166 +651,6 @@ export function createAdminRouter(deps: {
         sessionId: ctx.sessionId,
         action: 'admin.certification.deleted',
         targetType: 'certifications',
-        targetId: id,
-        result: 'success',
-        requestId: (res.locals.requestId as string) ?? null,
-      });
-      res.status(200).json({ data: { deleted: true } });
-    },
-  );
-
-  // Profile, Education & Skills CMS
-  router.get('/profile', async (_req: Request, res: Response) => {
-    const bundle = await deps.store.getAdminProfileBundle();
-    if (!bundle) {
-      throw new NotFoundError('PROFILE_NOT_FOUND', 'Primary profile record not found');
-    }
-    res.status(200).json({ data: bundle });
-  });
-
-  router.patch(
-    '/profile',
-    validateBody(adminProfileUpdateSchema),
-    async (_req: Request, res: Response) => {
-      const ctx = res.locals.adminContext as AuthenticatedAdminContext;
-      const body = res.locals.validatedBody as AdminProfileUpdate;
-      const profile = await deps.store.updateAdminProfile(body);
-      if (!profile) {
-        throw new ConflictError('VERSION_CONFLICT', 'Profile version conflict');
-      }
-      await deps.store.enqueueOutboxEvent({
-        eventType: 'cms.revalidated',
-        aggregateType: 'profile',
-        aggregateId: String(profile.id),
-        idempotencyKey: `cms.revalidated:profile:${profile.version}`,
-        payload: { scope: 'profile' },
-      });
-      await deps.store.appendAuditLog({
-        actorAdminId: ctx.adminId,
-        sessionId: ctx.sessionId,
-        action: 'admin.profile.updated',
-        targetType: 'profile',
-        targetId: String(profile.id),
-        result: 'success',
-        requestId: (res.locals.requestId as string) ?? null,
-      });
-      res.status(200).json({ data: { profile } });
-    },
-  );
-
-  router.patch(
-    '/education/:id',
-    validateParams(z.object({ id: uuidSchema })),
-    validateBody(adminEducationUpdateSchema),
-    async (_req: Request, res: Response) => {
-      const ctx = res.locals.adminContext as AuthenticatedAdminContext;
-      const { id } = res.locals.validatedParams as { id: string };
-      const body = res.locals.validatedBody as AdminEducationUpdate;
-      const education = await deps.store.updateAdminEducation(id, body);
-      if (!education) {
-        throw new NotFoundError('EDUCATION_NOT_FOUND', 'Education record not found');
-      }
-      await deps.store.enqueueOutboxEvent({
-        eventType: 'cms.revalidated',
-        aggregateType: 'education',
-        aggregateId: id,
-        idempotencyKey: `cms.revalidated:edu:${id}:${Date.now()}`,
-        payload: { scope: 'profile' },
-      });
-      await deps.store.appendAuditLog({
-        actorAdminId: ctx.adminId,
-        sessionId: ctx.sessionId,
-        action: 'admin.education.updated',
-        targetType: 'education',
-        targetId: id,
-        result: 'success',
-        requestId: (res.locals.requestId as string) ?? null,
-      });
-      res.status(200).json({ data: { education } });
-    },
-  );
-
-  router.post(
-    '/skills',
-    validateBody(adminSkillCreateSchema),
-    async (_req: Request, res: Response) => {
-      const ctx = res.locals.adminContext as AuthenticatedAdminContext;
-      const body = res.locals.validatedBody as AdminSkillCreate;
-      const skill = await deps.store.createAdminSkill(body);
-      await deps.store.enqueueOutboxEvent({
-        eventType: 'cms.revalidated',
-        aggregateType: 'skills',
-        aggregateId: String(skill.id),
-        idempotencyKey: `cms.revalidated:skill:${skill.id}:${Date.now()}`,
-        payload: { scope: 'profile' },
-      });
-      await deps.store.appendAuditLog({
-        actorAdminId: ctx.adminId,
-        sessionId: ctx.sessionId,
-        action: 'admin.skill.created',
-        targetType: 'skills',
-        targetId: String(skill.id),
-        result: 'success',
-        requestId: (res.locals.requestId as string) ?? null,
-      });
-      res.status(201).json({ data: { skill } });
-    },
-  );
-
-  router.patch(
-    '/skills/:id',
-    validateParams(z.object({ id: uuidSchema })),
-    validateBody(adminSkillUpdateSchema),
-    async (_req: Request, res: Response) => {
-      const ctx = res.locals.adminContext as AuthenticatedAdminContext;
-      const { id } = res.locals.validatedParams as { id: string };
-      const body = res.locals.validatedBody as AdminSkillUpdate;
-      const skill = await deps.store.updateAdminSkill(id, body);
-      if (!skill) {
-        throw new NotFoundError('SKILL_NOT_FOUND', 'Skill not found');
-      }
-      await deps.store.enqueueOutboxEvent({
-        eventType: 'cms.revalidated',
-        aggregateType: 'skills',
-        aggregateId: id,
-        idempotencyKey: `cms.revalidated:skill:${id}:${Date.now()}`,
-        payload: { scope: 'profile' },
-      });
-      await deps.store.appendAuditLog({
-        actorAdminId: ctx.adminId,
-        sessionId: ctx.sessionId,
-        action: 'admin.skill.updated',
-        targetType: 'skills',
-        targetId: id,
-        result: 'success',
-        requestId: (res.locals.requestId as string) ?? null,
-      });
-      res.status(200).json({ data: { skill } });
-    },
-  );
-
-  router.delete(
-    '/skills/:id',
-    validateParams(z.object({ id: uuidSchema })),
-    async (_req: Request, res: Response) => {
-      const ctx = res.locals.adminContext as AuthenticatedAdminContext;
-      const { id } = res.locals.validatedParams as { id: string };
-      const deleted = await deps.store.deleteAdminSkill(id);
-      if (!deleted) {
-        throw new NotFoundError('SKILL_NOT_FOUND', 'Skill not found');
-      }
-      await deps.store.enqueueOutboxEvent({
-        eventType: 'cms.revalidated',
-        aggregateType: 'skills',
-        aggregateId: id,
-        idempotencyKey: `cms.revalidated:skill:del:${id}:${Date.now()}`,
-        payload: { scope: 'profile' },
-      });
-      await deps.store.appendAuditLog({
-        actorAdminId: ctx.adminId,
-        sessionId: ctx.sessionId,
-        action: 'admin.skill.deleted',
-        targetType: 'skills',
         targetId: id,
         result: 'success',
         requestId: (res.locals.requestId as string) ?? null,

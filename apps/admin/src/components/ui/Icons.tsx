@@ -443,7 +443,7 @@ export function SocialBrandBadge({
   if (cleanIcon && failedSrc !== cleanIcon) {
     return (
       <span
-        className={`inline-flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl shadow-sm ${cfg.bg}`}
+        className={`inline-flex h-11 w-11 shrink-0 items-center justify-center overflow-hidden rounded-full ring-1 ring-white/15 shadow-sm transition-transform duration-150 ${cfg.bg}`}
         aria-hidden="true"
       >
         <img
@@ -452,7 +452,11 @@ export function SocialBrandBadge({
           loading="lazy"
           decoding="async"
           onError={() => setFailedSrc(cleanIcon)}
-          className={`h-5 w-5 object-contain ${isMonochromeSvg ? 'brightness-0 invert' : ''}`}
+          className={
+            isMonochromeSvg
+              ? 'h-6 w-6 object-contain brightness-0 invert'
+              : 'h-full w-full object-cover'
+          }
         />
       </span>
     );
@@ -460,7 +464,7 @@ export function SocialBrandBadge({
 
   return (
     <span
-      className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-xs font-bold tracking-tight shadow-sm ${cfg.bg}`}
+      className={`inline-flex h-11 w-11 shrink-0 items-center justify-center rounded-full text-xs font-bold tracking-tight ring-1 ring-white/15 shadow-sm ${cfg.bg}`}
       aria-hidden="true"
     >
       {cfg.label}

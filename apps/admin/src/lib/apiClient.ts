@@ -1,17 +1,13 @@
 import type {
   AdminCertificationCreate,
   AdminCertificationUpdate,
-  AdminEducationUpdate,
   AdminEnquiryReplyRequest,
   AdminEnquiryUpdateRequest,
   AdminExperienceCreate,
   AdminExperienceUpdate,
   AdminMailSendRequest,
-  AdminProfileUpdate,
   AdminProjectCreate,
   AdminProjectUpdate,
-  AdminSkillCreate,
-  AdminSkillUpdate,
   AdminSocialLinkCreate,
   AdminSocialLinksReorder,
   AdminSocialLinkUpdate,
@@ -254,54 +250,6 @@ export interface CertificationRecord {
   version: number;
   createdAt: string;
   updatedAt: string;
-}
-
-export interface ProfileBundleResponse {
-  profile: {
-    id: string;
-    fullName: string;
-    handle: string;
-    primaryRole: string;
-    secondaryPositioning: string;
-    location: string;
-    email: string;
-    tagline: string;
-    alternativeTagline: string;
-    heroSummary: string;
-    aboutMarkdown: string;
-    version: number;
-    updatedAt: string;
-  };
-  education: Array<{
-    id: string;
-    degree: string;
-    institution: string;
-    university: string;
-    startYear: number;
-    endYear: number | null;
-    cgpa: string | null;
-    description: string;
-    sortOrder: number;
-    published: boolean;
-  }>;
-  skillGroups: Array<{
-    id: string;
-    slug: string;
-    name: string;
-    description: string;
-    isSecondaryEdge: boolean;
-    sortOrder: number;
-    published: boolean;
-    skills: Array<{
-      id: string;
-      groupId: string;
-      name: string;
-      categoryKey: 'languages' | 'frontend' | 'backend' | 'databases' | 'tools';
-      iconClass: string;
-      sortOrder: number;
-      published: boolean;
-    }>;
-  }>;
 }
 
 export interface SocialLinkRecord {
@@ -601,40 +549,6 @@ export const adminApi = {
     }),
   deleteCertification: (id: string) =>
     apiRequest<{ deleted: boolean }>(`/v1/admin/certifications/${id}`, { method: 'DELETE' }),
-
-  // Profile, Education & Skills
-  getProfileBundle: () => apiRequest<ProfileBundleResponse>('/v1/admin/profile'),
-  updateProfile: (payload: AdminProfileUpdate) =>
-    apiRequest<{ profile: ProfileBundleResponse['profile'] }>('/v1/admin/profile', {
-      method: 'PATCH',
-      body: JSON.stringify(payload),
-    }),
-  updateEducation: (id: string, payload: AdminEducationUpdate) =>
-    apiRequest<{ education: ProfileBundleResponse['education'][number] }>(
-      `/v1/admin/education/${id}`,
-      {
-        method: 'PATCH',
-        body: JSON.stringify(payload),
-      },
-    ),
-  createSkill: (payload: AdminSkillCreate) =>
-    apiRequest<{ skill: ProfileBundleResponse['skillGroups'][number]['skills'][number] }>(
-      '/v1/admin/skills',
-      {
-        method: 'POST',
-        body: JSON.stringify(payload),
-      },
-    ),
-  updateSkill: (id: string, payload: AdminSkillUpdate) =>
-    apiRequest<{ skill: ProfileBundleResponse['skillGroups'][number]['skills'][number] }>(
-      `/v1/admin/skills/${id}`,
-      {
-        method: 'PATCH',
-        body: JSON.stringify(payload),
-      },
-    ),
-  deleteSkill: (id: string) =>
-    apiRequest<{ deleted: boolean }>(`/v1/admin/skills/${id}`, { method: 'DELETE' }),
 
   // Social Links & Site Settings
   listSocialLinks: () => apiRequest<{ items: SocialLinkRecord[] }>('/v1/admin/social-links'),

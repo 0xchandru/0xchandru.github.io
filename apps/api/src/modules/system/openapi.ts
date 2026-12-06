@@ -13,7 +13,6 @@ import {
   contactSubmissionRequestSchema,
   contactSubmissionResponseSchema,
   healthResponseSchema,
-  publicProfileResponseSchema,
   publicProjectsResponseSchema,
   publicSiteSettingsResponseSchema,
 } from '@portfolio/shared';
@@ -40,17 +39,6 @@ export function buildOpenApiDocument() {
             '200': {
               description: 'Healthy',
               content: { 'application/json': { schema: schemaRef(healthResponseSchema) } },
-            },
-          },
-        },
-      },
-      '/public/profile': {
-        get: {
-          summary: 'Canonical public profile, education, and skills',
-          responses: {
-            '200': {
-              description: 'Profile payload',
-              content: { 'application/json': { schema: schemaRef(publicProfileResponseSchema) } },
             },
           },
         },

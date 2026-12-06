@@ -2,14 +2,10 @@ import type { GmailParsedMessage } from '../integrations/gmailProvider.js';
 import type {
   AdminCertificationCreate,
   AdminCertificationUpdate,
-  AdminEducationUpdate,
   AdminExperienceCreate,
   AdminExperienceUpdate,
-  AdminProfileUpdate,
   AdminProjectCreate,
   AdminProjectUpdate,
-  AdminSkillCreate,
-  AdminSkillUpdate,
   AdminSocialLinkCreate,
   AdminSocialLinkUpdate,
   AnalyticsEventRequest,
@@ -158,7 +154,6 @@ export interface PortfolioStore {
   listAuditLogs(limit: number): Promise<Array<Record<string, unknown>>>;
 
   // Public Reads & Submissions
-  getPublicProfile(): Promise<Record<string, unknown> | null>;
   listPublicProjects(): Promise<Array<Record<string, unknown>>>;
   getPublicProjectBySlug(slug: string): Promise<Record<string, unknown> | null>;
   listPublicExperiences(): Promise<Array<Record<string, unknown>>>;
@@ -205,16 +200,6 @@ export interface PortfolioStore {
     input: AdminCertificationUpdate,
   ): Promise<Record<string, unknown> | null>;
   deleteAdminCertification(id: string): Promise<boolean>;
-
-  getAdminProfileBundle(): Promise<Record<string, unknown> | null>;
-  updateAdminProfile(input: AdminProfileUpdate): Promise<Record<string, unknown> | null>;
-  updateAdminEducation(
-    id: string,
-    input: AdminEducationUpdate,
-  ): Promise<Record<string, unknown> | null>;
-  createAdminSkill(input: AdminSkillCreate): Promise<Record<string, unknown>>;
-  updateAdminSkill(id: string, input: AdminSkillUpdate): Promise<Record<string, unknown> | null>;
-  deleteAdminSkill(id: string): Promise<boolean>;
 
   listAdminSocialLinks(): Promise<Array<Record<string, unknown>>>;
   createAdminSocialLink(input: AdminSocialLinkCreate): Promise<Record<string, unknown>>;

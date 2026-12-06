@@ -519,7 +519,7 @@ describe('API Phase 3 Security, Auth/OTP, CMS, Outbox & Webhook Integration', ()
     for (const path of [
       '/v1/admin/experiences',
       '/v1/admin/certifications',
-      '/v1/admin/profile',
+      '/v1/admin/social-links',
       '/v1/admin/settings',
     ]) {
       const res = await request(app).get(path);
