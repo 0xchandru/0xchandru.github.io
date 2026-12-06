@@ -25,7 +25,7 @@ const envSchema = z.object({
   RESEND_FROM_EMAIL: z.string().default('Chandraprakash C <noreply@chandraprakash.me>'),
   RESEND_REPLY_TO: z.string().default('chandraprakash.codes@gmail.com'),
   RESEND_WEBHOOK_SECRET: z.string().optional().default(''),
-  RESEND_INBOUND_ENABLED: z.string().optional().default('false'),
+  RESEND_INBOUND_ENABLED: z.enum(['true', 'false']).optional(),
 
   REVALIDATE_ENDPOINT: z.string().default('http://localhost:3000/api/revalidate'),
   REVALIDATE_HMAC_SECRET: z.string().optional().default(''),
@@ -48,16 +48,15 @@ const envSchema = z.object({
   SESSION_ABSOLUTE_HOURS: z.coerce.number().int().min(1).max(72).default(12),
   REAUTH_FRESH_MINUTES: z.coerce.number().int().min(1).max(60).default(15),
 
-  // Enable only on single-container free PaaS hosts (e.g. Render Free) without a dedicated worker service.
-  OUTBOX_INLINE_POLLER: z.enum(['true', 'false']).default('false'),
-  // Allow SameSite=None cookies strictly for allowlisted HTTPS origins when Admin and API sit on separate PaaS domains before custom CNAME.
-  CORS_CROSS_SITE_COOKIE: z.enum(['true', 'false']).default('false'),
+  // Runtime booleans are controlled dynamically in Admin -> Site Controls (optional env override kept for test suites).
+  OUTBOX_INLINE_POLLER: z.enum(['true', 'false']).optional(),
+  CORS_CROSS_SITE_COOKIE: z.enum(['true', 'false']).optional(),
 
   // Phase 9: Optional Gmail OAuth Connector (strictly separated from Resend Portfolio Mail)
   OAUTH_TOKEN_ENCRYPTION_KEY: z
     .string()
     .default('dev-only-oauth-encryption-key-replace-in-prod-32b'),
-  GMAIL_INTEGRATION_ENABLED: z.enum(['true', 'false']).default('false'),
+  GMAIL_INTEGRATION_ENABLED: z.enum(['true', 'false']).optional(),
   GOOGLE_CLIENT_ID: z.string().optional().default(''),
   GOOGLE_CLIENT_SECRET: z.string().optional().default(''),
   GOOGLE_REDIRECT_URI: z.string().optional().default(''),
@@ -87,7 +86,7 @@ export function loadEnv(raw: NodeJS.ProcessEnv = process.env): ApiEnv {
       throw new Error('SUPABASE_AUTH_ADMIN_USER_ID is required in production');
     }
     if (
-      parsed.GMAIL_INTEGRATION_ENABLED === 'true' &&
+      (parsed.GMAIL_INTEGRATION_ENABLED === 'true' || Boolean(parsed.GOOGLE_CLIENT_ID)) &&
       (parsed.OAUTH_TOKEN_ENCRYPTION_KEY.startsWith('dev-only-') ||
         parsed.OAUTH_TOKEN_ENCRYPTION_KEY.length < 32)
     ) {

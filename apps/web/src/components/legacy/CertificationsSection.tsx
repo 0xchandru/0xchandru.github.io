@@ -13,6 +13,10 @@ const CLASSIFICATION_LABEL: Record<PublicCertification['classification'], string
 };
 
 export function CertificationsSection({ certifications }: CertificationsSectionProps) {
+  if (certifications.length === 0) {
+    return null;
+  }
+
   return (
     <section className="certifications-section" id="certifications">
       <h2 className="section-title">
@@ -22,7 +26,29 @@ export function CertificationsSection({ certifications }: CertificationsSectionP
       <div className="cert-grid">
         {certifications.map((cert) => (
           <div className="cert-item" key={cert.id}>
-            <div className="cert-info" style={{ justifyContent: 'flex-start', padding: '26px' }}>
+            {cert.imageUrl ? (
+              <div className="cert-img-wrapper">
+                <img src={cert.imageUrl} alt={cert.title} loading="lazy" />
+                {cert.credentialUrl ? (
+                  <div className="cert-overlay">
+                    <a
+                      href={cert.credentialUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="cert-overlay-link"
+                    >
+                      <span>View Credential</span>
+                      <i className="fa-solid fa-arrow-up-right-from-square" aria-hidden="true" />
+                    </a>
+                  </div>
+                ) : null}
+              </div>
+            ) : null}
+
+            <div
+              className="cert-info"
+              style={cert.imageUrl ? undefined : { justifyContent: 'flex-start', padding: '26px' }}
+            >
               <span className="cert-classification-pill">
                 {CLASSIFICATION_LABEL[cert.classification]}
               </span>
@@ -30,8 +56,8 @@ export function CertificationsSection({ certifications }: CertificationsSectionP
               <p style={{ color: '#c084fc', fontWeight: 600, marginBottom: '10px', opacity: 1 }}>
                 {cert.issuer}
               </p>
-              <p>{cert.description}</p>
-              {cert.credentialUrl ? (
+              {cert.description ? <p>{cert.description}</p> : null}
+              {!cert.imageUrl && cert.credentialUrl ? (
                 <div style={{ marginTop: '18px' }}>
                   <a
                     href={cert.credentialUrl}
@@ -40,7 +66,7 @@ export function CertificationsSection({ certifications }: CertificationsSectionP
                     className="project-btn primary-btn"
                     style={{ display: 'inline-flex', width: 'auto', padding: '8px 18px' }}
                   >
-                    <span>View Profile</span>
+                    <span>View Credential</span>
                     <i className="fa-solid fa-arrow-up-right-from-square" aria-hidden="true" />
                   </a>
                 </div>

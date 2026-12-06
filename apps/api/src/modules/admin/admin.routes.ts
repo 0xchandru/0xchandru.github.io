@@ -42,6 +42,7 @@ import { validateBody, validateParams, validateQuery } from '../../middleware/va
 import { ConflictError, NotFoundError } from '../../observability/errors.js';
 import type { PortfolioStore } from '../../repositories/portfolioStore.js';
 import type { ApiEnv } from '../../config/env.js';
+import type { RuntimeFlagController } from '../../config/runtimeFlags.js';
 import type { EmailProvider } from '../../integrations/emailProvider.js';
 import type { GmailProvider } from '../../integrations/gmailProvider.js';
 import type { IdentityProvider } from '../../integrations/identityProvider.js';
@@ -61,6 +62,7 @@ export function createAdminRouter(deps: {
   identityProvider: IdentityProvider;
   turnstile: TurnstileVerifier;
   authMiddleware: ReturnType<typeof createAuthMiddleware>;
+  runtimeFlags?: RuntimeFlagController | undefined;
 }) {
   const router = Router();
 
@@ -386,6 +388,7 @@ export function createAdminRouter(deps: {
       store: deps.store,
       emailProvider: deps.emailProvider,
       storage: deps.storage,
+      runtimeFlags: deps.runtimeFlags,
     }),
   );
 
@@ -399,6 +402,7 @@ export function createAdminRouter(deps: {
       identityProvider: deps.identityProvider,
       turnstile: deps.turnstile,
       authMiddleware: deps.authMiddleware,
+      runtimeFlags: deps.runtimeFlags,
     }),
   );
 
@@ -821,7 +825,24 @@ export function createAdminRouter(deps: {
 
   router.get('/settings', async (_req: Request, res: Response) => {
     const settings = await deps.store.getAdminSiteSettings();
-    res.status(200).json({ data: settings });
+    const live = deps.runtimeFlags?.get();
+    res.status(200).json({
+      data: live
+        ? {
+            ...settings,
+            runtimeControls: {
+              resendInboundEnabled: live.resendInboundEnabled,
+              gmailIntegrationEnabled: live.gmailIntegrationEnabled,
+              crossSiteCookieMode: live.crossSiteCookieMode,
+              inlineOutboxPoller: live.inlineOutboxPoller,
+            },
+            analyticsConfig: {
+              enabled: live.analyticsEnabled,
+              respectDnt: live.respectDnt,
+            },
+          }
+        : settings,
+    });
   });
 
   router.patch(
@@ -833,8 +854,29 @@ export function createAdminRouter(deps: {
         availability?: { enabled: boolean; label: string };
         emailAck?: { enabled: boolean };
         announcement?: { enabled: boolean; text: string; href: string };
+        runtimeControls?: {
+          resendInboundEnabled: boolean;
+          gmailIntegrationEnabled: boolean;
+          crossSiteCookieMode: boolean;
+          inlineOutboxPoller: boolean;
+        };
+        analyticsConfig?: {
+          enabled: boolean;
+          respectDnt: boolean;
+        };
       };
       const updated = await deps.store.updateAdminSiteSettings(body);
+      if (deps.runtimeFlags) {
+        deps.runtimeFlags.update({
+          ...(body.runtimeControls ?? {}),
+          ...(body.analyticsConfig
+            ? {
+                analyticsEnabled: body.analyticsConfig.enabled,
+                respectDnt: body.analyticsConfig.respectDnt,
+              }
+            : {}),
+        });
+      }
       await deps.store.enqueueOutboxEvent({
         eventType: 'site_settings.updated',
         aggregateType: 'site_settings',

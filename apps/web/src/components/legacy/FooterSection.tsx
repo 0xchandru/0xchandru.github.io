@@ -8,10 +8,16 @@ import type { PublicSocialLink } from '@/lib/public-data';
 interface FooterSectionProps {
   tagline: string;
   hasExperience: boolean;
+  hasCertifications?: boolean;
   socialLinks: PublicSocialLink[];
 }
 
-export function FooterSection({ tagline, hasExperience, socialLinks }: FooterSectionProps) {
+export function FooterSection({
+  tagline,
+  hasExperience,
+  hasCertifications = true,
+  socialLinks,
+}: FooterSectionProps) {
   const [bounce, setBounce] = useState(false);
 
   useEffect(() => {
@@ -52,9 +58,11 @@ export function FooterSection({ tagline, hasExperience, socialLinks }: FooterSec
           <li>
             <a href="#skills">Skills</a>
           </li>
-          <li>
-            <a href="#certifications">Certifications</a>
-          </li>
+          {hasCertifications ? (
+            <li>
+              <a href="#certifications">Certifications</a>
+            </li>
+          ) : null}
           <li>
             <a href="#profiles">Profiles</a>
           </li>

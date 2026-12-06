@@ -10,7 +10,8 @@ VALUES
   ('announcement', '{"enabled": false, "text": "", "href": ""}'::jsonb),
   ('resume', '{"activeVersionId": null, "updatedLabel": null}'::jsonb),
   ('seo_defaults', '{"siteUrl": "https://chandraprakash.me", "titleSuffix": "Chandraprakash C (0xchandru)"}'::jsonb),
-  ('analytics_config', '{"enabled": true, "respectDnt": true}'::jsonb)
+  ('analytics_config', '{"enabled": true, "respectDnt": true}'::jsonb),
+  ('runtime_controls', '{"resendInboundEnabled": false, "gmailIntegrationEnabled": false, "crossSiteCookieMode": false, "inlineOutboxPoller": false}'::jsonb)
 ON CONFLICT (key) DO NOTHING;
 
 INSERT INTO public.integration_connections (provider, status, metadata_json)

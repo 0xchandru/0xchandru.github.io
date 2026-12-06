@@ -1,4 +1,5 @@
 import type { ApiEnv } from '../config/env.js';
+import type { RuntimeFlagController } from '../config/runtimeFlags.js';
 import { sanitizeEmailHtml } from './emailProvider.js';
 
 export const GMAIL_SCOPES = {
@@ -128,14 +129,19 @@ function stripHeaderLineBreaks(value: string): string {
 
 export class GoogleGmailProvider implements GmailProvider {
   private readonly env: ApiEnv;
+  private readonly runtimeFlags?: RuntimeFlagController | undefined;
 
-  constructor(env: ApiEnv) {
+  constructor(env: ApiEnv, runtimeFlags?: RuntimeFlagController) {
     this.env = env;
+    this.runtimeFlags = runtimeFlags;
   }
 
   isOAuthConfigured(): boolean {
+    const enabled = this.runtimeFlags
+      ? this.runtimeFlags.get().gmailIntegrationEnabled
+      : this.env.GMAIL_INTEGRATION_ENABLED === 'true';
     return (
-      this.env.GMAIL_INTEGRATION_ENABLED === 'true' &&
+      enabled &&
       Boolean(
         this.env.GOOGLE_CLIENT_ID &&
         this.env.GOOGLE_CLIENT_SECRET &&

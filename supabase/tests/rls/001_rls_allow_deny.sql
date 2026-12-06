@@ -35,7 +35,7 @@ BEGIN
   IF v_cnt <> 1 THEN RAISE EXCEPTION 'anon should read published education'; END IF;
 
   SELECT count(*) INTO v_cnt FROM public.certifications;
-  IF v_cnt <> 4 THEN RAISE EXCEPTION 'anon should read 4 certifications'; END IF;
+  IF v_cnt <> 0 THEN RAISE EXCEPTION 'anon should read 0 seeded certifications initially, got %', v_cnt; END IF;
 
   SELECT count(*) INTO v_cnt FROM public.social_links;
   IF v_cnt <> 2 THEN RAISE EXCEPTION 'anon should only see 2 enabled social_links, saw %', v_cnt; END IF;

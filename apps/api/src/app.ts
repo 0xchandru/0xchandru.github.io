@@ -6,6 +6,7 @@ import helmet from 'helmet';
 import { pinoHttp } from 'pino-http';
 import { healthResponseSchema } from '@portfolio/shared';
 import { loadEnv, type ApiEnv } from './config/env.js';
+import { RuntimeFlagController } from './config/runtimeFlags.js';
 import { ResendEmailProvider, type EmailProvider } from './integrations/emailProvider.js';
 import { GoogleGmailProvider, type GmailProvider } from './integrations/gmailProvider.js';
 import {
@@ -30,6 +31,7 @@ import { PostgresStore } from './repositories/postgresStore.js';
 export interface AppDeps {
   env?: ApiEnv;
   store?: PortfolioStore;
+  runtimeFlags?: RuntimeFlagController;
   identityProvider?: IdentityProvider;
   emailProvider?: EmailProvider;
   gmailProvider?: GmailProvider;
@@ -39,6 +41,7 @@ export interface AppDeps {
 
 export function createApp(deps: AppDeps = {}) {
   const env = deps.env ?? loadEnv();
+  const runtimeFlags = deps.runtimeFlags ?? new RuntimeFlagController(env);
   const logger = createLogger(env.NODE_ENV === 'test' ? 'silent' : env.LOG_LEVEL);
 
   const store: PortfolioStore =
@@ -51,7 +54,7 @@ export function createApp(deps: AppDeps = {}) {
 
   const identityProvider = deps.identityProvider ?? new SupabaseIdentityProvider(env);
   const emailProvider = deps.emailProvider ?? new ResendEmailProvider(env);
-  const gmailProvider = deps.gmailProvider ?? new GoogleGmailProvider(env);
+  const gmailProvider = deps.gmailProvider ?? new GoogleGmailProvider(env, runtimeFlags);
   const storage = deps.storage ?? new CloudflareR2StorageProvider(env);
   const turnstile = deps.turnstile ?? new CloudflareTurnstileVerifier(env);
 
@@ -62,6 +65,7 @@ export function createApp(deps: AppDeps = {}) {
   app.use((req, res, next) => {
     const requestId = req.header('x-request-id') || crypto.randomUUID();
     res.locals.requestId = requestId;
+    res.locals.runtimeFlags = runtimeFlags;
     res.setHeader('x-request-id', requestId);
     next();
   });
@@ -179,6 +183,7 @@ export function createApp(deps: AppDeps = {}) {
       env,
       store,
       turnstile,
+      runtimeFlags,
     }),
   );
 
@@ -193,6 +198,7 @@ export function createApp(deps: AppDeps = {}) {
       identityProvider,
       turnstile,
       authMiddleware,
+      runtimeFlags,
     }),
   );
 

@@ -50,15 +50,9 @@ export function CommandPalette({ open, onClose }: { open: boolean; onClose: () =
       },
       {
         id: 'certs',
-        label: 'Manage Certifications & Learning Paths',
+        label: 'Manage Certifications & Images',
         hint: '/certifications',
         action: () => navigate('/certifications'),
-      },
-      {
-        id: 'profile',
-        label: 'Edit Profile, Education & Skills',
-        hint: '/profile',
-        action: () => navigate('/profile'),
       },
       {
         id: 'socials',

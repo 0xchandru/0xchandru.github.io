@@ -114,6 +114,7 @@ export const publicCertificationItemSchema = z.object({
   expiryDate: z.string().nullable(),
   credentialId: z.string().nullable(),
   credentialUrl: z.string().nullable(),
+  imageUrl: z.string().nullable().default(null),
   description: z.string(),
 });
 

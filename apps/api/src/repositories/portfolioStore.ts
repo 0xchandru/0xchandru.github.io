@@ -222,6 +222,15 @@ export interface PortfolioStore {
     availability?: { enabled: boolean; label: string } | undefined;
     emailAck?: { enabled: boolean } | undefined;
     announcement?: { enabled: boolean; text: string; href: string } | undefined;
+    runtimeControls?:
+      | {
+          resendInboundEnabled: boolean;
+          gmailIntegrationEnabled: boolean;
+          crossSiteCookieMode: boolean;
+          inlineOutboxPoller: boolean;
+        }
+      | undefined;
+    analyticsConfig?: { enabled: boolean; respectDnt: boolean } | undefined;
   }): Promise<Record<string, unknown>>;
 
   // Phase 6: R2 Media Library & Resume Versioning

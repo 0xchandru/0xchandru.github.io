@@ -8,6 +8,7 @@ import {
 } from '@portfolio/shared';
 import { z } from 'zod';
 import type { ApiEnv } from '../../config/env.js';
+import type { RuntimeFlagController } from '../../config/runtimeFlags.js';
 import type { TurnstileVerifier } from '../../integrations/turnstile.js';
 import { createRateLimiter } from '../../middleware/rateLimit.js';
 import { validateBody, validateParams } from '../../middleware/validate.js';
@@ -19,6 +20,7 @@ export function createPublicRouter(deps: {
   env: ApiEnv;
   store: PortfolioStore;
   turnstile: TurnstileVerifier;
+  runtimeFlags?: RuntimeFlagController | undefined;
 }) {
   const router = Router();
 
@@ -132,7 +134,8 @@ export function createPublicRouter(deps: {
     validateBody(analyticsEventRequestSchema),
     async (_req: Request, res: Response) => {
       const body = res.locals.validatedBody as AnalyticsEventRequest;
-      if (body.consentState !== 'opted_out') {
+      const analyticsEnabled = deps.runtimeFlags ? deps.runtimeFlags.get().analyticsEnabled : true;
+      if (analyticsEnabled && body.consentState !== 'opted_out') {
         await deps.store.recordAnalyticsEvent(body);
       }
       res.status(202).json({ data: { accepted: true } });

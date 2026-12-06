@@ -24,17 +24,22 @@ export function SiteControlsPage() {
         availability: next.availability,
         emailAck: next.emailAck,
         announcement: next.announcement,
+        ...(next.runtimeControls ? { runtimeControls: next.runtimeControls } : {}),
+        ...(next.analyticsConfig ? { analyticsConfig: next.analyticsConfig } : {}),
       }),
     onSuccess: async (updated) => {
       setForm(updated);
       await Promise.all([
         qc.invalidateQueries({ queryKey: ['admin', 'settings'] }),
         qc.invalidateQueries({ queryKey: ['admin', 'overview'] }),
+        qc.invalidateQueries({ queryKey: ['admin', 'operations'] }),
+        qc.invalidateQueries({ queryKey: ['admin', 'mail'] }),
+        qc.invalidateQueries({ queryKey: ['admin', 'gmail'] }),
       ]);
       pushToast({
         tone: 'success',
-        title: 'Site settings saved',
-        detail: 'Public cache revalidation event enqueued.',
+        title: 'Site & runtime controls saved',
+        detail: 'Live flags updated and public cache revalidation enqueued.',
       });
     },
     onError: (err) => pushToast({ tone: 'error', title: 'Update failed', detail: err.message }),
@@ -53,6 +58,31 @@ export function SiteControlsPage() {
       />
     );
   }
+
+  const runtimeControls = form.runtimeControls ?? {
+    resendInboundEnabled: false,
+    gmailIntegrationEnabled: false,
+    crossSiteCookieMode: false,
+    inlineOutboxPoller: false,
+  };
+  const analyticsConfig = form.analyticsConfig ?? {
+    enabled: true,
+    respectDnt: true,
+  };
+
+  const patchRuntime = (patch: Partial<typeof runtimeControls>) => {
+    setForm({
+      ...form,
+      runtimeControls: { ...runtimeControls, ...patch },
+    });
+  };
+
+  const patchAnalytics = (patch: Partial<typeof analyticsConfig>) => {
+    setForm({
+      ...form,
+      analyticsConfig: { ...analyticsConfig, ...patch },
+    });
+  };
 
   return (
     <div className="space-y-6">
@@ -102,8 +132,8 @@ export function SiteControlsPage() {
       </Card>
 
       <Card
-        title="Contact & Announcement Controls"
-        description="Control automatic Resend visitor acknowledgement and optional announcement banner."
+        title="Communications & Announcement Controls"
+        description="Control automatic visitor acknowledgements and optional top announcement strip."
       >
         <div className="space-y-4">
           <div className="admin-muted space-y-3.5 rounded-xl p-4">
@@ -154,16 +184,76 @@ export function SiteControlsPage() {
               />
             </div>
           ) : null}
+        </div>
+      </Card>
 
-          <div className="flex justify-end border-t border-[var(--border-subtle)] pt-4">
-            <Button
-              variant="primary"
-              disabled={saveMutation.isPending}
-              onClick={() => saveMutation.mutate(form)}
-            >
-              {saveMutation.isPending ? 'Saving...' : 'Save & Publish Controls'}
-            </Button>
+      <Card
+        title="Runtime Boolean Controls (Live API Flags)"
+        description="Moved out of environment variables so you can toggle integrations, background polling, cookies, and analytics directly from Admin."
+        actions={<Badge tone="info">Stored in Postgres</Badge>}
+      >
+        <div className="admin-muted space-y-4 rounded-xl p-4">
+          <ToggleSwitch
+            checked={runtimeControls.resendInboundEnabled}
+            onChange={(resendInboundEnabled) => patchRuntime({ resendInboundEnabled })}
+            label="Resend Inbound Domain Mail"
+            description="Processes inbound emails received via Svix webhooks for your custom mail domain."
+          />
+
+          <div className="border-t border-[var(--border-subtle)] pt-4">
+            <ToggleSwitch
+              checked={runtimeControls.gmailIntegrationEnabled}
+              onChange={(gmailIntegrationEnabled) => patchRuntime({ gmailIntegrationEnabled })}
+              label="Gmail OAuth Connector"
+              description="Enables Google OAuth connection & sync in the Gmail Mailbox module (requires Google Client ID & Secret)."
+            />
           </div>
+
+          <div className="border-t border-[var(--border-subtle)] pt-4">
+            <ToggleSwitch
+              checked={runtimeControls.inlineOutboxPoller}
+              onChange={(inlineOutboxPoller) => patchRuntime({ inlineOutboxPoller })}
+              label="Inline Background Outbox Poller"
+              description="Runs the background outbox worker inside the API server process for single-instance hosts."
+            />
+          </div>
+
+          <div className="border-t border-[var(--border-subtle)] pt-4">
+            <ToggleSwitch
+              checked={runtimeControls.crossSiteCookieMode}
+              onChange={(crossSiteCookieMode) => patchRuntime({ crossSiteCookieMode })}
+              label="Cross-Site Staging Cookie Mode (SameSite=None)"
+              description="Enables cross-origin session cookies across separate domains; keep OFF when Admin & API share .chandraprakash.me."
+            />
+          </div>
+
+          <div className="border-t border-[var(--border-subtle)] pt-4">
+            <ToggleSwitch
+              checked={analyticsConfig.enabled}
+              onChange={(enabled) => patchAnalytics({ enabled })}
+              label="Collect Privacy-Safe Portfolio Analytics"
+              description="Records aggregate route views and project/social clicks (zero cookies or IP storage)."
+            />
+          </div>
+
+          <div className="border-t border-[var(--border-subtle)] pt-4">
+            <ToggleSwitch
+              checked={analyticsConfig.respectDnt}
+              onChange={(respectDnt) => patchAnalytics({ respectDnt })}
+              label="Honor Browser Do-Not-Track (DNT) & Opt-Out"
+              description="Skips telemetry recording automatically when visitors opt out or send DNT signals."
+            />
+          </div>
+        </div>
+
+        <div className="mt-5 flex justify-end border-t border-[var(--border-subtle)] pt-4">
+          <Button
+            variant="primary"
+            disabled={saveMutation.isPending}
+            onClick={() => saveMutation.mutate(form)}
+          >
+            {saveMutation.isPending ? 'Saving...' : 'Save & Publish Controls'}
+          </Button>
         </div>
       </Card>
 

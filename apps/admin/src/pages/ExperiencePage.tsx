@@ -89,6 +89,7 @@ export function ExperiencePage() {
       await invalidate();
       pushToast({ tone: 'info', title: 'Experience record removed' });
     },
+    onError: (err) => pushToast({ tone: 'error', title: 'Delete failed', detail: err.message }),
   });
 
   const handleSubmit = (e: FormEvent) => {

@@ -14,8 +14,8 @@ import {
   MailIcon,
   ProjectsIcon,
   RefreshIcon,
+  ShareIcon,
   SlidersIcon,
-  UserIcon,
 } from '../components/ui/Icons.js';
 
 export function OverviewPage() {
@@ -107,7 +107,7 @@ export function OverviewPage() {
     { label: 'Projects CMS', to: '/projects', icon: ProjectsIcon },
     { label: 'Experience', to: '/experience', icon: BriefcaseIcon },
     { label: 'Credentials', to: '/certifications', icon: AwardIcon },
-    { label: 'Profile & Skills', to: '/profile', icon: UserIcon },
+    { label: 'Social Links', to: '/social-links', icon: ShareIcon },
     { label: 'Media Library', to: '/media', icon: ImageIcon },
     { label: 'Website Analytics', to: '/analytics', icon: AnalyticsIcon },
     { label: 'Portfolio Mail', to: '/mail', icon: MailIcon },

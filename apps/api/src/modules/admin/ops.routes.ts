@@ -8,6 +8,7 @@ import {
   type MaintenanceRunRequest,
 } from '@portfolio/shared';
 import type { ApiEnv } from '../../config/env.js';
+import type { RuntimeFlagController } from '../../config/runtimeFlags.js';
 import type { EmailProvider } from '../../integrations/emailProvider.js';
 import type { GmailProvider } from '../../integrations/gmailProvider.js';
 import type { IdentityProvider } from '../../integrations/identityProvider.js';
@@ -27,6 +28,7 @@ export function createOpsAdminRoutes(deps: {
   identityProvider: IdentityProvider;
   turnstile: TurnstileVerifier;
   authMiddleware: ReturnType<typeof createAuthMiddleware>;
+  runtimeFlags?: RuntimeFlagController | undefined;
 }) {
   const router = Router();
 
@@ -71,7 +73,9 @@ export function createOpsAdminRoutes(deps: {
           },
           resend: {
             configured: deps.emailProvider.isConfigured(),
-            inboundEnabled: deps.env.RESEND_INBOUND_ENABLED === 'true',
+            inboundEnabled:
+              deps.runtimeFlags?.get().resendInboundEnabled ??
+              deps.env.RESEND_INBOUND_ENABLED === 'true',
             webhookConfigured: Boolean(deps.env.RESEND_WEBHOOK_SECRET),
           },
           turnstile: {
@@ -86,8 +90,11 @@ export function createOpsAdminRoutes(deps: {
                 : 'configured',
           },
         },
-        crossSiteCookieMode: deps.env.CORS_CROSS_SITE_COOKIE === 'true',
-        inlineOutboxPoller: deps.env.OUTBOX_INLINE_POLLER === 'true',
+        crossSiteCookieMode:
+          deps.runtimeFlags?.get().crossSiteCookieMode ??
+          deps.env.CORS_CROSS_SITE_COOKIE === 'true',
+        inlineOutboxPoller:
+          deps.runtimeFlags?.get().inlineOutboxPoller ?? deps.env.OUTBOX_INLINE_POLLER === 'true',
         nodeEnv: deps.env.NODE_ENV,
       },
     });
@@ -142,7 +149,9 @@ export function createOpsAdminRoutes(deps: {
           } else {
             status = 'configured';
             metadata.webhookSecretSet = Boolean(deps.env.RESEND_WEBHOOK_SECRET);
-            metadata.inboundEnabled = deps.env.RESEND_INBOUND_ENABLED === 'true';
+            metadata.inboundEnabled =
+              deps.runtimeFlags?.get().resendInboundEnabled ??
+              deps.env.RESEND_INBOUND_ENABLED === 'true';
           }
         } else if (body.provider === 'turnstile') {
           status = deps.turnstile.isConfigured() ? 'configured' : 'disabled';

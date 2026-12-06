@@ -131,6 +131,7 @@ const adminCertificationBaseSchema = z.object({
     .optional(),
   credentialId: z.string().trim().max(140).nullable().optional(),
   credentialUrl: optionalSafeHttpUrlSchema,
+  mediaAssetId: uuidSchema.nullable().optional(),
   description: z.string().trim().max(2000).default(''),
   editorialState: editorialStateSchema.default('published'),
   visible: z.boolean().default(true),
@@ -238,6 +239,18 @@ export const adminSocialLinksReorderSchema = z.object({
     .max(20),
 });
 
+export const runtimeControlsSchema = z.object({
+  resendInboundEnabled: z.boolean(),
+  gmailIntegrationEnabled: z.boolean(),
+  crossSiteCookieMode: z.boolean(),
+  inlineOutboxPoller: z.boolean(),
+});
+
+export const analyticsConfigSchema = z.object({
+  enabled: z.boolean(),
+  respectDnt: z.boolean(),
+});
+
 export const adminSiteSettingsUpdateSchema = z.object({
   availability: availabilitySettingSchema.optional(),
   emailAck: emailAckSettingSchema.optional(),
@@ -248,7 +261,12 @@ export const adminSiteSettingsUpdateSchema = z.object({
       href: z.union([safeHttpUrlSchema, z.literal('')]).default(''),
     })
     .optional(),
+  runtimeControls: runtimeControlsSchema.optional(),
+  analyticsConfig: analyticsConfigSchema.optional(),
 });
+
+export type RuntimeControlsSetting = z.infer<typeof runtimeControlsSchema>;
+export type AnalyticsConfigSetting = z.infer<typeof analyticsConfigSchema>;
 
 export const adminContactEnquiryUpdateSchema = z.object({
   status: z.enum(['new', 'read', 'replied', 'archived', 'spam']).optional(),

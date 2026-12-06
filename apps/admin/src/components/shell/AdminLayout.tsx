@@ -24,7 +24,6 @@ import {
   ShareIcon,
   ShieldIcon,
   SlidersIcon,
-  UserIcon,
 } from '../ui/Icons.js';
 
 interface NavItem {
@@ -48,18 +47,12 @@ const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    label: 'Portfolio CMS',
+    label: 'CMS & Media',
     items: [
       { to: '/projects', label: 'Projects', icon: ProjectsIcon },
       { to: '/experience', label: 'Experience', icon: BriefcaseIcon },
       { to: '/certifications', label: 'Certifications', icon: AwardIcon },
-      { to: '/profile', label: 'Profile & Skills', icon: UserIcon },
       { to: '/social-links', label: 'Social Links', icon: ShareIcon },
-    ],
-  },
-  {
-    label: 'Media & Resume',
-    items: [
       { to: '/media', label: 'Media Library', icon: ImageIcon },
       { to: '/resume', label: 'Resume Manager', icon: FileTextIcon },
     ],
@@ -73,7 +66,7 @@ const NAV_GROUPS: NavGroup[] = [
     ],
   },
   {
-    label: 'Control & Security',
+    label: 'Control Plane',
     items: [
       { to: '/settings', label: 'Site Controls', icon: SlidersIcon },
       { to: '/security', label: 'Security & Sessions', icon: ShieldIcon },
@@ -81,6 +74,18 @@ const NAV_GROUPS: NavGroup[] = [
       { to: '/audit-logs', label: 'Audit Log', icon: ClipboardIcon },
     ],
   },
+];
+
+const MOBILE_DOCK_ITEMS: Array<{
+  to: string;
+  label: string;
+  icon: ComponentType<SVGProps<SVGSVGElement>>;
+}> = [
+  { to: '/', label: 'Overview', icon: DashboardIcon },
+  { to: '/projects', label: 'Projects', icon: ProjectsIcon },
+  { to: '/certifications', label: 'Certs', icon: AwardIcon },
+  { to: '/enquiries', label: 'Inbox', icon: InboxIcon },
+  { to: '/settings', label: 'Controls', icon: SlidersIcon },
 ];
 
 const PUBLIC_WEB_URL =
@@ -96,10 +101,8 @@ function getInitials(name?: string | null) {
 export function AdminLayout({ children }: { children: ReactNode }) {
   const { session, logout } = useAuth();
   const location = useLocation();
-  const [drawerPath, setDrawerPath] = useState<string | null>(null);
+  const [drawerOpen, setDrawerOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
-
-  const drawerOpen = drawerPath === location.pathname;
 
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
@@ -125,27 +128,32 @@ export function AdminLayout({ children }: { children: ReactNode }) {
 
   const initials = getInitials(session?.displayName || CANONICAL_IDENTITY.name);
 
-  const sidebarContent = (isMobile = false) => (
-    <div className="flex h-full flex-col justify-between px-3.5 py-4">
-      <div>
-        <div className="mb-5 flex items-center justify-between px-2">
-          <Link to="/" className="flex items-center gap-3">
-            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent)] font-mono text-xs font-bold text-white shadow-sm shadow-blue-600/30">
+  const renderSidebarInner = (isMobile = false) => (
+    <div className="flex h-full flex-col">
+      {/* Pinned Brand Header */}
+      <div className="shrink-0 border-b border-[var(--border-subtle)] px-4 py-3.5">
+        <div className="flex items-center justify-between gap-2">
+          <Link
+            to="/"
+            onClick={() => setDrawerOpen(false)}
+            className="flex min-w-0 items-center gap-2.5"
+          >
+            <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent)] font-mono text-[11px] font-bold text-white shadow-sm shadow-blue-600/30">
               0x
             </span>
             <div className="min-w-0">
-              <p className="truncate text-sm font-bold tracking-tight text-[var(--text-primary)]">
+              <p className="truncate text-[13px] font-bold tracking-tight text-[var(--text-primary)]">
                 {CANONICAL_IDENTITY.handle}
               </p>
-              <p className="truncate text-[11px] font-medium text-[var(--text-muted)]">
-                Admin Control Plane
+              <p className="truncate text-[10px] font-medium text-[var(--text-muted)]">
+                Control Plane
               </p>
             </div>
           </Link>
           {isMobile ? (
             <button
               type="button"
-              onClick={() => setDrawerPath(null)}
+              onClick={() => setDrawerOpen(false)}
               aria-label="Close navigation menu"
               className="inline-flex h-8 w-8 items-center justify-center rounded-lg text-[var(--text-muted)] hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]"
             >
@@ -153,65 +161,68 @@ export function AdminLayout({ children }: { children: ReactNode }) {
             </button>
           ) : null}
         </div>
-
-        <nav aria-label="Admin sections" className="space-y-5">
-          {NAV_GROUPS.map((group) => (
-            <div key={group.label}>
-              <p className="mb-1.5 px-2.5 text-[10px] font-semibold uppercase tracking-widest text-[var(--text-muted)]">
-                {group.label}
-              </p>
-              <ul className="space-y-0.5">
-                {group.items.map((item) => {
-                  const Icon = item.icon;
-                  return (
-                    <li key={item.to}>
-                      <NavLink
-                        to={item.to}
-                        end={item.to === '/'}
-                        className={({ isActive }) =>
-                          `flex min-h-[38px] items-center justify-between rounded-xl px-3 py-2 text-[13px] transition-all duration-150 ${
-                            isActive
-                              ? 'bg-[var(--accent)] font-semibold text-white shadow-sm shadow-blue-600/25'
-                              : 'font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]'
-                          }`
-                        }
-                      >
-                        {({ isActive }) => (
-                          <>
-                            <span className="flex min-w-0 items-center gap-2.5">
-                              <Icon
-                                className={`h-4 w-4 shrink-0 ${
-                                  isActive ? 'text-white' : 'text-[var(--text-muted)]'
-                                }`}
-                              />
-                              <span className="truncate">{item.label}</span>
-                            </span>
-                            {item.tag ? (
-                              <span
-                                className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] ${
-                                  isActive
-                                    ? 'bg-white/20 text-white'
-                                    : 'bg-[var(--bg-muted)] text-[var(--text-muted)]'
-                                }`}
-                              >
-                                {item.tag}
-                              </span>
-                            ) : null}
-                          </>
-                        )}
-                      </NavLink>
-                    </li>
-                  );
-                })}
-              </ul>
-            </div>
-          ))}
-        </nav>
       </div>
 
-      <div className="mt-6 rounded-2xl border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-3">
-        <div className="flex items-center gap-2.5">
-          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--accent)] text-xs font-bold text-white shadow-sm shadow-blue-600/20">
+      {/* Independent Scrollable Nav Region (no clipped footer) */}
+      <nav aria-label="Admin sections" className="flex-1 space-y-4 overflow-y-auto px-3 py-3.5">
+        {NAV_GROUPS.map((group) => (
+          <div key={group.label}>
+            <p className="mb-1 px-2.5 text-[10px] font-semibold uppercase tracking-widest text-[var(--text-muted)]">
+              {group.label}
+            </p>
+            <ul className="space-y-0.5">
+              {group.items.map((item) => {
+                const Icon = item.icon;
+                return (
+                  <li key={item.to}>
+                    <NavLink
+                      to={item.to}
+                      end={item.to === '/'}
+                      onClick={() => setDrawerOpen(false)}
+                      className={({ isActive }) =>
+                        `flex min-h-[34px] items-center justify-between rounded-lg px-2.5 py-1.5 text-[13px] transition-all duration-150 ${
+                          isActive
+                            ? 'bg-[var(--accent)] font-semibold text-white shadow-sm shadow-blue-600/25'
+                            : 'font-medium text-[var(--text-secondary)] hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]'
+                        }`
+                      }
+                    >
+                      {({ isActive }) => (
+                        <>
+                          <span className="flex min-w-0 items-center gap-2.5">
+                            <Icon
+                              className={`h-4 w-4 shrink-0 ${
+                                isActive ? 'text-white' : 'text-[var(--text-muted)]'
+                              }`}
+                            />
+                            <span className="truncate">{item.label}</span>
+                          </span>
+                          {item.tag ? (
+                            <span
+                              className={`rounded-md px-1.5 py-0.5 font-mono text-[10px] ${
+                                isActive
+                                  ? 'bg-white/20 text-white'
+                                  : 'bg-[var(--bg-muted)] text-[var(--text-muted)]'
+                              }`}
+                            >
+                              {item.tag}
+                            </span>
+                          ) : null}
+                        </>
+                      )}
+                    </NavLink>
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        ))}
+      </nav>
+
+      {/* Pinned Bottom User Profile Card */}
+      <div className="shrink-0 border-t border-[var(--border-subtle)] p-3">
+        <div className="admin-surface flex items-center gap-2.5 rounded-xl p-2.5">
+          <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[var(--accent)] text-[11px] font-bold text-white">
             {initials}
           </span>
           <div className="min-w-0 flex-1">
@@ -232,32 +243,27 @@ export function AdminLayout({ children }: { children: ReactNode }) {
             <LogOutIcon className="h-4 w-4" />
           </button>
         </div>
-        {session?.email ? (
-          <p className="mt-2 truncate border-t border-[var(--border-subtle)] pt-2 font-mono text-[10px] text-[var(--text-muted)]">
-            {session.email}
-          </p>
-        ) : null}
       </div>
     </div>
   );
 
   return (
     <div className="flex min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-      {/* Desktop sidebar */}
-      <aside className="admin-sidebar hidden w-64 shrink-0 border-r lg:block">
-        <div className="sticky top-0 h-screen overflow-y-auto">{sidebarContent(false)}</div>
+      {/* Desktop Sticky Rail */}
+      <aside className="admin-sidebar hidden w-60 shrink-0 border-r lg:block">
+        <div className="sticky top-0 h-screen">{renderSidebarInner(false)}</div>
       </aside>
 
-      {/* Mobile navigation drawer */}
+      {/* Mobile Navigation Drawer */}
       {drawerOpen ? (
         <div
-          className="admin-backdrop-in fixed inset-0 z-40 flex bg-black/60 backdrop-blur-xs lg:hidden"
+          className="admin-backdrop-in fixed inset-0 z-40 flex bg-black/65 backdrop-blur-xs lg:hidden"
           onClick={(e) => {
-            if (e.target === e.currentTarget) setDrawerPath(null);
+            if (e.target === e.currentTarget) setDrawerOpen(false);
           }}
         >
-          <aside className="admin-sidebar h-full w-72 max-w-[85vw] overflow-y-auto border-r shadow-2xl">
-            {sidebarContent(true)}
+          <aside className="admin-sidebar h-full w-72 max-w-[85vw] border-r shadow-2xl">
+            {renderSidebarInner(true)}
           </aside>
         </div>
       ) : null}
@@ -268,15 +274,19 @@ export function AdminLayout({ children }: { children: ReactNode }) {
             <button
               type="button"
               className="admin-surface inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] lg:hidden"
-              onClick={() => setDrawerPath(location.pathname)}
+              onClick={() => setDrawerOpen(true)}
               aria-label="Open navigation menu"
             >
               <MenuIcon className="h-4 w-4" />
             </button>
             <div className="min-w-0">
-              <p className="truncate text-[10px] font-semibold uppercase tracking-widest text-[var(--accent)]">
-                {activeGroupLabel}
-              </p>
+              <div className="flex items-center gap-1.5 text-[11px] font-medium text-[var(--text-muted)]">
+                <span className="font-semibold uppercase tracking-wider text-[var(--accent)]">
+                  {activeGroupLabel}
+                </span>
+                <span aria-hidden="true">/</span>
+                <span className="hidden truncate sm:inline">{CANONICAL_IDENTITY.handle}</span>
+              </div>
               <h1 className="truncate text-base font-bold tracking-tight sm:text-lg">
                 {activeNavLabel}
               </h1>
@@ -312,8 +322,37 @@ export function AdminLayout({ children }: { children: ReactNode }) {
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-6xl flex-1 p-4 sm:p-6 lg:p-8">{children}</main>
+        <main className="mx-auto w-full max-w-6xl flex-1 p-4 pb-24 sm:p-6 sm:pb-24 lg:p-8 lg:pb-10">
+          {children}
+        </main>
       </div>
+
+      {/* Mobile Bottom Dock Navigation */}
+      <nav
+        aria-label="Mobile quick navigation"
+        className="admin-sidebar fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 border-t px-1 py-1.5 backdrop-blur-md lg:hidden"
+      >
+        {MOBILE_DOCK_ITEMS.map((item) => {
+          const Icon = item.icon;
+          return (
+            <NavLink
+              key={item.to}
+              to={item.to}
+              end={item.to === '/'}
+              className={({ isActive }) =>
+                `flex flex-col items-center justify-center gap-0.5 rounded-lg py-1 text-[10px] font-medium transition ${
+                  isActive
+                    ? 'text-[var(--accent)]'
+                    : 'text-[var(--text-muted)] hover:text-[var(--text-primary)]'
+                }`
+              }
+            >
+              <Icon className="h-4 w-4" />
+              <span className="truncate">{item.label}</span>
+            </NavLink>
+          );
+        })}
+      </nav>
 
       <CommandPalette open={paletteOpen} onClose={() => setPaletteOpen(false)} />
     </div>

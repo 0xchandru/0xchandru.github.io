@@ -96,51 +96,7 @@ FROM (
 JOIN grp ON grp.slug = v.group_slug
 ON CONFLICT (group_id, name) DO NOTHING;
 
-INSERT INTO public.certifications (
-  title, issuer, classification, credential_url, description, editorial_state, visible, sort_order
-)
-VALUES
-  (
-    'Google Cybersecurity Professional Certificate',
-    'Google / Coursera',
-    'certification',
-    NULL,
-    'Completed Google Cybersecurity Professional Certificate program.',
-    'published',
-    true,
-    1
-  ),
-  (
-    'IBM Cybersecurity Analyst Professional Certificate',
-    'IBM / Coursera',
-    'certification',
-    NULL,
-    'Completed IBM Cybersecurity Analyst Professional Certificate program.',
-    'published',
-    true,
-    2
-  ),
-  (
-    'IBM Cybersecurity Fundamentals',
-    'IBM',
-    'course',
-    NULL,
-    'Completed IBM Cybersecurity Fundamentals credential.',
-    'published',
-    true,
-    3
-  ),
-  (
-    'SOC Level 1 Learning Path',
-    'TryHackMe',
-    'learning_path',
-    'https://tryhackme.com/p/0xchandru',
-    'Hands-on Blue Team and SOC Level 1 learning path on TryHackMe.',
-    'published',
-    true,
-    4
-  )
-ON CONFLICT (title, issuer) DO NOTHING;
+-- Certifications start empty so owner adds and uploads certificate images manually via Admin.
 
 -- Draft project seeds for owner review before publishing
 INSERT INTO public.projects (

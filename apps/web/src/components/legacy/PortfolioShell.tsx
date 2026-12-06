@@ -26,12 +26,13 @@ interface PortfolioShellProps {
 export function PortfolioShell({ data }: PortfolioShellProps) {
   const [resumeOpen, setResumeOpen] = useState(false);
   const hasExperience = data.experiences.length > 0;
+  const hasCertifications = data.certifications.length > 0;
 
   return (
     <>
       <ScrollProgressAndCursor />
       <AnalyticsTracker />
-      <FloatingNav hasExperience={hasExperience} />
+      <FloatingNav hasExperience={hasExperience} hasCertifications={hasCertifications} />
       <BootPreloader />
       <StarfieldCanvas />
       <MotionOrchestrator />
@@ -62,7 +63,7 @@ export function PortfolioShell({ data }: PortfolioShellProps) {
 
       <CertificationsSection certifications={data.certifications} />
 
-      <br />
+      {hasCertifications ? <br /> : null}
 
       <ProfilesSection
         fullName={data.profile.fullName}
@@ -79,6 +80,7 @@ export function PortfolioShell({ data }: PortfolioShellProps) {
       <FooterSection
         tagline={data.profile.alternativeTagline}
         hasExperience={hasExperience}
+        hasCertifications={hasCertifications}
         socialLinks={data.siteSettings.socialLinks}
       />
 

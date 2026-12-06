@@ -17,6 +17,7 @@ import {
 } from '@portfolio/shared';
 import { z } from 'zod';
 import type { ApiEnv } from '../../config/env.js';
+import type { RuntimeFlagController } from '../../config/runtimeFlags.js';
 import { escapeHtml, type EmailProvider } from '../../integrations/emailProvider.js';
 import type { StorageProvider } from '../../integrations/r2Storage.js';
 import type { AuthenticatedAdminContext } from '../../middleware/auth.js';
@@ -29,6 +30,7 @@ export function createMailAdminRoutes(deps: {
   store: PortfolioStore;
   emailProvider: EmailProvider;
   storage: StorageProvider;
+  runtimeFlags?: RuntimeFlagController | undefined;
 }) {
   const router = Router();
 
@@ -212,7 +214,9 @@ export function createMailAdminRoutes(deps: {
           items,
           config: {
             resendConfigured: deps.emailProvider.isConfigured(),
-            inboundEnabled: deps.env.RESEND_INBOUND_ENABLED === 'true',
+            inboundEnabled:
+              deps.runtimeFlags?.get().resendInboundEnabled ??
+              deps.env.RESEND_INBOUND_ENABLED === 'true',
             fromEmail: deps.env.RESEND_FROM_EMAIL,
             replyTo: deps.env.RESEND_REPLY_TO,
             webhookConfigured: Boolean(deps.env.RESEND_WEBHOOK_SECRET),

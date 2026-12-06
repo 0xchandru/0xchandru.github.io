@@ -4,17 +4,11 @@ import { STATIC_PORTFOLIO_SNAPSHOT } from './public-data.js';
 import { buildHomeJsonLd, formatSeoDescription, formatSeoTitle } from './seo.js';
 
 describe('Web Phase 4 snapshot & SEO invariants', () => {
-  it('defaults availability OFF, experience empty, and projects empty until published', () => {
+  it('defaults availability OFF, experience empty, projects empty, and certifications empty until published', () => {
     expect(STATIC_PORTFOLIO_SNAPSHOT.siteSettings.availability.enabled).toBe(false);
     expect(STATIC_PORTFOLIO_SNAPSHOT.experiences).toEqual([]);
     expect(STATIC_PORTFOLIO_SNAPSHOT.projects).toEqual([]);
-  });
-
-  it('classifies TryHackMe SOC Level 1 as learning_path', () => {
-    const thm = STATIC_PORTFOLIO_SNAPSHOT.certifications.find((c) =>
-      c.title.includes('SOC Level 1'),
-    );
-    expect(thm?.classification).toBe('learning_path');
+    expect(STATIC_PORTFOLIO_SNAPSHOT.certifications).toEqual([]);
   });
 
   it('builds factual Person + ProfilePage JSON-LD for canonical site', () => {

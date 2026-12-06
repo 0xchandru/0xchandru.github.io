@@ -206,6 +206,8 @@ export interface CertificationRecord {
   expiryDate: string | null;
   credentialId: string | null;
   credentialUrl: string | null;
+  mediaAssetId?: string | null;
+  imageUrl?: string | null;
   description: string;
   editorialState: 'draft' | 'review' | 'published' | 'archived';
   visible: boolean;
@@ -290,6 +292,16 @@ export interface SiteSettingsRecord {
   emailAck: { enabled: boolean };
   announcement: { enabled: boolean; text: string; href: string };
   resume?: { activeMediaId: string | null; url: string | null; updatedAt: string | null };
+  runtimeControls?: {
+    resendInboundEnabled: boolean;
+    gmailIntegrationEnabled: boolean;
+    crossSiteCookieMode: boolean;
+    inlineOutboxPoller: boolean;
+  };
+  analyticsConfig?: {
+    enabled: boolean;
+    respectDnt: boolean;
+  };
 }
 
 export interface AdminOverviewResponse {

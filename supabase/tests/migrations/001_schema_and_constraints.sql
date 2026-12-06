@@ -28,9 +28,9 @@ DECLARE
   v_avail JSONB;
   v_ack JSONB;
   v_exp_count INTEGER;
+  v_cert_count INTEGER;
   v_draft_proj INTEGER;
   v_pub_proj INTEGER;
-  v_thm_class TEXT;
   v_social_enabled INTEGER;
 BEGIN
   SELECT value_json INTO v_avail FROM public.site_settings WHERE key = 'availability';
@@ -48,17 +48,15 @@ BEGIN
     RAISE EXCEPTION 'experiences must start empty, found %', v_exp_count;
   END IF;
 
+  SELECT count(*) INTO v_cert_count FROM public.certifications;
+  IF v_cert_count <> 0 THEN
+    RAISE EXCEPTION 'certifications must start empty for manual owner additions, found %', v_cert_count;
+  END IF;
+
   SELECT count(*) INTO v_draft_proj FROM public.projects WHERE editorial_state = 'draft';
   SELECT count(*) INTO v_pub_proj FROM public.projects WHERE editorial_state = 'published';
   IF v_draft_proj <> 3 OR v_pub_proj <> 0 THEN
     RAISE EXCEPTION 'Expected 3 draft and 0 published seed projects, got %/%', v_draft_proj, v_pub_proj;
-  END IF;
-
-  SELECT classification INTO v_thm_class
-    FROM public.certifications
-   WHERE title = 'SOC Level 1 Learning Path';
-  IF v_thm_class <> 'learning_path' THEN
-    RAISE EXCEPTION 'SOC Level 1 must be classified as learning_path, got %', v_thm_class;
   END IF;
 
   SELECT count(*) INTO v_social_enabled FROM public.social_links WHERE enabled = true;

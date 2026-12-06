@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from 'express';
 import type { ApiEnv } from '../config/env.js';
+import type { RuntimeFlagController } from '../config/runtimeFlags.js';
 import { ForbiddenError, UnauthorizedError } from '../observability/errors.js';
 import type { PortfolioStore } from '../repositories/portfolioStore.js';
 import { deriveSessionCsrfToken, hmacSha256Hex, timingSafeEqualHex } from '../security/crypto.js';
@@ -18,9 +19,33 @@ export function getSessionCookieName(env: ApiEnv): string {
   return env.NODE_ENV === 'production' ? '__Host-portfolio_session' : 'portfolio_session';
 }
 
+function isCrossSiteRequest(res: Response, env: ApiEnv): boolean {
+  const flagState = (res.locals.runtimeFlags as RuntimeFlagController | undefined)?.get();
+  if (flagState?.crossSiteCookieMode) {
+    return true;
+  }
+  if (env.CORS_CROSS_SITE_COOKIE === 'true') {
+    return true;
+  }
+  try {
+    const adminHost = new URL(env.ADMIN_SITE_URL).hostname;
+    const reqHost = res.req?.hostname || '';
+    if (reqHost && adminHost && reqHost !== adminHost) {
+      const adminApex = adminHost.split('.').slice(-2).join('.');
+      const reqApex = reqHost.split('.').slice(-2).join('.');
+      if (adminApex !== reqApex) {
+        return true;
+      }
+    }
+  } catch {
+    // ignore invalid URL
+  }
+  return false;
+}
+
 export function setSessionCookie(res: Response, env: ApiEnv, rawToken: string): void {
   const maxAgeMs = env.SESSION_ABSOLUTE_HOURS * 3600 * 1000;
-  const crossSite = env.NODE_ENV === 'production' && env.CORS_CROSS_SITE_COOKIE === 'true';
+  const crossSite = env.NODE_ENV === 'production' && isCrossSiteRequest(res, env);
   res.cookie(getSessionCookieName(env), rawToken, {
     httpOnly: true,
     secure: env.NODE_ENV === 'production',
@@ -31,7 +56,7 @@ export function setSessionCookie(res: Response, env: ApiEnv, rawToken: string): 
 }
 
 export function clearSessionCookie(res: Response, env: ApiEnv): void {
-  const crossSite = env.NODE_ENV === 'production' && env.CORS_CROSS_SITE_COOKIE === 'true';
+  const crossSite = env.NODE_ENV === 'production' && isCrossSiteRequest(res, env);
   res.clearCookie(getSessionCookieName(env), {
     httpOnly: true,
     secure: env.NODE_ENV === 'production',
@@ -120,7 +145,9 @@ export function createAuthMiddleware(env: ApiEnv, store: PortfolioStore) {
 
     const fetchSite = req.header('sec-fetch-site');
     const allowCrossSiteOrigin =
-      env.NODE_ENV === 'production' && env.CORS_CROSS_SITE_COOKIE === 'true';
+      env.NODE_ENV === 'production' &&
+      (isCrossSiteRequest(res, env) ||
+        Boolean(req.header('origin') && allowedOrigins.has(req.header('origin')!)));
     if (fetchSite && fetchSite.toLowerCase() === 'cross-site' && !allowCrossSiteOrigin) {
       next(new ForbiddenError('CROSS_SITE_FORBIDDEN', 'Cross-site mutation rejected'));
       return;

@@ -15,9 +15,8 @@ describe('@portfolio/shared canonical invariants', () => {
     expect(DEFAULT_EMAIL_ACKNOWLEDGEMENT.enabled).toBe(true);
   });
 
-  it('keeps SOC Level 1 classified as a learning_path', () => {
-    const thm = VERIFIED_CERTIFICATIONS.find((c) => c.title.includes('SOC Level 1'));
-    expect(thm?.classification).toBe('learning_path');
+  it('starts VERIFIED_CERTIFICATIONS empty for manual admin curation', () => {
+    expect(VERIFIED_CERTIFICATIONS).toEqual([]);
   });
 
   it('enables only GitHub and TryHackMe social slots by default', () => {

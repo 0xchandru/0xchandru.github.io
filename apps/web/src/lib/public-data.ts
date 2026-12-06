@@ -47,6 +47,7 @@ export interface PublicCertification {
   expiryDate: string | null;
   credentialId: string | null;
   credentialUrl: string | null;
+  imageUrl: string | null;
   description: string;
 }
 
@@ -328,6 +329,7 @@ export const STATIC_PORTFOLIO_SNAPSHOT: PortfolioBootstrapData = {
     expiryDate: null,
     credentialId: null,
     credentialUrl: c.credentialUrl,
+    imageUrl: null,
     description:
       c.classification === 'learning_path'
         ? 'Hands-on Blue Team and SOC Level 1 learning path on TryHackMe.'

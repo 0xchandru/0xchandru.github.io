@@ -1,55 +1,27 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { lazy, Suspense } from 'react';
-import { BrowserRouter, Navigate, Route, Routes } from 'react-router-dom';
+import { Component, type ReactNode } from 'react';
+import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AdminLayout } from '../components/shell/AdminLayout.js';
 import { Button, StatePanel } from '../components/ui/Primitives.js';
 import { ToastProvider } from '../components/ui/ToastProvider.js';
 import { AuthProvider, useAuth } from '../lib/authContext.js';
 import { ThemeProvider } from '../lib/theme.js';
+import { AnalyticsPage } from '../pages/AnalyticsPage.js';
+import { AuditLogPage } from '../pages/AuditLogPage.js';
+import { CertificationsPage } from '../pages/CertificationsPage.js';
+import { EnquiriesPage } from '../pages/EnquiriesPage.js';
+import { ExperiencePage } from '../pages/ExperiencePage.js';
+import { GmailPage } from '../pages/GmailPage.js';
 import { LoginPage } from '../pages/LoginPage.js';
 import { MediaLibraryPage } from '../pages/MediaLibraryPage.js';
 import { OverviewPage } from '../pages/OverviewPage.js';
+import { PortfolioMailPage } from '../pages/PortfolioMailPage.js';
+import { ProjectsPage } from '../pages/ProjectsPage.js';
+import { ResumeManagerPage } from '../pages/ResumeManagerPage.js';
+import { SecurityPage } from '../pages/SecurityPage.js';
 import { SiteControlsPage } from '../pages/SiteControlsPage.js';
-
-const AnalyticsPage = lazy(() =>
-  import('../pages/AnalyticsPage.js').then((m) => ({ default: m.AnalyticsPage })),
-);
-const AuditLogPage = lazy(() =>
-  import('../pages/AuditLogPage.js').then((m) => ({ default: m.AuditLogPage })),
-);
-const CertificationsPage = lazy(() =>
-  import('../pages/CertificationsPage.js').then((m) => ({ default: m.CertificationsPage })),
-);
-const EnquiriesPage = lazy(() =>
-  import('../pages/EnquiriesPage.js').then((m) => ({ default: m.EnquiriesPage })),
-);
-const ExperiencePage = lazy(() =>
-  import('../pages/ExperiencePage.js').then((m) => ({ default: m.ExperiencePage })),
-);
-const GmailPage = lazy(() =>
-  import('../pages/GmailPage.js').then((m) => ({ default: m.GmailPage })),
-);
-const PortfolioMailPage = lazy(() =>
-  import('../pages/PortfolioMailPage.js').then((m) => ({ default: m.PortfolioMailPage })),
-);
-const ProfileSkillsPage = lazy(() =>
-  import('../pages/ProfileSkillsPage.js').then((m) => ({ default: m.ProfileSkillsPage })),
-);
-const ProjectsPage = lazy(() =>
-  import('../pages/ProjectsPage.js').then((m) => ({ default: m.ProjectsPage })),
-);
-const ResumeManagerPage = lazy(() =>
-  import('../pages/ResumeManagerPage.js').then((m) => ({ default: m.ResumeManagerPage })),
-);
-const SecurityPage = lazy(() =>
-  import('../pages/SecurityPage.js').then((m) => ({ default: m.SecurityPage })),
-);
-const SocialLinksPage = lazy(() =>
-  import('../pages/SocialLinksPage.js').then((m) => ({ default: m.SocialLinksPage })),
-);
-const SystemOpsPage = lazy(() =>
-  import('../pages/SystemOpsPage.js').then((m) => ({ default: m.SystemOpsPage })),
-);
+import { SocialLinksPage } from '../pages/SocialLinksPage.js';
+import { SystemOpsPage } from '../pages/SystemOpsPage.js';
 
 const defaultQueryClient = new QueryClient({
   defaultOptions: {
@@ -59,6 +31,79 @@ const defaultQueryClient = new QueryClient({
     },
   },
 });
+
+interface BoundaryState {
+  hasError: boolean;
+  message: string;
+}
+
+class RouteErrorBoundary extends Component<
+  { routeKey: string; children: ReactNode },
+  BoundaryState
+> {
+  override state: BoundaryState = { hasError: false, message: '' };
+
+  static getDerivedStateFromError(error: Error): BoundaryState {
+    return {
+      hasError: true,
+      message: error?.message || 'An unexpected view error occurred.',
+    };
+  }
+
+  override componentDidUpdate(prevProps: { routeKey: string }) {
+    if (prevProps.routeKey !== this.props.routeKey && this.state.hasError) {
+      this.setState({ hasError: false, message: '' });
+    }
+  }
+
+  override render() {
+    if (this.state.hasError) {
+      return (
+        <StatePanel
+          kind="error"
+          title="Unable to render this view"
+          message={this.state.message}
+          action={
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => this.setState({ hasError: false, message: '' })}
+            >
+              Retry View
+            </Button>
+          }
+        />
+      );
+    }
+    return this.props.children;
+  }
+}
+
+function RoutedContent() {
+  const location = useLocation();
+  return (
+    <RouteErrorBoundary routeKey={location.pathname}>
+      <Routes>
+        <Route path="/" element={<OverviewPage />} />
+        <Route path="/analytics" element={<AnalyticsPage />} />
+        <Route path="/projects" element={<ProjectsPage />} />
+        <Route path="/experience" element={<ExperiencePage />} />
+        <Route path="/certifications" element={<CertificationsPage />} />
+        <Route path="/social-links" element={<SocialLinksPage />} />
+        <Route path="/media" element={<MediaLibraryPage />} />
+        <Route path="/resume" element={<ResumeManagerPage />} />
+        <Route path="/enquiries" element={<EnquiriesPage />} />
+        <Route path="/mail" element={<PortfolioMailPage />} />
+        <Route path="/gmail" element={<GmailPage />} />
+        <Route path="/settings" element={<SiteControlsPage />} />
+        <Route path="/security" element={<SecurityPage />} />
+        <Route path="/operations" element={<SystemOpsPage />} />
+        <Route path="/audit-logs" element={<AuditLogPage />} />
+        <Route path="*" element={<Navigate to="/" replace />} />
+      </Routes>
+    </RouteErrorBoundary>
+  );
+}
 
 function AdminGate() {
   const { status, errorMessage, refreshSession } = useAuth();
@@ -104,27 +149,7 @@ function AdminGate() {
 
   return (
     <AdminLayout>
-      <Suspense fallback={<StatePanel kind="loading" title="Loading module..." />}>
-        <Routes>
-          <Route path="/" element={<OverviewPage />} />
-          <Route path="/analytics" element={<AnalyticsPage />} />
-          <Route path="/projects" element={<ProjectsPage />} />
-          <Route path="/experience" element={<ExperiencePage />} />
-          <Route path="/certifications" element={<CertificationsPage />} />
-          <Route path="/profile" element={<ProfileSkillsPage />} />
-          <Route path="/social-links" element={<SocialLinksPage />} />
-          <Route path="/media" element={<MediaLibraryPage />} />
-          <Route path="/resume" element={<ResumeManagerPage />} />
-          <Route path="/enquiries" element={<EnquiriesPage />} />
-          <Route path="/mail" element={<PortfolioMailPage />} />
-          <Route path="/gmail" element={<GmailPage />} />
-          <Route path="/settings" element={<SiteControlsPage />} />
-          <Route path="/security" element={<SecurityPage />} />
-          <Route path="/operations" element={<SystemOpsPage />} />
-          <Route path="/audit-logs" element={<AuditLogPage />} />
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-      </Suspense>
+      <RoutedContent />
     </AdminLayout>
   );
 }

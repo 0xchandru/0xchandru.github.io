@@ -422,7 +422,7 @@ describe('API Phase 3 Security, Auth/OTP, CMS, Outbox & Webhook Integration', ()
 
     const pubCerts = await request(app).get('/v1/public/certifications');
     expect(pubCerts.status).toBe(200);
-    expect(pubCerts.body.data.items.length).toBe(4);
+    expect(pubCerts.body.data.items.length).toBe(0);
 
     // Contact submission persists enquiry + outbox event atomically
     const contactRes = await request(app).post('/v1/public/contact').send({

@@ -4,9 +4,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 
 interface FloatingNavProps {
   hasExperience: boolean;
+  hasCertifications?: boolean;
 }
 
-export function FloatingNav({ hasExperience }: FloatingNavProps) {
+export function FloatingNav({ hasExperience, hasCertifications = true }: FloatingNavProps) {
   const navItems = useMemo(
     () => [
       { id: 'home', label: 'Home', icon: 'fa-solid fa-house' },
@@ -16,11 +17,13 @@ export function FloatingNav({ hasExperience }: FloatingNavProps) {
         : []),
       { id: 'projects', label: 'Projects', icon: 'fa-solid fa-code' },
       { id: 'skills', label: 'Skills', icon: 'fa-solid fa-layer-group' },
-      { id: 'certifications', label: 'Certs', icon: 'fa-solid fa-award' },
+      ...(hasCertifications
+        ? [{ id: 'certifications', label: 'Certs', icon: 'fa-solid fa-award' }]
+        : []),
       { id: 'profiles', label: 'Profiles', icon: 'fa-solid fa-globe' },
       { id: 'contact', label: 'Contact', icon: 'fa-solid fa-envelope' },
     ],
-    [hasExperience],
+    [hasExperience, hasCertifications],
   );
 
   const [activeSection, setActiveSection] = useState('home');

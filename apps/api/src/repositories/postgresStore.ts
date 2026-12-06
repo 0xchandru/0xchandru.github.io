@@ -572,12 +572,15 @@ export class PostgresStore implements PortfolioStore {
 
   async listPublicCertifications(): Promise<Array<Record<string, unknown>>> {
     const res = await this.pool.query(
-      `SELECT id, title, issuer, classification,
-              issue_date::text AS "issueDate", expiry_date::text AS "expiryDate",
-              credential_id AS "credentialId", credential_url AS "credentialUrl", description
-         FROM public.certifications
-        WHERE editorial_state = 'published' AND visible = true
-        ORDER BY sort_order ASC, created_at ASC`,
+      `SELECT c.id, c.title, c.issuer, c.classification,
+              c.issue_date::text AS "issueDate", c.expiry_date::text AS "expiryDate",
+              c.credential_id AS "credentialId", c.credential_url AS "credentialUrl",
+              m.public_url AS "imageUrl", c.description
+         FROM public.certifications c
+         LEFT JOIN public.media_assets m
+           ON m.id = c.media_asset_id AND m.bucket_scope = 'public' AND m.status = 'ready'
+        WHERE c.editorial_state = 'published' AND c.visible = true
+        ORDER BY c.sort_order ASC, c.created_at ASC`,
     );
     return res.rows;
   }
@@ -1231,14 +1234,17 @@ export class PostgresStore implements PortfolioStore {
 
   async listAdminCertifications(): Promise<Array<Record<string, unknown>>> {
     const res = await this.pool.query(
-      `SELECT id, title, issuer, classification,
-              issue_date::text AS "issueDate", expiry_date::text AS "expiryDate",
-              credential_id AS "credentialId", credential_url AS "credentialUrl",
-              description, editorial_state AS "editorialState",
-              visible, sort_order AS "sortOrder", version,
-              created_at AS "createdAt", updated_at AS "updatedAt"
-         FROM public.certifications
-        ORDER BY sort_order ASC, created_at ASC`,
+      `SELECT c.id, c.title, c.issuer, c.classification,
+              c.issue_date::text AS "issueDate", c.expiry_date::text AS "expiryDate",
+              c.credential_id AS "credentialId", c.credential_url AS "credentialUrl",
+              c.media_asset_id AS "mediaAssetId",
+              m.public_url AS "imageUrl",
+              c.description, c.editorial_state AS "editorialState",
+              c.visible, c.sort_order AS "sortOrder", c.version,
+              c.created_at AS "createdAt", c.updated_at AS "updatedAt"
+         FROM public.certifications c
+         LEFT JOIN public.media_assets m ON m.id = c.media_asset_id AND m.status = 'ready'
+        ORDER BY c.sort_order ASC, c.created_at ASC`,
     );
     return res.rows;
   }
@@ -1246,18 +1252,13 @@ export class PostgresStore implements PortfolioStore {
   async createAdminCertification(
     input: AdminCertificationCreate,
   ): Promise<Record<string, unknown>> {
-    const res = await this.pool.query(
+    const res = await this.pool.query<{ id: string }>(
       `INSERT INTO public.certifications (
          title, issuer, classification, issue_date, expiry_date,
-         credential_id, credential_url, description, editorial_state, visible, sort_order
+         credential_id, credential_url, media_asset_id, description, editorial_state, visible, sort_order
        )
-       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)
-       RETURNING id, title, issuer, classification,
-                 issue_date::text AS "issueDate", expiry_date::text AS "expiryDate",
-                 credential_id AS "credentialId", credential_url AS "credentialUrl",
-                 description, editorial_state AS "editorialState",
-                 visible, sort_order AS "sortOrder", version,
-                 created_at AS "createdAt", updated_at AS "updatedAt"`,
+       VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+       RETURNING id`,
       [
         input.title,
         input.issuer,
@@ -1266,20 +1267,23 @@ export class PostgresStore implements PortfolioStore {
         input.expiryDate ?? null,
         input.credentialId ?? null,
         input.credentialUrl ?? null,
+        input.mediaAssetId ?? null,
         input.description,
         input.editorialState,
         input.visible,
         input.sortOrder,
       ],
     );
-    return res.rows[0]!;
+    const createdId = res.rows[0]!.id;
+    const rows = await this.listAdminCertifications();
+    return rows.find((r) => r.id === createdId)!;
   }
 
   async updateAdminCertification(
     id: string,
     input: AdminCertificationUpdate,
   ): Promise<Record<string, unknown> | null> {
-    const res = await this.pool.query(
+    const res = await this.pool.query<{ id: string }>(
       `UPDATE public.certifications
           SET title = COALESCE($3, title),
               issuer = COALESCE($4, issuer),
@@ -1288,18 +1292,14 @@ export class PostgresStore implements PortfolioStore {
               expiry_date = CASE WHEN $8::boolean THEN $9::date ELSE expiry_date END,
               credential_id = CASE WHEN $10::boolean THEN $11 ELSE credential_id END,
               credential_url = CASE WHEN $12::boolean THEN $13 ELSE credential_url END,
-              description = COALESCE($14, description),
-              editorial_state = COALESCE($15, editorial_state),
-              visible = COALESCE($16, visible),
-              sort_order = COALESCE($17, sort_order),
+              media_asset_id = CASE WHEN $14::boolean THEN $15::uuid ELSE media_asset_id END,
+              description = COALESCE($16, description),
+              editorial_state = COALESCE($17, editorial_state),
+              visible = COALESCE($18, visible),
+              sort_order = COALESCE($19, sort_order),
               version = version + 1
         WHERE id = $1 AND version = $2
-        RETURNING id, title, issuer, classification,
-                  issue_date::text AS "issueDate", expiry_date::text AS "expiryDate",
-                  credential_id AS "credentialId", credential_url AS "credentialUrl",
-                  description, editorial_state AS "editorialState",
-                  visible, sort_order AS "sortOrder", version,
-                  created_at AS "createdAt", updated_at AS "updatedAt"`,
+        RETURNING id`,
       [
         id,
         input.version,
@@ -1314,13 +1314,17 @@ export class PostgresStore implements PortfolioStore {
         input.credentialId ?? null,
         input.credentialUrl !== undefined,
         input.credentialUrl ?? null,
+        input.mediaAssetId !== undefined,
+        input.mediaAssetId ?? null,
         input.description ?? null,
         input.editorialState ?? null,
         input.visible ?? null,
         input.sortOrder ?? null,
       ],
     );
-    return res.rows[0] ?? null;
+    if (!res.rows[0]) return null;
+    const rows = await this.listAdminCertifications();
+    return rows.find((r) => r.id === id) ?? null;
   }
 
   async deleteAdminCertification(id: string): Promise<boolean> {
@@ -1522,17 +1526,37 @@ export class PostgresStore implements PortfolioStore {
     const res = await this.pool.query<{ key: string; value_json: Record<string, unknown> }>(
       `SELECT key, value_json
          FROM public.site_settings
-        WHERE key IN ('availability', 'email_ack', 'announcement', 'resume')`,
+        WHERE key IN ('availability', 'email_ack', 'announcement', 'resume', 'runtime_controls', 'analytics_config')`,
     );
     const map: Record<string, unknown> = {
       availability: { enabled: false, label: 'Open to Full-Stack Opportunities' },
       emailAck: { enabled: true },
       announcement: { enabled: false, text: '', href: '' },
       resume: { activeMediaId: null, url: null, updatedAt: null },
+      runtimeControls: {
+        resendInboundEnabled: false,
+        gmailIntegrationEnabled: false,
+        crossSiteCookieMode: false,
+        inlineOutboxPoller: false,
+      },
+      analyticsConfig: {
+        enabled: true,
+        respectDnt: true,
+      },
     };
     for (const row of res.rows) {
       if (row.key === 'email_ack') {
         map.emailAck = row.value_json;
+      } else if (row.key === 'runtime_controls') {
+        map.runtimeControls = {
+          ...(map.runtimeControls as Record<string, unknown>),
+          ...row.value_json,
+        };
+      } else if (row.key === 'analytics_config') {
+        map.analyticsConfig = {
+          ...(map.analyticsConfig as Record<string, unknown>),
+          ...row.value_json,
+        };
       } else {
         map[row.key] = row.value_json;
       }
@@ -1544,6 +1568,15 @@ export class PostgresStore implements PortfolioStore {
     availability?: { enabled: boolean; label: string } | undefined;
     emailAck?: { enabled: boolean } | undefined;
     announcement?: { enabled: boolean; text: string; href: string } | undefined;
+    runtimeControls?:
+      | {
+          resendInboundEnabled: boolean;
+          gmailIntegrationEnabled: boolean;
+          crossSiteCookieMode: boolean;
+          inlineOutboxPoller: boolean;
+        }
+      | undefined;
+    analyticsConfig?: { enabled: boolean; respectDnt: boolean } | undefined;
   }): Promise<Record<string, unknown>> {
     const client = await this.pool.connect();
     try {
@@ -1572,6 +1605,22 @@ export class PostgresStore implements PortfolioStore {
           [JSON.stringify(input.announcement)],
         );
       }
+      if (input.runtimeControls !== undefined) {
+        await client.query(
+          `INSERT INTO public.site_settings (key, value_json)
+           VALUES ('runtime_controls', $1::jsonb)
+           ON CONFLICT (key) DO UPDATE SET value_json = EXCLUDED.value_json, version = public.site_settings.version + 1`,
+          [JSON.stringify(input.runtimeControls)],
+        );
+      }
+      if (input.analyticsConfig !== undefined) {
+        await client.query(
+          `INSERT INTO public.site_settings (key, value_json)
+           VALUES ('analytics_config', $1::jsonb)
+           ON CONFLICT (key) DO UPDATE SET value_json = EXCLUDED.value_json, version = public.site_settings.version + 1`,
+          [JSON.stringify(input.analyticsConfig)],
+        );
+      }
       await client.query('COMMIT');
     } catch (err) {
       await client.query('ROLLBACK');
@@ -1579,7 +1628,7 @@ export class PostgresStore implements PortfolioStore {
     } finally {
       client.release();
     }
-    return this.getPublicSiteSettings();
+    return this.getAdminSiteSettings();
   }
 
   async recordWebhookEventIfNew(input: {

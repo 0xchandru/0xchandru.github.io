@@ -29,32 +29,13 @@ export const VERIFIED_EDUCATION = [
   },
 ] as const;
 
-export const VERIFIED_CERTIFICATIONS = [
-  {
-    title: 'Google Cybersecurity Professional Certificate',
-    issuer: 'Google / Coursera',
-    classification: 'certification' as const,
-    credentialUrl: null,
-  },
-  {
-    title: 'IBM Cybersecurity Analyst Professional Certificate',
-    issuer: 'IBM / Coursera',
-    classification: 'certification' as const,
-    credentialUrl: null,
-  },
-  {
-    title: 'IBM Cybersecurity Fundamentals',
-    issuer: 'IBM',
-    classification: 'course' as const,
-    credentialUrl: null,
-  },
-  {
-    title: 'SOC Level 1 Learning Path',
-    issuer: 'TryHackMe',
-    classification: 'learning_path' as const,
-    credentialUrl: 'https://tryhackme.com/p/0xchandru',
-  },
-] as const;
+// Certifications start empty in static fallback and are managed dynamically with images in Admin.
+export const VERIFIED_CERTIFICATIONS: ReadonlyArray<{
+  title: string;
+  issuer: string;
+  classification: 'certification' | 'course' | 'learning_path' | 'workshop' | 'other';
+  credentialUrl: string | null;
+}> = [];
 
 export const DEFAULT_AVAILABILITY = {
   enabled: false,
