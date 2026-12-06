@@ -38,12 +38,17 @@ export function StarfieldCanvas() {
         canvas,
         alpha: true,
         antialias: true,
+        powerPreference: 'default',
       });
     } catch {
       return;
     }
 
     const prefersReducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    const isCoarseOrNarrow = () =>
+      window.matchMedia('(pointer: coarse)').matches || window.innerWidth <= 768;
+    const isMobileInitial = isCoarseOrNarrow();
+
     const scene = new THREE.Scene();
     const camera = new THREE.PerspectiveCamera(
       75,
@@ -54,10 +59,10 @@ export function StarfieldCanvas() {
     camera.position.z = 20;
 
     renderer.setSize(window.innerWidth, window.innerHeight);
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio, isMobileInitial ? 1.5 : 2));
 
     const starsGeometry = new THREE.BufferGeometry();
-    const starsCount = 3200;
+    const starsCount = isMobileInitial ? 1600 : 3200;
     const posArray = new Float32Array(starsCount * 3);
     for (let i = 0; i < starsCount * 3; i++) {
       posArray[i] = (Math.random() - 0.5) * 100;
@@ -66,11 +71,11 @@ export function StarfieldCanvas() {
 
     const starTexture = createStarTexture();
     const starsMaterial = new THREE.PointsMaterial({
-      size: 0.15,
+      size: isMobileInitial ? 0.18 : 0.15,
       map: starTexture,
       color: 0xffffff,
       transparent: true,
-      opacity: 0.8,
+      opacity: 0.82,
       sizeAttenuation: true,
       depthWrite: false,
     });
@@ -80,15 +85,23 @@ export function StarfieldCanvas() {
 
     let targetX = 0;
     let targetY = 0;
+    let scrollFactor = 0;
     let windowHalfX = window.innerWidth / 2;
     let windowHalfY = window.innerHeight / 2;
     let isTabVisible = !document.hidden;
     let animationFrameId: number | null = null;
     let disposed = false;
+    let lastTimestamp = performance.now();
+    let elapsedSeconds = 0;
 
     const handleMouseMove = (event: MouseEvent) => {
       targetX = (event.clientX - windowHalfX) * 0.0003;
       targetY = (event.clientY - windowHalfY) * 0.0003;
+    };
+
+    const handleScroll = () => {
+      const maxScroll = Math.max(document.documentElement.scrollHeight - window.innerHeight, 1);
+      scrollFactor = Math.min(1, Math.max(0, window.scrollY / maxScroll));
     };
 
     const handleResize = () => {
@@ -96,15 +109,30 @@ export function StarfieldCanvas() {
       windowHalfY = window.innerHeight / 2;
       camera.aspect = window.innerWidth / window.innerHeight;
       camera.updateProjectionMatrix();
+      renderer.setPixelRatio(Math.min(window.devicePixelRatio, isCoarseOrNarrow() ? 1.5 : 2));
       renderer.setSize(window.innerWidth, window.innerHeight);
     };
 
-    const animate = () => {
+    const animate = (now: number) => {
       if (disposed || !isTabVisible) return;
-      starMesh.rotation.y += 0.00015;
-      starMesh.rotation.x += 0.00008;
-      starMesh.rotation.y += (targetX - (starMesh.rotation.y % 1)) * 0.05;
-      starMesh.rotation.x += (targetY - (starMesh.rotation.x % 1)) * 0.05;
+      const dt = Math.min(0.05, Math.max(0.001, (now - lastTimestamp) / 1000));
+      lastTimestamp = now;
+      elapsedSeconds += dt;
+
+      if (isCoarseOrNarrow()) {
+        // Gentle, low-overhead ambient cosmic drift + smooth scroll depth on touch screens
+        const driftY = elapsedSeconds * 0.022 + scrollFactor * 0.45;
+        const driftX = Math.sin(elapsedSeconds * 0.18) * 0.09 + scrollFactor * 0.18;
+        starMesh.rotation.y += (driftY - starMesh.rotation.y) * Math.min(1, dt * 2.2);
+        starMesh.rotation.x += (driftX - starMesh.rotation.x) * Math.min(1, dt * 2.2);
+        camera.position.x = Math.sin(elapsedSeconds * 0.25) * 0.55;
+        camera.position.y = Math.cos(elapsedSeconds * 0.2) * 0.35;
+      } else {
+        starMesh.rotation.y += 0.009 * dt;
+        starMesh.rotation.x += 0.0048 * dt;
+        starMesh.rotation.y += (targetX - (starMesh.rotation.y % 1)) * 0.05;
+        starMesh.rotation.x += (targetY - (starMesh.rotation.x % 1)) * 0.05;
+      }
 
       renderer.render(scene, camera);
       animationFrameId = requestAnimationFrame(animate);
@@ -114,7 +142,8 @@ export function StarfieldCanvas() {
       isTabVisible = !document.hidden;
       if (isTabVisible && !prefersReducedMotion && !disposed) {
         if (animationFrameId === null) {
-          animate();
+          lastTimestamp = performance.now();
+          animationFrameId = requestAnimationFrame(animate);
         }
       } else if (animationFrameId !== null) {
         cancelAnimationFrame(animationFrameId);
@@ -126,9 +155,11 @@ export function StarfieldCanvas() {
     if (prefersReducedMotion) {
       renderer.render(scene, camera);
     } else {
+      handleScroll();
       document.addEventListener('mousemove', handleMouseMove, { passive: true });
+      window.addEventListener('scroll', handleScroll, { passive: true });
       document.addEventListener('visibilitychange', handleVisibilityChange);
-      animate();
+      animationFrameId = requestAnimationFrame(animate);
     }
 
     return () => {
@@ -137,6 +168,7 @@ export function StarfieldCanvas() {
         cancelAnimationFrame(animationFrameId);
       }
       document.removeEventListener('mousemove', handleMouseMove);
+      window.removeEventListener('scroll', handleScroll);
       document.removeEventListener('visibilitychange', handleVisibilityChange);
       window.removeEventListener('resize', handleResize);
       starsGeometry.dispose();

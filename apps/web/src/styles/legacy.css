@@ -74,12 +74,42 @@ body.preloader-active {
 }
 
 .background-container {
-  position: absolute;
-  top: 0;
-  left: 0;
+  position: fixed;
+  inset: 0;
   width: 100%;
   height: 100%;
   z-index: -2;
+  pointer-events: none;
+  overflow: hidden;
+}
+
+@keyframes mobileNebulaDrift {
+  0% {
+    transform: translate3d(-4%, -3%, 0) scale(1);
+    opacity: 0.45;
+  }
+  50% {
+    transform: translate3d(4%, 3%, 0) scale(1.08);
+    opacity: 0.65;
+  }
+  100% {
+    transform: translate3d(-2%, 5%, 0) scale(1.03);
+    opacity: 0.5;
+  }
+}
+
+@media (max-width: 768px) {
+  .background-container::after {
+    content: '';
+    position: absolute;
+    inset: -20%;
+    background:
+      radial-gradient(circle at 28% 25%, rgba(168, 85, 247, 0.14), transparent 52%),
+      radial-gradient(circle at 75% 72%, rgba(99, 102, 241, 0.11), transparent 55%);
+    will-change: transform, opacity;
+    animation: mobileNebulaDrift 16s ease-in-out infinite alternate;
+    pointer-events: none;
+  }
 }
 
 .grid-overlay {
@@ -3588,4 +3618,216 @@ html {
 #profiles,
 #contact {
   scroll-margin-top: 84px;
+}
+
+/* ── Mobile & 300px-Screen Ergonomic Polish ── */
+@media (max-width: 768px) {
+  body {
+    min-width: 300px;
+  }
+
+  .section-title {
+    font-size: clamp(1.55rem, 6.2vw, 2rem);
+    margin-bottom: 24px;
+    overflow-wrap: anywhere;
+  }
+
+  .hero {
+    min-height: 100dvh;
+    padding: 56px 16px 88px;
+  }
+
+  .hero-buttons {
+    flex-wrap: wrap;
+    justify-content: center;
+  }
+
+  .footer {
+    padding: 36px 16px 96px;
+  }
+
+  .experience-summary,
+  .timeline-content p,
+  .cert-info p,
+  .profile-info p,
+  .education-meta,
+  .subpage-card p,
+  .subpage-card li,
+  .mockup-url {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+  }
+}
+
+@media (max-width: 480px) {
+  section {
+    padding: 48px 14px !important;
+  }
+
+  .main-title {
+    font-size: clamp(1.75rem, 8.8vw, 2.7rem);
+    letter-spacing: 1px;
+  }
+
+  .sub-title {
+    font-size: 1rem;
+    padding: 0 4px;
+  }
+
+  .year {
+    font-size: 1.05rem;
+  }
+
+  .hero-buttons {
+    gap: 12px;
+    width: 100%;
+  }
+
+  .btn-resume {
+    padding: 11px 20px;
+    font-size: 0.82rem;
+    max-width: 100%;
+  }
+
+  .glass-card {
+    padding: 22px 16px;
+    margin: 0;
+    border-radius: 18px;
+  }
+
+  .glass-card h2 {
+    font-size: 1.45rem;
+  }
+
+  .glass-card p {
+    font-size: 0.94rem;
+  }
+
+  .education-card-row {
+    width: 100%;
+    padding: 14px 16px;
+  }
+
+  .skill-filters {
+    gap: 8px;
+    margin-bottom: 28px;
+  }
+
+  .filter-btn {
+    padding: 7px 14px;
+    font-size: 0.78rem;
+  }
+
+  .timeline-line {
+    left: 10px;
+  }
+
+  .timeline-item {
+    padding-left: 34px;
+    margin-bottom: 22px;
+  }
+
+  .timeline-item.left .timeline-dot,
+  .timeline-item.right .timeline-dot {
+    left: 2px;
+  }
+
+  .timeline-content {
+    padding: 20px 14px;
+  }
+
+  .timeline-content h3 {
+    font-size: 1.25rem;
+  }
+
+  .timeline-number {
+    font-size: 2.75rem;
+    right: 8px;
+    top: 4px;
+  }
+
+  .experience-card {
+    padding: 20px 16px;
+    border-radius: 16px;
+  }
+
+  .cert-info {
+    padding: 16px;
+  }
+
+  .cert-info h3 {
+    font-size: 1.1rem;
+  }
+
+  .contact-card {
+    padding: 26px 16px;
+    border-radius: 18px;
+  }
+
+  .resume-modal-content {
+    width: 94%;
+    padding: 22px 14px;
+  }
+
+  .subpage-shell {
+    padding: 72px 14px 96px;
+  }
+
+  .subpage-card {
+    padding: 20px 14px;
+    border-radius: 16px;
+  }
+
+  .availability-pill {
+    max-width: 100%;
+    font-size: 0.74rem;
+    padding: 6px 12px;
+  }
+
+  .nav-pill {
+    padding: 6px 4px 10px;
+    gap: 0;
+  }
+
+  .nav-link {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 5px 2px;
+  }
+
+  .nav-link .nav-icon {
+    font-size: 0.88rem;
+  }
+
+  .nav-link .nav-label {
+    font-size: 0.52rem;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 100%;
+  }
+}
+
+@media (max-width: 340px) {
+  section {
+    padding: 40px 10px !important;
+  }
+
+  .skill-grid {
+    gap: 8px;
+  }
+
+  .skill-card {
+    height: 98px;
+    padding: 10px;
+  }
+
+  .nav-link .nav-label {
+    font-size: 0.48rem;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .background-container::after {
+    animation: none !important;
+  }
 }
