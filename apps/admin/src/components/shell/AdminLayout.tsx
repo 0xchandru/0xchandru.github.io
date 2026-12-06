@@ -276,7 +276,7 @@ export function AdminLayout({ children }: { children: ReactNode }) {
       ) : null}
 
       <div className="flex min-w-0 flex-1 flex-col lg:h-full lg:overflow-hidden">
-        <header className="admin-sidebar sticky top-0 z-30 flex shrink-0 items-center justify-between gap-2 border-b px-2.5 py-2.5 backdrop-blur-md sm:gap-3 sm:px-5 lg:px-6">
+        <header className="admin-sidebar sticky top-0 z-30 flex shrink-0 items-center justify-between gap-2 border-b px-3.5 py-2.5 backdrop-blur-md sm:gap-3 sm:px-6 lg:px-8">
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <button
               type="button"
@@ -333,7 +333,7 @@ export function AdminLayout({ children }: { children: ReactNode }) {
         </header>
 
         <div className="flex-1 lg:overflow-y-auto">
-          <main className="w-full min-w-0 px-2.5 py-3.5 pb-24 sm:px-5 sm:py-5 sm:pb-24 lg:px-6 lg:py-6 lg:pb-8">
+          <main className="w-full min-w-0 px-4 py-4 pb-24 sm:px-6 sm:py-6 sm:pb-24 lg:px-8 lg:py-7 lg:pb-10">
             {children}
           </main>
         </div>
