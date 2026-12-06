@@ -191,7 +191,7 @@ pre,
 .admin-scroll-area {
   max-height: 360px;
   overflow-y: auto;
-  overscroll-behavior: contain;
+  overscroll-behavior: auto;
   scrollbar-width: thin;
   scrollbar-color: var(--border-strong) transparent;
 }

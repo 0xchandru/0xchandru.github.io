@@ -1,7 +1,7 @@
 'use client';
 
 const OPT_OUT_KEY = 'portfolio_analytics_opt_out';
-const GA4_ID = (process.env.NEXT_PUBLIC_GA4_MEASUREMENT_ID || '').trim();
+const GA4_ID = (process.env.NEXT_PUBLIC_GA4_MEASUREMENT_ID || 'G-5G9Q5PLYVN').trim();
 
 let lastTrackedUrl: string | null = null;
 

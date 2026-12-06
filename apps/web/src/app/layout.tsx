@@ -14,6 +14,7 @@ const inter = Inter({
 });
 
 const bingVerification = (process.env.NEXT_PUBLIC_BING_SITE_VERIFICATION || '').trim();
+const ga4MeasurementId = (process.env.NEXT_PUBLIC_GA4_MEASUREMENT_ID || 'G-5G9Q5PLYVN').trim();
 
 export const viewport: Viewport = {
   themeColor: '#0b0b0b',
@@ -73,10 +74,16 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
           src="https://www.googletagmanager.com/gtm.js?id=GTM-WHQ9L89G"
           strategy="afterInteractive"
         />
+        {ga4MeasurementId ? (
+          <Script
+            src={`https://www.googletagmanager.com/gtag/js?id=${ga4MeasurementId}`}
+            strategy="afterInteractive"
+          />
+        ) : null}
         <Script id="google-tag-manager-init" strategy="afterInteractive">
           {`window.dataLayer = window.dataLayer || [];
 function gtag(){dataLayer.push(arguments);}
-gtag('js', new Date());`}
+gtag('js', new Date());${ga4MeasurementId ? `\ngtag('config', '${ga4MeasurementId}', { send_page_view: false });` : ''}`}
         </Script>
       </body>
     </html>
