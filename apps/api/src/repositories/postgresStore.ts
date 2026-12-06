@@ -46,8 +46,11 @@ function isCheckConstraintError(err: unknown): boolean {
 }
 
 function hydrateSocialIconUrl(row: Record<string, unknown>): Record<string, unknown> {
-  const existing = typeof row.iconUrl === 'string' ? row.iconUrl.trim() : '';
-  if (existing.length > 0) return row;
+  const raw = typeof row.iconUrl === 'string' ? row.iconUrl.trim() : '';
+  if (raw.length > 0) {
+    const normalized = raw.replace('lucide-static@0.475.0', 'lucide-static@0.577.0');
+    return normalized === raw ? row : { ...row, iconUrl: normalized };
+  }
   const provider = typeof row.provider === 'string' ? row.provider : '';
   return {
     ...row,
@@ -70,12 +73,40 @@ function shouldUseRemoteSsl(connectionString: string): boolean {
 
 export class PostgresStore implements PortfolioStore {
   readonly pool: Pool;
+  private readonly columnCache = new Map<string, { present: boolean; checkedAt: number }>();
 
   constructor(connectionString: string) {
     this.pool = new Pool({
       connectionString,
       ...(shouldUseRemoteSsl(connectionString) ? { ssl: { rejectUnauthorized: false } } : {}),
     });
+  }
+
+  private async hasColumn(table: string, column: string): Promise<boolean> {
+    const key = `${table}.${column}`;
+    const cached = this.columnCache.get(key);
+    if (cached) {
+      if (cached.present || Date.now() - cached.checkedAt < 60_000) {
+        return cached.present;
+      }
+    }
+    try {
+      const res = await this.pool.query<{ present: boolean }>(
+        `SELECT EXISTS (
+           SELECT 1
+             FROM information_schema.columns
+            WHERE table_schema = 'public'
+              AND table_name = $1
+              AND column_name = $2
+         ) AS present`,
+        [table, column],
+      );
+      const present = Boolean(res.rows[0]?.present);
+      this.columnCache.set(key, { present, checkedAt: Date.now() });
+      return present;
+    } catch {
+      return false;
+    }
   }
 
   async close(): Promise<void> {
@@ -597,32 +628,34 @@ export class PostgresStore implements PortfolioStore {
   }
 
   async listPublicCertifications(): Promise<Array<Record<string, unknown>>> {
-    try {
-      const res = await this.pool.query(
-        `SELECT c.id, c.title, c.issuer, c.classification,
-                c.issue_date::text AS "issueDate", c.expiry_date::text AS "expiryDate",
-                c.credential_id AS "credentialId", c.credential_url AS "credentialUrl",
-                m.public_url AS "imageUrl", c.description
-           FROM public.certifications c
-           LEFT JOIN public.media_assets m
-             ON m.id = c.media_asset_id AND m.bucket_scope = 'public' AND m.status = 'ready'
-          WHERE c.editorial_state = 'published' AND c.visible = true
-          ORDER BY c.sort_order ASC, c.created_at ASC`,
-      );
-      return res.rows;
-    } catch (err) {
-      if (!isUndefinedColumnError(err)) throw err;
-      const res = await this.pool.query(
-        `SELECT id, title, issuer, classification,
-                issue_date::text AS "issueDate", expiry_date::text AS "expiryDate",
-                credential_id AS "credentialId", credential_url AS "credentialUrl",
-                NULL::text AS "imageUrl", description
-           FROM public.certifications
-          WHERE editorial_state = 'published' AND visible = true
-          ORDER BY sort_order ASC, created_at ASC`,
-      );
-      return res.rows;
+    if (await this.hasColumn('certifications', 'media_asset_id')) {
+      try {
+        const res = await this.pool.query(
+          `SELECT c.id, c.title, c.issuer, c.classification,
+                  c.issue_date::text AS "issueDate", c.expiry_date::text AS "expiryDate",
+                  c.credential_id AS "credentialId", c.credential_url AS "credentialUrl",
+                  m.public_url AS "imageUrl", c.description
+             FROM public.certifications c
+             LEFT JOIN public.media_assets m
+               ON m.id = c.media_asset_id AND m.bucket_scope = 'public' AND m.status = 'ready'
+            WHERE c.editorial_state = 'published' AND c.visible = true
+            ORDER BY c.sort_order ASC, c.created_at ASC`,
+        );
+        return res.rows;
+      } catch (err) {
+        if (!isUndefinedColumnError(err)) throw err;
+      }
     }
+    const res = await this.pool.query(
+      `SELECT id, title, issuer, classification,
+              issue_date::text AS "issueDate", expiry_date::text AS "expiryDate",
+              credential_id AS "credentialId", credential_url AS "credentialUrl",
+              NULL::text AS "imageUrl", description
+         FROM public.certifications
+        WHERE editorial_state = 'published' AND visible = true
+        ORDER BY sort_order ASC, created_at ASC`,
+    );
+    return res.rows;
   }
 
   async getPublicSiteSettings(): Promise<Record<string, unknown>> {
@@ -633,19 +666,23 @@ export class PostgresStore implements PortfolioStore {
     );
     const settingsMap = new Map(settingsRes.rows.map((r) => [r.key, r.value_json]));
 
-    let socialRows: Array<Record<string, unknown>>;
-    try {
-      const socialRes = await this.pool.query(
-        `SELECT provider, label, url, icon_key AS "iconKey", icon_url AS "iconUrl",
-                show_in_header AS "showInHeader", show_in_footer AS "showInFooter",
-                show_in_contact AS "showInContact", sort_order AS "sortOrder"
-           FROM public.social_links
-          WHERE enabled = true AND length(trim(url)) > 0
-          ORDER BY sort_order ASC`,
-      );
-      socialRows = socialRes.rows;
-    } catch (err) {
-      if (!isUndefinedColumnError(err)) throw err;
+    let socialRows: Array<Record<string, unknown>> | null = null;
+    if (await this.hasColumn('social_links', 'icon_url')) {
+      try {
+        const socialRes = await this.pool.query(
+          `SELECT provider, label, url, icon_key AS "iconKey", icon_url AS "iconUrl",
+                  show_in_header AS "showInHeader", show_in_footer AS "showInFooter",
+                  show_in_contact AS "showInContact", sort_order AS "sortOrder"
+             FROM public.social_links
+            WHERE enabled = true AND length(trim(url)) > 0
+            ORDER BY sort_order ASC`,
+        );
+        socialRows = socialRes.rows;
+      } catch (err) {
+        if (!isUndefinedColumnError(err)) throw err;
+      }
+    }
+    if (!socialRows) {
       const socialRes = await this.pool.query(
         `SELECT provider, label, url, icon_key AS "iconKey",
                 show_in_header AS "showInHeader", show_in_footer AS "showInFooter",
@@ -1138,73 +1175,38 @@ export class PostgresStore implements PortfolioStore {
   }
 
   async listAdminSocialLinks(): Promise<Array<Record<string, unknown>>> {
-    try {
-      const res = await this.pool.query(
-        `SELECT id, provider, label, url, enabled, show_in_header AS "showInHeader",
-                show_in_footer AS "showInFooter", show_in_contact AS "showInContact",
-                icon_key AS "iconKey", icon_url AS "iconUrl", sort_order AS "sortOrder"
-           FROM public.social_links
-          ORDER BY sort_order ASC, provider ASC`,
-      );
-      return res.rows.map(hydrateSocialIconUrl);
-    } catch (err) {
-      if (!isUndefinedColumnError(err)) throw err;
-      const res = await this.pool.query(
-        `SELECT id, provider, label, url, enabled, show_in_header AS "showInHeader",
-                show_in_footer AS "showInFooter", show_in_contact AS "showInContact",
-                icon_key AS "iconKey", sort_order AS "sortOrder"
-           FROM public.social_links
-          ORDER BY sort_order ASC, provider ASC`,
-      );
-      return res.rows.map(hydrateSocialIconUrl);
+    if (await this.hasColumn('social_links', 'icon_url')) {
+      try {
+        const res = await this.pool.query(
+          `SELECT id, provider, label, url, enabled, show_in_header AS "showInHeader",
+                  show_in_footer AS "showInFooter", show_in_contact AS "showInContact",
+                  icon_key AS "iconKey", icon_url AS "iconUrl", sort_order AS "sortOrder"
+             FROM public.social_links
+            ORDER BY sort_order ASC, provider ASC`,
+        );
+        return res.rows.map(hydrateSocialIconUrl);
+      } catch (err) {
+        if (!isUndefinedColumnError(err)) throw err;
+      }
     }
+    const res = await this.pool.query(
+      `SELECT id, provider, label, url, enabled, show_in_header AS "showInHeader",
+              show_in_footer AS "showInFooter", show_in_contact AS "showInContact",
+              icon_key AS "iconKey", sort_order AS "sortOrder"
+         FROM public.social_links
+        ORDER BY sort_order ASC, provider ASC`,
+    );
+    return res.rows.map(hydrateSocialIconUrl);
   }
 
   async createAdminSocialLink(input: AdminSocialLinkCreate): Promise<Record<string, unknown>> {
-    try {
-      const res = await this.pool.query(
-        `INSERT INTO public.social_links (
-           provider, label, url, enabled, show_in_header, show_in_footer, show_in_contact, icon_key, icon_url, sort_order
-         )
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $1, $8, $9)
-         ON CONFLICT (provider) DO UPDATE
-            SET label = EXCLUDED.label,
-                url = EXCLUDED.url,
-                enabled = EXCLUDED.enabled,
-                show_in_header = EXCLUDED.show_in_header,
-                show_in_footer = EXCLUDED.show_in_footer,
-                show_in_contact = EXCLUDED.show_in_contact,
-                icon_url = EXCLUDED.icon_url,
-                sort_order = EXCLUDED.sort_order
-         RETURNING id, provider, label, url, enabled, show_in_header AS "showInHeader",
-                   show_in_footer AS "showInFooter", show_in_contact AS "showInContact",
-                   icon_key AS "iconKey", icon_url AS "iconUrl", sort_order AS "sortOrder"`,
-        [
-          input.provider,
-          input.label,
-          input.url,
-          input.enabled,
-          input.showInHeader,
-          input.showInFooter,
-          input.showInContact,
-          input.iconUrl ?? '',
-          input.sortOrder,
-        ],
-      );
-      return hydrateSocialIconUrl(res.rows[0]!);
-    } catch (err) {
-      if (isCheckConstraintError(err)) {
-        throw new ValidationError(
-          'Run Supabase migration 202612060003 before creating custom social platforms.',
-        );
-      }
-      if (!isUndefinedColumnError(err)) throw err;
+    if (await this.hasColumn('social_links', 'icon_url')) {
       try {
         const res = await this.pool.query(
           `INSERT INTO public.social_links (
-             provider, label, url, enabled, show_in_header, show_in_footer, show_in_contact, icon_key, sort_order
+             provider, label, url, enabled, show_in_header, show_in_footer, show_in_contact, icon_key, icon_url, sort_order
            )
-           VALUES ($1, $2, $3, $4, $5, $6, $7, $1, $8)
+           VALUES ($1, $2, $3, $4, $5, $6, $7, $1, $8, $9)
            ON CONFLICT (provider) DO UPDATE
               SET label = EXCLUDED.label,
                   url = EXCLUDED.url,
@@ -1212,10 +1214,11 @@ export class PostgresStore implements PortfolioStore {
                   show_in_header = EXCLUDED.show_in_header,
                   show_in_footer = EXCLUDED.show_in_footer,
                   show_in_contact = EXCLUDED.show_in_contact,
+                  icon_url = EXCLUDED.icon_url,
                   sort_order = EXCLUDED.sort_order
            RETURNING id, provider, label, url, enabled, show_in_header AS "showInHeader",
                      show_in_footer AS "showInFooter", show_in_contact AS "showInContact",
-                     icon_key AS "iconKey", sort_order AS "sortOrder"`,
+                     icon_key AS "iconKey", icon_url AS "iconUrl", sort_order AS "sortOrder"`,
           [
             input.provider,
             input.label,
@@ -1224,78 +1227,118 @@ export class PostgresStore implements PortfolioStore {
             input.showInHeader,
             input.showInFooter,
             input.showInContact,
+            input.iconUrl ?? '',
             input.sortOrder,
           ],
         );
         return hydrateSocialIconUrl(res.rows[0]!);
-      } catch (legacyErr) {
-        if (isCheckConstraintError(legacyErr)) {
+      } catch (err) {
+        if (isCheckConstraintError(err)) {
           throw new ValidationError(
             'Run Supabase migration 202612060003 before creating custom social platforms.',
           );
         }
-        throw legacyErr;
+        if (!isUndefinedColumnError(err)) throw err;
       }
+    }
+    try {
+      const res = await this.pool.query(
+        `INSERT INTO public.social_links (
+           provider, label, url, enabled, show_in_header, show_in_footer, show_in_contact, icon_key, sort_order
+         )
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $1, $8)
+         ON CONFLICT (provider) DO UPDATE
+            SET label = EXCLUDED.label,
+                url = EXCLUDED.url,
+                enabled = EXCLUDED.enabled,
+                show_in_header = EXCLUDED.show_in_header,
+                show_in_footer = EXCLUDED.show_in_footer,
+                show_in_contact = EXCLUDED.show_in_contact,
+                sort_order = EXCLUDED.sort_order
+         RETURNING id, provider, label, url, enabled, show_in_header AS "showInHeader",
+                   show_in_footer AS "showInFooter", show_in_contact AS "showInContact",
+                   icon_key AS "iconKey", sort_order AS "sortOrder"`,
+        [
+          input.provider,
+          input.label,
+          input.url,
+          input.enabled,
+          input.showInHeader,
+          input.showInFooter,
+          input.showInContact,
+          input.sortOrder,
+        ],
+      );
+      return hydrateSocialIconUrl(res.rows[0]!);
+    } catch (legacyErr) {
+      if (isCheckConstraintError(legacyErr)) {
+        throw new ValidationError(
+          'Run Supabase migration 202612060003 before creating custom social platforms.',
+        );
+      }
+      throw legacyErr;
     }
   }
 
   async updateAdminSocialLink(input: AdminSocialLinkUpdate): Promise<Record<string, unknown>> {
-    try {
-      const res = await this.pool.query(
-        `UPDATE public.social_links
-            SET label = $2,
-                url = $3,
-                enabled = $4,
-                show_in_header = $5,
-                show_in_footer = $6,
-                show_in_contact = $7,
-                icon_url = COALESCE($8, icon_url),
-                sort_order = $9
-          WHERE provider = $1
-          RETURNING id, provider, label, url, enabled, show_in_header AS "showInHeader",
-                    show_in_footer AS "showInFooter", show_in_contact AS "showInContact",
-                    icon_key AS "iconKey", icon_url AS "iconUrl", sort_order AS "sortOrder"`,
-        [
-          input.provider,
-          input.label,
-          input.url,
-          input.enabled,
-          input.showInHeader,
-          input.showInFooter,
-          input.showInContact,
-          input.iconUrl ?? '',
-          input.sortOrder,
-        ],
-      );
-      return hydrateSocialIconUrl(res.rows[0]!);
-    } catch (err) {
-      if (!isUndefinedColumnError(err)) throw err;
-      const res = await this.pool.query(
-        `UPDATE public.social_links
-            SET label = $2,
-                url = $3,
-                enabled = $4,
-                show_in_header = $5,
-                show_in_footer = $6,
-                show_in_contact = $7,
-                sort_order = $8
-          WHERE provider = $1
-          RETURNING id, provider, label, url, enabled, show_in_header AS "showInHeader",
-                    show_in_footer AS "showInFooter", show_in_contact AS "showInContact",
-                    icon_key AS "iconKey", sort_order AS "sortOrder"`,
-        [
-          input.provider,
-          input.label,
-          input.url,
-          input.enabled,
-          input.showInHeader,
-          input.showInFooter,
-          input.showInContact,
-          input.sortOrder,
-        ],
-      );
-      return hydrateSocialIconUrl(res.rows[0]!);
+    if (await this.hasColumn('social_links', 'icon_url')) {
+      try {
+        const res = await this.pool.query(
+          `UPDATE public.social_links
+              SET label = $2,
+                  url = $3,
+                  enabled = $4,
+                  show_in_header = $5,
+                  show_in_footer = $6,
+                  show_in_contact = $7,
+                  icon_url = COALESCE($8, icon_url),
+                  sort_order = $9
+            WHERE provider = $1
+            RETURNING id, provider, label, url, enabled, show_in_header AS "showInHeader",
+                      show_in_footer AS "showInFooter", show_in_contact AS "showInContact",
+                      icon_key AS "iconKey", icon_url AS "iconUrl", sort_order AS "sortOrder"`,
+          [
+            input.provider,
+            input.label,
+            input.url,
+            input.enabled,
+            input.showInHeader,
+            input.showInFooter,
+            input.showInContact,
+            input.iconUrl ?? '',
+            input.sortOrder,
+          ],
+        );
+        return hydrateSocialIconUrl(res.rows[0]!);
+      } catch (err) {
+        if (!isUndefinedColumnError(err)) throw err;
+      }
     }
+    const res = await this.pool.query(
+      `UPDATE public.social_links
+          SET label = $2,
+              url = $3,
+              enabled = $4,
+              show_in_header = $5,
+              show_in_footer = $6,
+              show_in_contact = $7,
+              sort_order = $8
+        WHERE provider = $1
+        RETURNING id, provider, label, url, enabled, show_in_header AS "showInHeader",
+                  show_in_footer AS "showInFooter", show_in_contact AS "showInContact",
+                  icon_key AS "iconKey", sort_order AS "sortOrder"`,
+      [
+        input.provider,
+        input.label,
+        input.url,
+        input.enabled,
+        input.showInHeader,
+        input.showInFooter,
+        input.showInContact,
+        input.sortOrder,
+      ],
+    );
+    return hydrateSocialIconUrl(res.rows[0]!);
   }
 
   async deleteAdminSocialLink(provider: string): Promise<boolean> {
@@ -1432,69 +1475,75 @@ export class PostgresStore implements PortfolioStore {
   }
 
   async listAdminCertifications(): Promise<Array<Record<string, unknown>>> {
-    try {
-      const res = await this.pool.query(
-        `SELECT c.id, c.title, c.issuer, c.classification,
-                c.issue_date::text AS "issueDate", c.expiry_date::text AS "expiryDate",
-                c.credential_id AS "credentialId", c.credential_url AS "credentialUrl",
-                c.media_asset_id AS "mediaAssetId",
-                m.public_url AS "imageUrl",
-                c.description, c.editorial_state AS "editorialState",
-                c.visible, c.sort_order AS "sortOrder", c.version,
-                c.created_at AS "createdAt", c.updated_at AS "updatedAt"
-           FROM public.certifications c
-           LEFT JOIN public.media_assets m ON m.id = c.media_asset_id AND m.status = 'ready'
-          ORDER BY c.sort_order ASC, c.created_at ASC`,
-      );
-      return res.rows;
-    } catch (err) {
-      if (!isUndefinedColumnError(err)) throw err;
-      const res = await this.pool.query(
-        `SELECT id, title, issuer, classification,
-                issue_date::text AS "issueDate", expiry_date::text AS "expiryDate",
-                credential_id AS "credentialId", credential_url AS "credentialUrl",
-                NULL::uuid AS "mediaAssetId",
-                NULL::text AS "imageUrl",
-                description, editorial_state AS "editorialState",
-                visible, sort_order AS "sortOrder", version,
-                created_at AS "createdAt", updated_at AS "updatedAt"
-           FROM public.certifications
-          ORDER BY sort_order ASC, created_at ASC`,
-      );
-      return res.rows;
+    if (await this.hasColumn('certifications', 'media_asset_id')) {
+      try {
+        const res = await this.pool.query(
+          `SELECT c.id, c.title, c.issuer, c.classification,
+                  c.issue_date::text AS "issueDate", c.expiry_date::text AS "expiryDate",
+                  c.credential_id AS "credentialId", c.credential_url AS "credentialUrl",
+                  c.media_asset_id AS "mediaAssetId",
+                  m.public_url AS "imageUrl",
+                  c.description, c.editorial_state AS "editorialState",
+                  c.visible, c.sort_order AS "sortOrder", c.version,
+                  c.created_at AS "createdAt", c.updated_at AS "updatedAt"
+             FROM public.certifications c
+             LEFT JOIN public.media_assets m ON m.id = c.media_asset_id AND m.status = 'ready'
+            ORDER BY c.sort_order ASC, c.created_at ASC`,
+        );
+        return res.rows;
+      } catch (err) {
+        if (!isUndefinedColumnError(err)) throw err;
+      }
     }
+    const res = await this.pool.query(
+      `SELECT id, title, issuer, classification,
+              issue_date::text AS "issueDate", expiry_date::text AS "expiryDate",
+              credential_id AS "credentialId", credential_url AS "credentialUrl",
+              NULL::uuid AS "mediaAssetId",
+              NULL::text AS "imageUrl",
+              description, editorial_state AS "editorialState",
+              visible, sort_order AS "sortOrder", version,
+              created_at AS "createdAt", updated_at AS "updatedAt"
+         FROM public.certifications
+        ORDER BY sort_order ASC, created_at ASC`,
+    );
+    return res.rows;
   }
 
   async createAdminCertification(
     input: AdminCertificationCreate,
   ): Promise<Record<string, unknown>> {
-    let createdId: string;
-    try {
-      const res = await this.pool.query<{ id: string }>(
-        `INSERT INTO public.certifications (
-           title, issuer, classification, issue_date, expiry_date,
-           credential_id, credential_url, media_asset_id, description, editorial_state, visible, sort_order
-         )
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
-         RETURNING id`,
-        [
-          input.title,
-          input.issuer,
-          input.classification,
-          input.issueDate ?? null,
-          input.expiryDate ?? null,
-          input.credentialId ?? null,
-          input.credentialUrl ?? null,
-          input.mediaAssetId ?? null,
-          input.description,
-          input.editorialState,
-          input.visible,
-          input.sortOrder,
-        ],
-      );
-      createdId = res.rows[0]!.id;
-    } catch (err) {
-      if (!isUndefinedColumnError(err)) throw err;
+    let createdId: string | undefined;
+    if (await this.hasColumn('certifications', 'media_asset_id')) {
+      try {
+        const res = await this.pool.query<{ id: string }>(
+          `INSERT INTO public.certifications (
+             title, issuer, classification, issue_date, expiry_date,
+             credential_id, credential_url, media_asset_id, description, editorial_state, visible, sort_order
+           )
+           VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
+           RETURNING id`,
+          [
+            input.title,
+            input.issuer,
+            input.classification,
+            input.issueDate ?? null,
+            input.expiryDate ?? null,
+            input.credentialId ?? null,
+            input.credentialUrl ?? null,
+            input.mediaAssetId ?? null,
+            input.description,
+            input.editorialState,
+            input.visible,
+            input.sortOrder,
+          ],
+        );
+        createdId = res.rows[0]!.id;
+      } catch (err) {
+        if (!isUndefinedColumnError(err)) throw err;
+      }
+    }
+    if (!createdId) {
       const res = await this.pool.query<{ id: string }>(
         `INSERT INTO public.certifications (
            title, issuer, classification, issue_date, expiry_date,
@@ -1527,49 +1576,54 @@ export class PostgresStore implements PortfolioStore {
     input: AdminCertificationUpdate,
   ): Promise<Record<string, unknown> | null> {
     let updatedId: string | undefined;
-    try {
-      const res = await this.pool.query<{ id: string }>(
-        `UPDATE public.certifications
-            SET title = COALESCE($3, title),
-                issuer = COALESCE($4, issuer),
-                classification = COALESCE($5, classification),
-                issue_date = CASE WHEN $6::boolean THEN $7::date ELSE issue_date END,
-                expiry_date = CASE WHEN $8::boolean THEN $9::date ELSE expiry_date END,
-                credential_id = CASE WHEN $10::boolean THEN $11 ELSE credential_id END,
-                credential_url = CASE WHEN $12::boolean THEN $13 ELSE credential_url END,
-                media_asset_id = CASE WHEN $14::boolean THEN $15::uuid ELSE media_asset_id END,
-                description = COALESCE($16, description),
-                editorial_state = COALESCE($17, editorial_state),
-                visible = COALESCE($18, visible),
-                sort_order = COALESCE($19, sort_order),
-                version = version + 1
-          WHERE id = $1 AND version = $2
-          RETURNING id`,
-        [
-          id,
-          input.version,
-          input.title ?? null,
-          input.issuer ?? null,
-          input.classification ?? null,
-          input.issueDate !== undefined,
-          input.issueDate ?? null,
-          input.expiryDate !== undefined,
-          input.expiryDate ?? null,
-          input.credentialId !== undefined,
-          input.credentialId ?? null,
-          input.credentialUrl !== undefined,
-          input.credentialUrl ?? null,
-          input.mediaAssetId !== undefined,
-          input.mediaAssetId ?? null,
-          input.description ?? null,
-          input.editorialState ?? null,
-          input.visible ?? null,
-          input.sortOrder ?? null,
-        ],
-      );
-      updatedId = res.rows[0]?.id;
-    } catch (err) {
-      if (!isUndefinedColumnError(err)) throw err;
+    if (await this.hasColumn('certifications', 'media_asset_id')) {
+      try {
+        const res = await this.pool.query<{ id: string }>(
+          `UPDATE public.certifications
+              SET title = COALESCE($3, title),
+                  issuer = COALESCE($4, issuer),
+                  classification = COALESCE($5, classification),
+                  issue_date = CASE WHEN $6::boolean THEN $7::date ELSE issue_date END,
+                  expiry_date = CASE WHEN $8::boolean THEN $9::date ELSE expiry_date END,
+                  credential_id = CASE WHEN $10::boolean THEN $11 ELSE credential_id END,
+                  credential_url = CASE WHEN $12::boolean THEN $13 ELSE credential_url END,
+                  media_asset_id = CASE WHEN $14::boolean THEN $15::uuid ELSE media_asset_id END,
+                  description = COALESCE($16, description),
+                  editorial_state = COALESCE($17, editorial_state),
+                  visible = COALESCE($18, visible),
+                  sort_order = COALESCE($19, sort_order),
+                  version = version + 1
+            WHERE id = $1 AND version = $2
+            RETURNING id`,
+          [
+            id,
+            input.version,
+            input.title ?? null,
+            input.issuer ?? null,
+            input.classification ?? null,
+            input.issueDate !== undefined,
+            input.issueDate ?? null,
+            input.expiryDate !== undefined,
+            input.expiryDate ?? null,
+            input.credentialId !== undefined,
+            input.credentialId ?? null,
+            input.credentialUrl !== undefined,
+            input.credentialUrl ?? null,
+            input.mediaAssetId !== undefined,
+            input.mediaAssetId ?? null,
+            input.description ?? null,
+            input.editorialState ?? null,
+            input.visible ?? null,
+            input.sortOrder ?? null,
+          ],
+        );
+        updatedId = res.rows[0]?.id;
+        if (!updatedId) return null;
+      } catch (err) {
+        if (!isUndefinedColumnError(err)) throw err;
+      }
+    }
+    if (!updatedId) {
       const res = await this.pool.query<{ id: string }>(
         `UPDATE public.certifications
             SET title = COALESCE($3, title),
@@ -2158,26 +2212,30 @@ export class PostgresStore implements PortfolioStore {
       experienceLogos: number;
       certifications: number;
       resumeVersions: number;
-    };
-    try {
-      const res = await this.pool.query<{
-        projectLinks: number;
-        profileAvatars: number;
-        experienceLogos: number;
-        certifications: number;
-        resumeVersions: number;
-      }>(
-        `SELECT
-           (SELECT count(*)::int FROM public.project_media WHERE media_asset_id = $1) AS "projectLinks",
-           (SELECT count(*)::int FROM public.profile WHERE avatar_media_id = $1) AS "profileAvatars",
-           (SELECT count(*)::int FROM public.experiences WHERE logo_media_id = $1) AS "experienceLogos",
-           (SELECT count(*)::int FROM public.certifications WHERE media_asset_id = $1) AS "certifications",
-           (SELECT count(*)::int FROM public.resume_versions WHERE media_asset_id = $1) AS "resumeVersions"`,
-        [id],
-      );
-      row = res.rows[0]!;
-    } catch (err) {
-      if (!isUndefinedColumnError(err)) throw err;
+    } | null = null;
+    if (await this.hasColumn('certifications', 'media_asset_id')) {
+      try {
+        const res = await this.pool.query<{
+          projectLinks: number;
+          profileAvatars: number;
+          experienceLogos: number;
+          certifications: number;
+          resumeVersions: number;
+        }>(
+          `SELECT
+             (SELECT count(*)::int FROM public.project_media WHERE media_asset_id = $1) AS "projectLinks",
+             (SELECT count(*)::int FROM public.profile WHERE avatar_media_id = $1) AS "profileAvatars",
+             (SELECT count(*)::int FROM public.experiences WHERE logo_media_id = $1) AS "experienceLogos",
+             (SELECT count(*)::int FROM public.certifications WHERE media_asset_id = $1) AS "certifications",
+             (SELECT count(*)::int FROM public.resume_versions WHERE media_asset_id = $1) AS "resumeVersions"`,
+          [id],
+        );
+        row = res.rows[0]!;
+      } catch (err) {
+        if (!isUndefinedColumnError(err)) throw err;
+      }
+    }
+    if (!row) {
       const res = await this.pool.query<{
         projectLinks: number;
         profileAvatars: number;

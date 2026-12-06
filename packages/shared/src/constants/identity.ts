@@ -46,7 +46,7 @@ export const DEFAULT_EMAIL_ACKNOWLEDGEMENT = {
   enabled: true,
 } as const;
 
-export const LUCIDE_ICON_BASE = 'https://cdn.jsdelivr.net/npm/lucide-static@0.475.0/icons';
+export const LUCIDE_ICON_BASE = 'https://cdn.jsdelivr.net/npm/lucide-static@0.577.0/icons';
 
 export const SOCIAL_PROVIDER_SLOTS = [
   {

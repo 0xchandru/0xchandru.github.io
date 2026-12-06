@@ -624,7 +624,7 @@ export function SocialLinksPage() {
                 <input
                   type="url"
                   className="admin-input min-w-0 flex-1 font-mono text-xs"
-                  placeholder="https://cdn.jsdelivr.net/npm/lucide-static@0.475.0/icons/globe.svg"
+                  placeholder="https://cdn.jsdelivr.net/npm/lucide-static@0.577.0/icons/globe.svg"
                   value={form.iconUrl}
                   onChange={(e) => setForm({ ...form, iconUrl: e.target.value })}
                 />

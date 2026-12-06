@@ -42,3 +42,4 @@ pnpm-debug.log*
 # Local archive / ignored scratch
 others/
 supabase/.temp/
+supabase_logs.json

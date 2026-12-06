@@ -1,4 +1,4 @@
-import type { SVGProps } from 'react';
+import { useState, type SVGProps } from 'react';
 
 type IconProps = SVGProps<SVGSVGElement>;
 
@@ -434,9 +434,13 @@ export function SocialBrandBadge({
     website: { bg: 'bg-emerald-600 text-white', label: 'WEB' },
   };
   const cfg = styles[key] ?? { bg: 'bg-blue-600 text-white', label: key.slice(0, 2).toUpperCase() };
-  const cleanIcon = iconUrl?.trim();
+  const [failedSrc, setFailedSrc] = useState<string | null>(null);
+  const cleanIcon = iconUrl?.trim().replace('lucide-static@0.475.0', 'lucide-static@0.577.0');
+  const isMonochromeSvg = Boolean(
+    cleanIcon && (cleanIcon.includes('lucide-static') || cleanIcon.includes('simple-icons')),
+  );
 
-  if (cleanIcon) {
+  if (cleanIcon && failedSrc !== cleanIcon) {
     return (
       <span
         className={`inline-flex h-10 w-10 shrink-0 items-center justify-center overflow-hidden rounded-xl shadow-sm ${cfg.bg}`}
@@ -447,7 +451,8 @@ export function SocialBrandBadge({
           alt={label || provider}
           loading="lazy"
           decoding="async"
-          className="h-5 w-5 object-contain brightness-0 invert"
+          onError={() => setFailedSrc(cleanIcon)}
+          className={`h-5 w-5 object-contain ${isMonochromeSvg ? 'brightness-0 invert' : ''}`}
         />
       </span>
     );
