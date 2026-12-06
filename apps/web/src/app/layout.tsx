@@ -4,6 +4,7 @@ import '@/styles/legacy.css';
 
 import type { Metadata, Viewport } from 'next';
 import { Inter } from 'next/font/google';
+import Script from 'next/script';
 import { CANONICAL_IDENTITY } from '@portfolio/shared';
 
 const inter = Inter({
@@ -66,7 +67,18 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <link rel="stylesheet" href="https://fonts.cdnfonts.com/css/valorant" />
         <link rel="alternate" type="text/plain" href="/llms.txt" />
       </head>
-      <body className={inter.className}>{children}</body>
+      <body className={inter.className}>
+        {children}
+        <Script
+          src="https://www.googletagmanager.com/gtm.js?id=GTM-WHQ9L89G"
+          strategy="afterInteractive"
+        />
+        <Script id="google-tag-manager-init" strategy="afterInteractive">
+          {`window.dataLayer = window.dataLayer || [];
+function gtag(){dataLayer.push(arguments);}
+gtag('js', new Date());`}
+        </Script>
+      </body>
     </html>
   );
 }

@@ -245,7 +245,7 @@ export function AdminLayout({ children }: { children: ReactNode }) {
             onClick={() => void logout()}
             title="Sign out"
             aria-label="Sign out"
-            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-[var(--text-muted)] transition hover:bg-[var(--bg-muted)] hover:text-rose-500"
+            className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-[var(--text-muted)] transition hover:bg-[var(--bg-muted)] hover:text-rose-500"
           >
             <LogOutIcon className="h-4 w-4" />
           </button>
@@ -255,10 +255,10 @@ export function AdminLayout({ children }: { children: ReactNode }) {
   );
 
   return (
-    <div className="flex min-h-screen bg-[var(--bg-canvas)] text-[var(--text-primary)]">
-      {/* Desktop Sticky Rail */}
-      <aside className="admin-sidebar hidden w-60 shrink-0 border-r lg:block">
-        <div className="sticky top-0 h-screen">{renderSidebarInner(false)}</div>
+    <div className="flex min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-primary)] lg:h-dvh lg:overflow-hidden">
+      {/* Desktop Sticky / Pinned Left Rail */}
+      <aside className="admin-sidebar hidden h-full w-60 shrink-0 border-r lg:block">
+        <div className="sticky top-0 h-full">{renderSidebarInner(false)}</div>
       </aside>
 
       {/* Mobile Navigation Drawer */}
@@ -275,16 +275,16 @@ export function AdminLayout({ children }: { children: ReactNode }) {
         </div>
       ) : null}
 
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="admin-sidebar sticky top-0 z-30 flex items-center justify-between gap-2 border-b px-2.5 py-2.5 backdrop-blur-md sm:gap-3 sm:px-5 lg:px-6">
+      <div className="flex min-w-0 flex-1 flex-col lg:h-full lg:overflow-hidden">
+        <header className="admin-sidebar sticky top-0 z-30 flex shrink-0 items-center justify-between gap-2 border-b px-2.5 py-2.5 backdrop-blur-md sm:gap-3 sm:px-5 lg:px-6">
           <div className="flex min-w-0 items-center gap-2 sm:gap-3">
             <button
               type="button"
-              className="admin-surface inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)] hover:text-[var(--text-primary)] lg:hidden"
+              className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--text-secondary)] transition hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)] lg:hidden"
               onClick={() => setDrawerOpen(true)}
               aria-label="Open navigation menu"
             >
-              <MenuIcon className="h-4 w-4" />
+              <MenuIcon className="h-5 w-5" />
             </button>
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 text-[10px] font-medium text-[var(--text-muted)] sm:text-[11px]">
@@ -302,21 +302,21 @@ export function AdminLayout({ children }: { children: ReactNode }) {
             </div>
           </div>
 
-          <div className="flex shrink-0 items-center gap-1.5 sm:gap-2">
+          <div className="flex shrink-0 items-center gap-1 sm:gap-2">
             <button
               type="button"
               onClick={() => setPaletteOpen(true)}
               aria-label="Open command palette"
-              className="admin-surface inline-flex h-9 items-center gap-2 rounded-lg px-2 text-xs text-[var(--text-muted)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] sm:px-3"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full text-[var(--text-secondary)] transition hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)] sm:w-auto sm:gap-2 sm:border sm:border-[var(--border-subtle)] sm:bg-[var(--bg-surface)] sm:px-3.5 sm:text-xs sm:text-[var(--text-muted)] sm:hover:border-[var(--border-strong)]"
             >
-              <SearchIcon className="h-3.5 w-3.5 shrink-0" />
+              <SearchIcon className="h-4 w-4 shrink-0 sm:h-3.5 sm:w-3.5" />
               <span className="hidden md:inline">Quick jump...</span>
-              <kbd className="hidden rounded border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)] sm:inline">
+              <kbd className="hidden rounded-full border border-[var(--border-subtle)] bg-[var(--bg-muted)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--text-secondary)] sm:inline">
                 Ctrl K
               </kbd>
             </button>
 
-            <ThemeToggleButton />
+            <ThemeToggleButton variant="topbar" />
 
             <a
               href={PUBLIC_WEB_URL}
@@ -324,17 +324,19 @@ export function AdminLayout({ children }: { children: ReactNode }) {
               rel="noopener noreferrer"
               title="View Live Site"
               aria-label="View Live Site"
-              className="admin-surface inline-flex h-9 items-center gap-1.5 rounded-lg px-2 text-xs font-medium text-[var(--text-primary)] transition hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-hover)] sm:px-3"
+              className="inline-flex h-9 w-9 items-center justify-center rounded-full text-[var(--text-secondary)] transition hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)] sm:w-auto sm:gap-1.5 sm:border sm:border-[var(--border-subtle)] sm:bg-[var(--bg-surface)] sm:px-3.5 sm:text-xs sm:font-medium sm:text-[var(--text-primary)] sm:hover:border-[var(--border-strong)] sm:hover:bg-[var(--bg-surface-hover)]"
             >
               <span className="hidden sm:inline">View Live Site</span>
-              <ExternalLinkIcon className="h-3.5 w-3.5 text-[var(--text-muted)]" />
+              <ExternalLinkIcon className="h-4 w-4 text-current sm:h-3.5 sm:w-3.5 sm:text-[var(--text-muted)]" />
             </a>
           </div>
         </header>
 
-        <main className="w-full min-w-0 flex-1 px-2.5 py-3.5 pb-24 sm:px-5 sm:py-5 sm:pb-24 lg:px-6 lg:py-6 lg:pb-8">
-          {children}
-        </main>
+        <div className="flex-1 lg:overflow-y-auto">
+          <main className="w-full min-w-0 px-2.5 py-3.5 pb-24 sm:px-5 sm:py-5 sm:pb-24 lg:px-6 lg:py-6 lg:pb-8">
+            {children}
+          </main>
+        </div>
       </div>
 
       {/* Mobile Bottom Dock Navigation */}

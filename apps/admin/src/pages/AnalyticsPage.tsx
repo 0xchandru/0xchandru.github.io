@@ -146,7 +146,7 @@ export function AnalyticsPage() {
               key={w}
               type="button"
               onClick={() => setDays(w)}
-              className={`min-h-[36px] rounded-lg px-3 text-xs font-semibold transition ${
+              className={`min-h-[36px] rounded-full px-3.5 text-xs font-semibold transition ${
                 days === w
                   ? 'bg-[var(--accent)] text-white shadow-sm shadow-blue-600/25'
                   : 'admin-surface text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -161,7 +161,7 @@ export function AnalyticsPage() {
           <button
             type="button"
             onClick={() => setLivePolling((v) => !v)}
-            className="admin-surface inline-flex min-h-[36px] items-center gap-1.5 rounded-lg px-2.5 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)]"
+            className="admin-surface inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)]"
             title="Toggle 15-second live polling"
           >
             <span

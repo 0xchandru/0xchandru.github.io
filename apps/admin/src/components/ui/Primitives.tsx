@@ -43,7 +43,7 @@ export function Button({
   return (
     <button
       {...props}
-      className={`inline-flex items-center justify-center gap-2 rounded-lg transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50 ${sizeClass} ${variantClass} ${className}`}
+      className={`inline-flex items-center justify-center gap-2 rounded-full transition-colors duration-150 disabled:cursor-not-allowed disabled:opacity-50 ${sizeClass} ${variantClass} ${className}`}
     >
       {children}
     </button>
@@ -202,14 +202,14 @@ export function SearchBar({
         onChange={(e) => onChange(e.target.value)}
         placeholder={placeholder}
         aria-label={ariaLabel || placeholder}
-        className="admin-input admin-search-input"
+        className="admin-input admin-search-input rounded-full"
       />
       {value ? (
         <button
           type="button"
           onClick={() => onChange('')}
           aria-label="Clear search"
-          className="absolute right-2 inline-flex h-6 w-6 items-center justify-center rounded-md text-[var(--text-muted)] hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]"
+          className="absolute right-2.5 inline-flex h-6 w-6 items-center justify-center rounded-full text-[var(--text-muted)] hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]"
         >
           <CloseIcon className="h-3.5 w-3.5" />
         </button>
@@ -259,7 +259,7 @@ export function CompactToolbar({
           onClick={onOpenFilters}
           aria-label={filterAriaLabel}
           title={filterAriaLabel}
-          className={`admin-surface relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl transition hover:border-[var(--border-strong)] ${
+          className={`admin-surface relative inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full transition hover:border-[var(--border-strong)] ${
             hasActiveFilters
               ? 'border-[var(--accent)] text-[var(--accent)]'
               : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
@@ -404,7 +404,7 @@ export function ToggleSwitch({
 /**
  * Icon-only Light / Dark theme toggle button for top bar & login screen.
  */
-export function ThemeToggleButton() {
+export function ThemeToggleButton({ variant = 'surface' }: { variant?: 'surface' | 'topbar' }) {
   const { resolved, setPreference } = useTheme();
   const isDark = resolved === 'dark';
 
@@ -418,7 +418,11 @@ export function ThemeToggleButton() {
       onClick={handleToggle}
       aria-label={isDark ? 'Switch to light mode' : 'Switch to dark mode'}
       title={isDark ? 'Switch to Light Mode' : 'Switch to Dark Mode'}
-      className="admin-surface inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-lg text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+      className={
+        variant === 'topbar'
+          ? 'inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--text-secondary)] transition hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]'
+          : 'admin-surface inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]'
+      }
     >
       {isDark ? (
         <SunIcon className="h-4 w-4 text-amber-400" />

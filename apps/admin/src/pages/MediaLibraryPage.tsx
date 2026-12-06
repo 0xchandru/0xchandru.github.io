@@ -275,7 +275,7 @@ export function MediaLibraryPage() {
             onClick={() => void mediaQuery.refetch()}
             aria-label="Refresh media library"
             title="Refresh media library"
-            className="admin-surface inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+            className="admin-surface inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
           >
             <RefreshIcon className={`h-4 w-4 ${mediaQuery.isFetching ? 'animate-spin' : ''}`} />
           </button>
