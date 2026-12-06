@@ -15,10 +15,12 @@ import {
 } from './integrations/identityProvider.js';
 import { CloudflareR2StorageProvider, type StorageProvider } from './integrations/r2Storage.js';
 import { CloudflareTurnstileVerifier, type TurnstileVerifier } from './integrations/turnstile.js';
+import { Ga4AnalyticsService } from './integrations/ga4Provider.js';
 import { createAuthMiddleware } from './middleware/auth.js';
 import { createAdminRouter } from './modules/admin/admin.routes.js';
 import { createAuthRouter } from './modules/auth/auth.routes.js';
 import { AuthService } from './modules/auth/auth.service.js';
+import { createGa4IntegrationRouter } from './modules/integrations/ga4Callback.routes.js';
 import { createGmailIntegrationRouter } from './modules/integrations/gmailCallback.routes.js';
 import { createPublicRouter } from './modules/public/public.routes.js';
 import { buildOpenApiDocument } from './modules/system/openapi.js';
@@ -57,6 +59,10 @@ export function createApp(deps: AppDeps = {}) {
   const gmailProvider = deps.gmailProvider ?? new GoogleGmailProvider(env, runtimeFlags);
   const storage = deps.storage ?? new CloudflareR2StorageProvider(env);
   const turnstile = deps.turnstile ?? new CloudflareTurnstileVerifier(env);
+  const ga4Service = new Ga4AnalyticsService(
+    env,
+    'pool' in store ? (store as PostgresStore).pool : null,
+  );
 
   const app = express();
   app.disable('x-powered-by');
@@ -178,6 +184,15 @@ export function createApp(deps: AppDeps = {}) {
   );
 
   app.use(
+    '/v1/integrations',
+    createGa4IntegrationRouter({
+      env,
+      store,
+      ga4Service,
+    }),
+  );
+
+  app.use(
     '/v1/public',
     createPublicRouter({
       env,
@@ -195,6 +210,7 @@ export function createApp(deps: AppDeps = {}) {
       storage,
       emailProvider,
       gmailProvider,
+      ga4Service,
       identityProvider,
       turnstile,
       authMiddleware,

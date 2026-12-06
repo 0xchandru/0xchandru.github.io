@@ -22,6 +22,7 @@ import {
   ChevronDownIcon,
   EditIcon,
   ExternalLinkIcon,
+  GripVerticalIcon,
   PlusIcon,
   RefreshIcon,
   ShareIcon,
@@ -83,13 +84,40 @@ interface SocialFormState {
   sortOrder: number;
 }
 
+function DropPlacementSlot({
+  draggingLabel,
+  onDrop,
+}: {
+  draggingLabel: string;
+  onDrop: () => void;
+}) {
+  return (
+    <div
+      onDragOver={(e: DragEvent<HTMLDivElement>) => {
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'move';
+      }}
+      onDrop={(e: DragEvent<HTMLDivElement>) => {
+        e.preventDefault();
+        onDrop();
+      }}
+      className="flex h-14 items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-[var(--accent)] bg-[var(--accent-soft)] px-4 text-xs font-semibold text-[var(--accent)] transition-all"
+    >
+      <span>Place &ldquo;{draggingLabel}&rdquo; here</span>
+    </div>
+  );
+}
+
 export function SocialLinksPage() {
   const qc = useQueryClient();
   const { pushToast } = useToast();
 
   const [rowsDraft, setRowsDraft] = useState<SocialLinkRecord[] | null>(null);
   const [draggingProvider, setDraggingProvider] = useState<string | null>(null);
-  const [dragOverProvider, setDragOverProvider] = useState<string | null>(null);
+  const [dropTarget, setDropTarget] = useState<{
+    provider: string;
+    position: 'before' | 'after';
+  } | null>(null);
   const [queueSaving, setQueueSaving] = useState(false);
 
   const [modalOpen, setModalOpen] = useState(false);
@@ -150,6 +178,9 @@ export function SocialLinksPage() {
   const enqueueReorder = (nextRows: SocialLinkRecord[]) => {
     const normalized = nextRows.map((item, idx) => ({ ...item, sortOrder: idx + 1 }));
     setRowsDraft(normalized);
+    qc.setQueryData<{ items: SocialLinkRecord[] }>(['admin', 'social-links'], {
+      items: normalized,
+    });
     queuedOrderRef.current = normalized.map((r) => ({
       provider: r.provider,
       sortOrder: r.sortOrder,
@@ -337,22 +368,46 @@ export function SocialLinksPage() {
   };
 
   // Full-row hold & drag reorder
-  const handleDropOnRow = (targetProvider: string) => {
-    if (!draggingProvider || draggingProvider === targetProvider) {
+  const commitReorder = (
+    sourceProvider: string,
+    target: { provider: string; position: 'before' | 'after' } | null,
+  ) => {
+    if (!target || sourceProvider === target.provider) {
       setDraggingProvider(null);
-      setDragOverProvider(null);
+      setDropTarget(null);
       return;
     }
-    const fromIdx = rows.findIndex((r) => r.provider === draggingProvider);
-    const toIdx = rows.findIndex((r) => r.provider === targetProvider);
-    if (fromIdx < 0 || toIdx < 0) return;
+
+    const fromIdx = rows.findIndex((r) => r.provider === sourceProvider);
+    const targetIdx = rows.findIndex((r) => r.provider === target.provider);
+    if (fromIdx < 0 || targetIdx < 0) return;
 
     const next = [...rows];
     const [moved] = next.splice(fromIdx, 1);
-    next.splice(toIdx, 0, moved!);
+    const adjustedTargetIdx = next.findIndex((r) => r.provider === target.provider);
+    if (adjustedTargetIdx < 0) return;
+
+    const insertIdx = target.position === 'after' ? adjustedTargetIdx + 1 : adjustedTargetIdx;
+    next.splice(insertIdx, 0, moved!);
+
     setDraggingProvider(null);
-    setDragOverProvider(null);
+    setDropTarget(null);
     enqueueReorder(next);
+  };
+
+  const resolveDropTargetAtY = (clientY: number, sourceProvider: string) => {
+    const els = document.querySelectorAll<HTMLElement>('[data-social-row]');
+    for (const el of els) {
+      const provider = el.dataset.socialRow;
+      if (!provider || provider === sourceProvider) continue;
+      const rect = el.getBoundingClientRect();
+      if (clientY >= rect.top - 12 && clientY <= rect.bottom + 12) {
+        const position: 'before' | 'after' =
+          clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+        return { provider, position };
+      }
+    }
+    return null;
   };
 
   useEffect(() => {
@@ -429,105 +484,173 @@ export function SocialLinksPage() {
         </div>
       </div>
 
-      {/* Borderless Full-Width Draggable Rows (No Left Chevrons) */}
+      {/* Draggable Rows with Left 6-Dot Handle + Visual Drop-Placing Slot */}
       <div className="space-y-2.5">
         {rows.map((row) => {
           const isDragging = draggingProvider === row.provider;
-          const isOver = dragOverProvider === row.provider && draggingProvider !== row.provider;
+          const showBeforeSlot =
+            Boolean(draggingProvider) &&
+            !isDragging &&
+            dropTarget?.provider === row.provider &&
+            dropTarget.position === 'before';
+          const showAfterSlot =
+            Boolean(draggingProvider) &&
+            !isDragging &&
+            dropTarget?.provider === row.provider &&
+            dropTarget.position === 'after';
           const displayIconUrl = row.iconUrl || getDefaultLucideIcon(row.provider);
+          const draggingLabel =
+            rows.find((r) => r.provider === draggingProvider)?.label || 'Platform';
 
           return (
-            <div
-              key={row.provider}
-              draggable
-              onDragStart={(e: DragEvent<HTMLDivElement>) => {
-                setDraggingProvider(row.provider);
-                e.dataTransfer.effectAllowed = 'move';
-                e.dataTransfer.setData('text/plain', row.provider);
-              }}
-              onDragOver={(e: DragEvent<HTMLDivElement>) => {
-                e.preventDefault();
-                e.dataTransfer.dropEffect = 'move';
-                if (dragOverProvider !== row.provider) {
-                  setDragOverProvider(row.provider);
-                }
-              }}
-              onDragLeave={() => {
-                if (dragOverProvider === row.provider) {
-                  setDragOverProvider(null);
-                }
-              }}
-              onDrop={(e: DragEvent<HTMLDivElement>) => {
-                e.preventDefault();
-                handleDropOnRow(row.provider);
-              }}
-              onDragEnd={() => {
-                setDraggingProvider(null);
-                setDragOverProvider(null);
-              }}
-              title="Hold and drag to reorder"
-              className={`admin-surface flex flex-wrap items-center justify-between gap-3 rounded-2xl px-4 py-3.5 transition select-none cursor-grab active:cursor-grabbing ${
-                isDragging
-                  ? 'scale-[0.99] opacity-55 ring-1 ring-[var(--accent)]'
-                  : isOver
-                    ? 'border-[var(--accent)] bg-[var(--accent-soft)]'
-                    : 'hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-hover)]'
-              }`}
-            >
-              <div className="flex min-w-0 flex-1 items-center gap-3.5">
-                <SocialBrandBadge
-                  provider={row.provider}
-                  iconUrl={displayIconUrl}
-                  label={row.label}
+            <div key={row.provider} className="space-y-2">
+              {showBeforeSlot ? (
+                <DropPlacementSlot
+                  draggingLabel={draggingLabel}
+                  onDrop={() => {
+                    if (draggingProvider) {
+                      commitReorder(draggingProvider, {
+                        provider: row.provider,
+                        position: 'before',
+                      });
+                    }
+                  }}
                 />
+              ) : null}
 
-                <div className="min-w-0 flex-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-semibold text-[var(--text-primary)]">
-                      {row.label}
-                    </span>
-                    <span className="font-mono text-[10px] text-[var(--text-muted)]">
-                      {row.provider}
-                    </span>
+              <div
+                data-social-row={row.provider}
+                draggable
+                onDragStart={(e: DragEvent<HTMLDivElement>) => {
+                  setDraggingProvider(row.provider);
+                  e.dataTransfer.effectAllowed = 'move';
+                  e.dataTransfer.setData('text/plain', row.provider);
+                }}
+                onDragOver={(e: DragEvent<HTMLDivElement>) => {
+                  e.preventDefault();
+                  e.dataTransfer.dropEffect = 'move';
+                  if (!draggingProvider || draggingProvider === row.provider) return;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const position: 'before' | 'after' =
+                    e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                  if (dropTarget?.provider !== row.provider || dropTarget.position !== position) {
+                    setDropTarget({ provider: row.provider, position });
+                  }
+                }}
+                onDrop={(e: DragEvent<HTMLDivElement>) => {
+                  e.preventDefault();
+                  if (!draggingProvider) return;
+                  const rect = e.currentTarget.getBoundingClientRect();
+                  const position: 'before' | 'after' =
+                    e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                  commitReorder(draggingProvider, { provider: row.provider, position });
+                }}
+                onDragEnd={() => {
+                  setDraggingProvider(null);
+                  setDropTarget(null);
+                }}
+                className={`admin-surface group flex flex-wrap items-center justify-between gap-3 rounded-2xl px-3.5 py-3.5 transition select-none sm:px-4 ${
+                  isDragging
+                    ? 'scale-[0.985] opacity-40 ring-2 ring-[var(--accent)]'
+                    : 'hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-hover)]'
+                }`}
+              >
+                <div className="flex min-w-0 flex-1 items-center gap-3">
+                  <button
+                    type="button"
+                    aria-label={`Drag to reorder ${row.label}`}
+                    title="Hold and drag to reorder"
+                    onTouchStart={() => setDraggingProvider(row.provider)}
+                    onTouchMove={(e) => {
+                      if (!draggingProvider || !e.touches[0]) return;
+                      const target = resolveDropTargetAtY(e.touches[0].clientY, draggingProvider);
+                      if (target) setDropTarget(target);
+                    }}
+                    onTouchEnd={() => {
+                      if (draggingProvider) {
+                        commitReorder(draggingProvider, dropTarget);
+                      } else {
+                        setDraggingProvider(null);
+                        setDropTarget(null);
+                      }
+                    }}
+                    onTouchCancel={() => {
+                      setDraggingProvider(null);
+                      setDropTarget(null);
+                    }}
+                    className="inline-flex h-8 w-7 shrink-0 touch-none items-center justify-center rounded-lg text-[var(--text-muted)] transition hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)] cursor-grab active:cursor-grabbing"
+                  >
+                    <GripVerticalIcon className="h-4 w-4" />
+                  </button>
+
+                  <SocialBrandBadge
+                    provider={row.provider}
+                    iconUrl={displayIconUrl}
+                    label={row.label}
+                  />
+
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold text-[var(--text-primary)]">
+                        {row.label}
+                      </span>
+                      <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                        {row.provider}
+                      </span>
+                    </div>
+                    {row.url ? (
+                      <a
+                        href={row.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        onClick={(e) => e.stopPropagation()}
+                        draggable={false}
+                        className="mt-0.5 inline-flex max-w-full items-center gap-1 truncate font-mono text-xs text-[var(--accent)] hover:underline"
+                      >
+                        <span className="truncate">{row.url}</span>
+                        <ExternalLinkIcon className="h-3 w-3 shrink-0" />
+                      </a>
+                    ) : (
+                      <p className="mt-0.5 text-xs italic text-[var(--text-muted)]">
+                        No verified URL configured yet
+                      </p>
+                    )}
                   </div>
-                  {row.url ? (
-                    <a
-                      href={row.url}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      onClick={(e) => e.stopPropagation()}
-                      draggable={false}
-                      className="mt-0.5 inline-flex max-w-full items-center gap-1 truncate font-mono text-xs text-[var(--accent)] hover:underline"
-                    >
-                      <span className="truncate">{row.url}</span>
-                      <ExternalLinkIcon className="h-3 w-3 shrink-0" />
-                    </a>
-                  ) : (
-                    <p className="mt-0.5 text-xs italic text-[var(--text-muted)]">
-                      No verified URL configured yet
-                    </p>
-                  )}
+                </div>
+
+                <div
+                  className="flex shrink-0 items-center gap-2.5 sm:gap-3"
+                  onClick={(e) => e.stopPropagation()}
+                >
+                  <Button size="sm" variant="secondary" onClick={() => openEditModal(row)}>
+                    <EditIcon className="h-3.5 w-3.5" />
+                    <span>Edit</span>
+                  </Button>
+
+                  <ToggleSwitch
+                    checked={row.enabled}
+                    showStateText
+                    disabled={quickToggleMutation.isPending}
+                    label=""
+                    ariaLabel={`Toggle ${row.label} visibility`}
+                    onChange={() => quickToggleMutation.mutate(row)}
+                  />
                 </div>
               </div>
 
-              <div
-                className="flex shrink-0 items-center gap-2.5 sm:gap-3"
-                onClick={(e) => e.stopPropagation()}
-              >
-                <Button size="sm" variant="secondary" onClick={() => openEditModal(row)}>
-                  <EditIcon className="h-3.5 w-3.5" />
-                  <span>Edit</span>
-                </Button>
-
-                <ToggleSwitch
-                  checked={row.enabled}
-                  showStateText
-                  disabled={quickToggleMutation.isPending}
-                  label=""
-                  ariaLabel={`Toggle ${row.label} visibility`}
-                  onChange={() => quickToggleMutation.mutate(row)}
+              {showAfterSlot ? (
+                <DropPlacementSlot
+                  draggingLabel={draggingLabel}
+                  onDrop={() => {
+                    if (draggingProvider) {
+                      commitReorder(draggingProvider, {
+                        provider: row.provider,
+                        position: 'after',
+                      });
+                    }
+                  }}
                 />
-              </div>
+              ) : null}
             </div>
           );
         })}

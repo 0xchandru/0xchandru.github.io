@@ -277,7 +277,7 @@ export function OverviewPage() {
           {auditQuery.isLoading ? (
             <p className="text-xs text-[var(--text-muted)]">Loading recent activity...</p>
           ) : auditQuery.data?.items.length ? (
-            <ul className="space-y-2.5">
+            <ul className="admin-scroll-area max-h-[290px] space-y-2.5 pr-1">
               {auditQuery.data.items.slice(0, 6).map((item) => (
                 <li
                   key={item.id}

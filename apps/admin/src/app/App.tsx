@@ -3,7 +3,7 @@ import { Component, lazy, Suspense, type ReactNode } from 'react';
 import { BrowserRouter, Navigate, Route, Routes, useLocation } from 'react-router-dom';
 import { AdminLayout } from '../components/shell/AdminLayout.js';
 import { Button, StatePanel } from '../components/ui/Primitives.js';
-import { RouteSuspenseFallback } from '../components/ui/Skeletons.js';
+import { AdminShellSkeleton, RouteSuspenseFallback } from '../components/ui/Skeletons.js';
 import { ToastProvider } from '../components/ui/ToastProvider.js';
 import { AuthProvider, useAuth } from '../lib/authContext.js';
 import { ThemeProvider } from '../lib/theme.js';
@@ -143,15 +143,8 @@ function AdminGate() {
   const { status, errorMessage, refreshSession } = useAuth();
 
   if (status === 'loading') {
-    return (
-      <div className="flex min-h-screen items-center justify-center bg-[var(--bg-canvas)] p-6">
-        <StatePanel
-          kind="loading"
-          title="Checking administrator session..."
-          message="Validating secure cookie session with the portfolio API."
-        />
-      </div>
-    );
+    const initialPath = typeof window !== 'undefined' ? window.location.pathname : '/';
+    return <AdminShellSkeleton pathname={initialPath} />;
   }
 
   if (status === 'error') {

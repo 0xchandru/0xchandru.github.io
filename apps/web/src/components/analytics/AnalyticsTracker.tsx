@@ -1,12 +1,20 @@
 'use client';
 
+import { usePathname } from 'next/navigation';
 import { useEffect } from 'react';
-import { trackPortfolioEvent } from '@/lib/analytics';
+import { trackPageView, trackPortfolioEvent } from '@/lib/analytics';
 
 export function AnalyticsTracker() {
-  useEffect(() => {
-    trackPortfolioEvent({ eventType: 'page_view', path: window.location.pathname || '/' });
+  const pathname = usePathname() || '/';
 
+  useEffect(() => {
+    const search = typeof window !== 'undefined' ? window.location.search : '';
+    const fullPath = `${pathname}${search}`;
+    trackPageView(fullPath);
+    trackPortfolioEvent({ eventType: 'page_view', path: pathname });
+  }, [pathname]);
+
+  useEffect(() => {
     const onClick = (e: MouseEvent) => {
       const target = e.target instanceof Element ? e.target.closest('a, button') : null;
       if (!target) return;

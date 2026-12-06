@@ -55,6 +55,7 @@ export function PortfolioMailPage() {
         direction: tab === 'webhooks' ? 'all' : tab,
         search: search.trim(),
       }),
+    placeholderData: (prev) => prev,
   });
 
   const detailQuery = useQuery({
@@ -375,7 +376,7 @@ export function PortfolioMailPage() {
               description="Signature-verified and deduplicated events."
             >
               {webhooksQuery.data?.webhooks.length ? (
-                <ul className="space-y-2.5">
+                <ul className="admin-scroll-area max-h-[420px] space-y-2.5 pr-1">
                   {webhooksQuery.data.webhooks.map((w) => (
                     <li key={w.id} className="admin-muted rounded-xl p-3 text-xs">
                       <div className="flex items-center justify-between gap-2">
@@ -415,7 +416,7 @@ export function PortfolioMailPage() {
               description="Retry dead-letter or failed background jobs."
             >
               {webhooksQuery.data?.jobs.length ? (
-                <ul className="space-y-2.5">
+                <ul className="admin-scroll-area max-h-[420px] space-y-2.5 pr-1">
                   {webhooksQuery.data.jobs.map((job) => (
                     <li key={job.id} className="admin-muted rounded-xl p-3 text-xs">
                       <div className="flex items-center justify-between gap-2">
@@ -467,7 +468,7 @@ export function PortfolioMailPage() {
               <span className="font-medium">Messages</span>
               <span className="font-mono">{items.length} shown</span>
             </div>
-            <div className="divide-y divide-[var(--border-subtle)]">
+            <div className="admin-scroll-area max-h-[540px] divide-y divide-[var(--border-subtle)]">
               {items.map((msg) => {
                 const displayAddr =
                   msg.direction === 'inbound' ? msg.fromEmail : msg.toEmails.join(', ');

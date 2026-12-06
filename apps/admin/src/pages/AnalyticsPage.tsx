@@ -1,508 +1,746 @@
-import { useQuery } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import type {
+  AnalyticsTab,
+  ConfigStatusPayload,
+  CoreReportPayload,
+  DatePreset,
+  RealtimePayload,
+} from '@portfolio/shared';
+import { FirstPartyAnalyticsView } from '../components/analytics/FirstPartyAnalyticsView.js';
+import { Ga4TabsView } from '../components/analytics/Ga4TabsView.js';
+import {
+  ActivityIcon,
+  AnalyticsIcon,
+  DownloadIcon,
+  FileTextIcon,
+  FilterIcon,
+  GlobeIcon,
+  LogOutIcon,
+  RefreshIcon,
+  SlidersIcon,
+  UserIcon,
+} from '../components/ui/Icons.js';
 import { Badge, Button, Card, StatePanel } from '../components/ui/Primitives.js';
-import { AnalyticsSkeleton } from '../components/ui/Skeletons.js';
-import { DownloadIcon, RefreshIcon } from '../components/ui/Icons.js';
+import { AnalyticsBodySkeleton } from '../components/ui/Skeletons.js';
+import { useToast } from '../components/ui/ToastProvider.js';
 import { adminApi } from '../lib/apiClient.js';
 
+const SWR_TTL_MS = 300_000; // 5 minutes
+const SWR_PREFIX = '0xchandru_ga4_swr_v1:';
+const memorySwr = new Map<string, { storedAt: number; payload: CoreReportPayload }>();
+
+function getTodayYmd(timeZone = 'Asia/Kolkata'): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone,
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date());
+  } catch {
+    return new Date().toISOString().slice(0, 10);
+  }
+}
+
+function readSwr(key: string): CoreReportPayload | null {
+  const mem = memorySwr.get(key);
+  if (mem && Date.now() - mem.storedAt < SWR_TTL_MS) {
+    return mem.payload;
+  }
+  try {
+    const raw = window.localStorage.getItem(`${SWR_PREFIX}${key}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { storedAt: number; payload: CoreReportPayload };
+    if (Date.now() - parsed.storedAt < SWR_TTL_MS) {
+      memorySwr.set(key, parsed);
+      return parsed.payload;
+    }
+    window.localStorage.removeItem(`${SWR_PREFIX}${key}`);
+  } catch {
+    // Ignore storage issues
+  }
+  return null;
+}
+
+function writeSwr(key: string, payload: CoreReportPayload): void {
+  const entry = { storedAt: Date.now(), payload };
+  memorySwr.set(key, entry);
+  try {
+    window.localStorage.setItem(`${SWR_PREFIX}${key}`, JSON.stringify(entry));
+  } catch {
+    // Ignore storage quota issues
+  }
+}
+
+function sanitizeSingleDayReport(report: CoreReportPayload): CoreReportPayload {
+  if (report.range.startDate !== report.range.endDate) return report;
+  const hasTrendActivity = report.trends.some(
+    (t) => t.activeUsers > 0 || t.sessions > 0 || t.pageViews > 0 || t.eventCount > 0,
+  );
+  const hasBreakdownActivity =
+    report.pages.topPages.length > 0 || report.geography.countries.length > 0;
+  if (hasTrendActivity || hasBreakdownActivity) return report;
+
+  const zeroSummary = (prev: number | null) => ({ value: 0, prev, delta: prev ? -100 : null });
+  return {
+    ...report,
+    overview: {
+      totalUsers: zeroSummary(report.overview.totalUsers.prev),
+      activeUsers: zeroSummary(report.overview.activeUsers.prev),
+      newUsers: zeroSummary(report.overview.newUsers.prev),
+      returningUsers: zeroSummary(report.overview.returningUsers.prev),
+      sessions: zeroSummary(report.overview.sessions.prev),
+      pageViews: zeroSummary(report.overview.pageViews.prev),
+      viewsPerSession: zeroSummary(report.overview.viewsPerSession.prev),
+      avgEngagementSeconds: zeroSummary(report.overview.avgEngagementSeconds.prev),
+      engagementRate: zeroSummary(report.overview.engagementRate.prev),
+      bounceRate: zeroSummary(report.overview.bounceRate.prev),
+      eventCount: zeroSummary(report.overview.eventCount.prev),
+      conversions: zeroSummary(report.overview.conversions.prev),
+    },
+  };
+}
+
+function mapPresetToDays(preset: DatePreset): 1 | 7 | 30 | 90 {
+  if (preset === 'today' || preset === 'yesterday') return 1;
+  if (preset === '7d') return 7;
+  if (preset === '90d') return 90;
+  return 30;
+}
+
+const PRESET_BUTTONS: Array<{ key: DatePreset; label: string }> = [
+  { key: 'today', label: 'Today' },
+  { key: 'yesterday', label: 'Yesterday' },
+  { key: '7d', label: '7D' },
+  { key: '28d', label: '28D' },
+  { key: '30d', label: '30D' },
+  { key: '90d', label: '90D' },
+  { key: 'custom', label: 'Custom' },
+];
+
+const ANALYTICS_TABS: Array<{
+  key: AnalyticsTab;
+  label: string;
+  icon: typeof AnalyticsIcon;
+}> = [
+  { key: 'overview', label: 'Overview', icon: AnalyticsIcon },
+  { key: 'realtime', label: 'Realtime', icon: ActivityIcon },
+  { key: 'audience', label: 'Audience', icon: UserIcon },
+  { key: 'traffic', label: 'Traffic Sources', icon: SlidersIcon },
+  { key: 'pages', label: 'Pages', icon: FileTextIcon },
+  { key: 'devices', label: 'Devices', icon: ActivityIcon },
+  { key: 'engagement', label: 'Engagement', icon: AnalyticsIcon },
+  { key: 'conversions', label: 'Conversions', icon: AnalyticsIcon },
+  { key: 'geography', label: 'Geography', icon: GlobeIcon },
+];
+
+function formatRangeDisplay(startYmd: string, endYmd: string): string {
+  if (!startYmd || !endYmd) return '';
+  const fmt = (s: string) =>
+    new Date(`${s}T00:00:00Z`).toLocaleDateString('en-GB', {
+      day: 'numeric',
+      month: 'short',
+      timeZone: 'UTC',
+    });
+  return startYmd === endYmd ? fmt(startYmd) : `${fmt(startYmd)} – ${fmt(endYmd)}`;
+}
+
 export function AnalyticsPage() {
-  const [days, setDays] = useState<1 | 7 | 30 | 90>(30);
-  const [seriesMetric, setSeriesMetric] = useState<'combined' | 'pageViews' | 'interactions'>(
-    'combined',
-  );
-  const [livePolling, setLivePolling] = useState(true);
+  const qc = useQueryClient();
+  const { pushToast } = useToast();
 
-  const query = useQuery({
-    queryKey: ['admin', 'analytics', days],
-    queryFn: () => adminApi.getAnalytics(days),
-    refetchInterval: livePolling ? 15_000 : false,
+  const [activeTab, setActiveTab] = useState<AnalyticsTab>('overview');
+  const [preset, setPreset] = useState<DatePreset>('28d');
+  const [customStart, setCustomStart] = useState('');
+  const [customEnd, setCustomEnd] = useState('');
+  const [appliedCustom, setAppliedCustom] = useState<{ start: string; end: string } | null>(null);
+  const [compare, setCompare] = useState(true);
+
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [countryFilter, setCountryFilter] = useState('');
+  const [deviceFilter, setDeviceFilter] = useState('');
+  const [sourceFilter, setSourceFilter] = useState('');
+  const [landingFilter, setLandingFilter] = useState('');
+  const [autoRealtime, setAutoRealtime] = useState(true);
+  const forceRefreshRef = useRef(false);
+
+  // Preserve router state when cleaning GA4 OAuth redirect query params
+  useEffect(() => {
+    const sp = new URLSearchParams(window.location.search);
+    const connected = sp.get('ga4_connected');
+    const err = sp.get('ga4_error');
+    if (connected === '1') {
+      pushToast({ tone: 'success', title: 'Google Analytics 4 connected via OAuth' });
+      window.history.replaceState(window.history.state, '', '/analytics');
+      void qc.invalidateQueries({ queryKey: ['admin', 'ga4'] });
+    } else if (err) {
+      pushToast({ tone: 'error', title: 'Google Analytics OAuth error', detail: err });
+      window.history.replaceState(window.history.state, '', '/analytics');
+    }
+  }, [pushToast, qc]);
+
+  const statusQuery = useQuery({
+    queryKey: ['admin', 'ga4', 'status'],
+    queryFn: () => adminApi.getGa4Status(),
+    placeholderData: (prev) => prev,
+  });
+
+  // Lightweight first-party telemetry (kept smooth with keepPreviousData)
+  const fpDays = mapPresetToDays(preset);
+  const firstPartyQuery = useQuery({
+    queryKey: ['admin', 'analytics', fpDays],
+    queryFn: () => adminApi.getAnalytics(fpDays),
+    placeholderData: (prev) => prev,
+  });
+
+  const swrKey = useMemo(
+    () =>
+      JSON.stringify({
+        preset,
+        startDate: preset === 'custom' ? (appliedCustom?.start ?? '') : '',
+        endDate: preset === 'custom' ? (appliedCustom?.end ?? '') : '',
+        compare,
+        country: countryFilter,
+        device: deviceFilter,
+        source: sourceFilter,
+        landingPage: landingFilter,
+        _day: getTodayYmd(statusQuery.data?.timezone || 'Asia/Kolkata'),
+      }),
+    [
+      preset,
+      appliedCustom,
+      compare,
+      countryFilter,
+      deviceFilter,
+      sourceFilter,
+      landingFilter,
+      statusQuery.data?.timezone,
+    ],
+  );
+
+  const customReady = preset !== 'custom' || Boolean(appliedCustom?.start && appliedCustom?.end);
+
+  const reportQuery = useQuery<CoreReportPayload | ConfigStatusPayload>({
+    queryKey: ['admin', 'ga4', 'reports', swrKey],
+    enabled: customReady,
+    initialData: () => readSwr(swrKey) ?? undefined,
+    staleTime: preset === 'today' ? 0 : SWR_TTL_MS,
+    placeholderData: (prev) => prev,
+    queryFn: async ({ signal }) => {
+      const bypass = forceRefreshRef.current;
+      forceRefreshRef.current = false;
+      const res = await adminApi.getGa4Reports(
+        {
+          preset,
+          ...(preset === 'custom' && appliedCustom
+            ? { startDate: appliedCustom.start, endDate: appliedCustom.end }
+            : {}),
+          compare,
+          ...(countryFilter ? { country: countryFilter } : {}),
+          ...(deviceFilter ? { device: deviceFilter } : {}),
+          ...(sourceFilter ? { source: sourceFilter } : {}),
+          ...(landingFilter ? { landingPage: landingFilter } : {}),
+          ...(bypass ? { refresh: true } : {}),
+        },
+        signal,
+      );
+      if (res.configured) {
+        const sanitized = sanitizeSingleDayReport(res);
+        writeSwr(swrKey, sanitized);
+        return sanitized;
+      }
+      return res;
+    },
+  });
+
+  const report = reportQuery.data?.configured ? reportQuery.data : null;
+  const configBlocked = reportQuery.data && !reportQuery.data.configured ? reportQuery.data : null;
+
+  const realtimeQuery = useQuery<RealtimePayload>({
+    queryKey: ['admin', 'ga4', 'realtime'],
+    enabled: activeTab === 'realtime' && Boolean(report),
+    refetchInterval: activeTab === 'realtime' && Boolean(report) && autoRealtime ? 30_000 : false,
     refetchIntervalInBackground: false,
+    placeholderData: (prev) => prev,
+    queryFn: ({ signal }) => adminApi.getGa4Realtime(false, signal),
   });
 
-  if (query.isLoading) {
-    return <AnalyticsSkeleton />;
-  }
-
-  if (query.isError) {
-    return (
-      <StatePanel
-        kind="error"
-        title="Unable to load analytics"
-        message={query.error.message}
-        action={
-          <Button size="sm" variant="secondary" onClick={() => void query.refetch()}>
-            Retry
-          </Button>
-        }
-      />
-    );
-  }
-
-  const data = query.data!;
-  const seriesValues = data.dailySeries.map((d) =>
-    seriesMetric === 'pageViews'
-      ? d.pageViews
-      : seriesMetric === 'interactions'
-        ? d.interactions
-        : d.pageViews + d.interactions,
-  );
-  const maxDaily = Math.max(1, ...seriesValues);
-
-  const totalInteractions =
-    data.totals.projectViews +
-    data.totals.githubClicks +
-    data.totals.liveClicks +
-    data.totals.resumeDownloads +
-    data.totals.socialClicks +
-    data.totals.contactSubmits;
-
-  const engagementRatio =
-    data.totals.pageViews > 0 ? Math.round((totalInteractions / data.totals.pageViews) * 100) : 0;
-
-  const kpis = [
-    {
-      label: 'Total Events',
-      value: data.totals.totalEvents,
-      hint: `${days === 1 ? '24h' : `${days}d`} real events`,
+  const oauthStartMutation = useMutation({
+    mutationFn: () => adminApi.startGa4OAuth(window.location.origin),
+    onSuccess: (res) => {
+      window.location.href = res.authorizationUrl;
     },
-    { label: 'Page Views', value: data.totals.pageViews, hint: 'Route & landing views' },
-    { label: 'Project Views', value: data.totals.projectViews, hint: 'Detail & modal opens' },
-    { label: 'GitHub Clicks', value: data.totals.githubClicks, hint: 'Repository outbound' },
-    { label: 'Live Demo Clicks', value: data.totals.liveClicks, hint: 'Production demo clicks' },
-    {
-      label: 'Resume Downloads',
-      value: data.totals.resumeDownloads,
-      hint: 'CV PDF views/downloads',
+    onError: (err) => {
+      pushToast({ tone: 'error', title: 'Unable to start Google OAuth', detail: err.message });
     },
-    { label: 'Social Clicks', value: data.totals.socialClicks, hint: 'Profile outbound clicks' },
-    { label: 'Contact Submits', value: data.totals.contactSubmits, hint: 'Verified form leads' },
-  ];
-
-  const totalDevices = Math.max(
-    1,
-    data.deviceBreakdown.reduce((acc, item) => acc + item.count, 0),
-  );
-
-  // Responsive SVG chart geometry
-  const chartW = 760;
-  const chartH = 210;
-  const padX = 28;
-  const padY = 20;
-  const innerW = chartW - padX * 2;
-  const innerH = chartH - padY * 2;
-  const pts = data.dailySeries.map((row, idx) => {
-    const val = seriesValues[idx] ?? 0;
-    const x =
-      data.dailySeries.length <= 1
-        ? padX + innerW / 2
-        : padX + (idx / (data.dailySeries.length - 1)) * innerW;
-    const y = padY + innerH - (val / maxDaily) * innerH;
-    return { x, y, val, day: row.day, pageViews: row.pageViews, interactions: row.interactions };
   });
 
-  const linePath = pts
-    .map((p, i) => `${i === 0 ? 'M' : 'L'} ${p.x.toFixed(1)} ${p.y.toFixed(1)}`)
-    .join(' ');
-  const areaPath =
-    pts.length > 0
-      ? `${linePath} L ${pts[pts.length - 1]!.x.toFixed(1)} ${(padY + innerH).toFixed(1)} L ${pts[0]!.x.toFixed(1)} ${(padY + innerH).toFixed(1)} Z`
-      : '';
+  const disconnectMutation = useMutation({
+    mutationFn: () => adminApi.disconnectGa4(),
+    onSuccess: async () => {
+      memorySwr.clear();
+      pushToast({ tone: 'info', title: 'Google Analytics disconnected' });
+      await qc.invalidateQueries({ queryKey: ['admin', 'ga4'] });
+    },
+    onError: (err) => pushToast({ tone: 'error', title: 'Disconnect failed', detail: err.message }),
+  });
 
-  const exportCsv = () => {
-    const lines = [
-      'bucket,page_views,interactions,total',
-      ...data.dailySeries.map(
-        (d) =>
-          `${JSON.stringify(d.day)},${d.pageViews},${d.interactions},${d.pageViews + d.interactions}`,
-      ),
-    ];
-    const blob = new Blob([lines.join('\n')], { type: 'text/csv;charset=utf-8;' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `portfolio-analytics-${days}d-${new Date().toISOString().slice(0, 10)}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+  const activeFilterCount = [countryFilter, deviceFilter, sourceFilter, landingFilter].filter(
+    Boolean,
+  ).length;
+
+  const clearFilters = () => {
+    setCountryFilter('');
+    setDeviceFilter('');
+    setSourceFilter('');
+    setLandingFilter('');
   };
 
+  // Context-aware CSV export
+  const exportCsv = () => {
+    if (report) {
+      let rows: string[] = [];
+      if (activeTab === 'pages') {
+        rows = [
+          'path,title,views,unique_visitors,avg_engagement_seconds,engagement_rate,bounce_rate',
+          ...report.pages.topPages.map(
+            (p) =>
+              `${JSON.stringify(p.path)},${JSON.stringify(p.title)},${p.views},${p.uniqueVisitors},${p.avgEngagementSeconds},${p.engagementRate},${p.bounceRate}`,
+          ),
+        ];
+      } else if (activeTab === 'traffic') {
+        rows = [
+          'channel,source,medium,campaign,sessions,active_users,engagement_rate,conversions',
+          ...report.traffic.sources.map(
+            (s) =>
+              `${JSON.stringify(s.channel)},${JSON.stringify(s.source)},${JSON.stringify(s.medium)},${JSON.stringify(s.campaign)},${s.sessions},${s.activeUsers},${s.engagementRate},${s.conversions}`,
+          ),
+        ];
+      } else if (activeTab === 'geography' || activeTab === 'audience') {
+        rows = [
+          'country,country_code,active_users,total_users,sessions,engagement_rate',
+          ...report.geography.countries.map(
+            (c) =>
+              `${JSON.stringify(c.country)},${JSON.stringify(c.countryCode)},${c.activeUsers},${c.totalUsers},${c.sessions},${c.engagementRate}`,
+          ),
+        ];
+      } else {
+        rows = [
+          'date,active_users,new_users,sessions,page_views,engagement_rate,bounce_rate,event_count,conversions',
+          ...report.trends.map(
+            (t) =>
+              `${JSON.stringify(t.date)},${t.activeUsers},${t.newUsers},${t.sessions},${t.pageViews},${t.engagementRate},${t.bounceRate},${t.eventCount},${t.conversions}`,
+          ),
+        ];
+      }
+      const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `ga4-${activeTab}-${report.range.startDate}-${report.range.endDate}.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+      return;
+    }
+
+    if (firstPartyQuery.data) {
+      const rows = [
+        'bucket,page_views,interactions,total',
+        ...firstPartyQuery.data.dailySeries.map(
+          (d) =>
+            `${JSON.stringify(d.day)},${d.pageViews},${d.interactions},${d.pageViews + d.interactions}`,
+        ),
+      ];
+      const blob = new Blob([rows.join('\n')], { type: 'text/csv;charset=utf-8;' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `portfolio-analytics-${fpDays}d.csv`;
+      a.click();
+      URL.revokeObjectURL(url);
+    }
+  };
+
+  const statusInfo = configBlocked?.configStatus ?? statusQuery.data;
+  const lastUpdatedTs = report?.lastUpdatedAt || firstPartyQuery.dataUpdatedAt || null;
+
   return (
-    <div className="space-y-5">
-      {/* Compact Edge-to-Edge Real-Time Control Header */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <div
-          className="flex flex-wrap items-center gap-1.5"
-          role="group"
-          aria-label="Analytics window"
-        >
-          {(
-            [
-              [1, '24H'],
-              [7, '7D'],
-              [30, '30D'],
-              [90, '90D'],
-            ] as const
-          ).map(([w, label]) => (
-            <button
-              key={w}
-              type="button"
-              onClick={() => setDays(w)}
-              className={`min-h-[36px] rounded-full px-3.5 text-xs font-semibold transition ${
-                days === w
-                  ? 'bg-[var(--accent)] text-white shadow-sm shadow-blue-600/25'
-                  : 'admin-surface text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-              }`}
-            >
-              {label}
-            </button>
-          ))}
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setLivePolling((v) => !v)}
-            className="admin-surface inline-flex min-h-[36px] items-center gap-1.5 rounded-full px-3 text-xs font-medium text-[var(--text-primary)] hover:border-[var(--border-strong)]"
-            title="Toggle 15-second live polling"
-          >
-            <span
-              className={`h-2 w-2 rounded-full ${
-                livePolling ? 'animate-pulse bg-emerald-500' : 'bg-[var(--text-muted)]'
-              }`}
-              aria-hidden="true"
-            />
-            <span>{livePolling ? 'Live · 15s' : 'Paused'}</span>
-          </button>
-
-          <Button size="sm" variant="secondary" onClick={exportCsv}>
-            <DownloadIcon className="h-3.5 w-3.5" />
-            <span>CSV</span>
-          </Button>
-
-          <Button
-            size="sm"
-            variant="primary"
-            onClick={() => void query.refetch()}
-            disabled={query.isFetching}
-          >
-            <RefreshIcon className={`h-3.5 w-3.5 ${query.isFetching ? 'animate-spin' : ''}`} />
-            <span>Refresh</span>
-          </Button>
-        </div>
-      </div>
-
-      {/* Meta strip */}
-      <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[var(--text-muted)]">
-        <span>
-          {new Date(data.fromDate).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} →{' '}
-          {new Date(data.toDate).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} (IST) ·{' '}
-          {data.privacyMode}
-        </span>
-        <span className="font-mono">
-          Updated{' '}
-          {query.dataUpdatedAt
-            ? new Date(query.dataUpdatedAt).toLocaleTimeString('en-IN', {
-                timeZone: 'Asia/Kolkata',
-              })
-            : new Date().toLocaleTimeString('en-IN', { timeZone: 'Asia/Kolkata' })}{' '}
-          · {data.dataSource}
-        </span>
-      </div>
-
-      {data.totals.totalEvents === 0 ? (
-        <StatePanel
-          kind="empty"
-          title={`No real analytics events recorded in the last ${days === 1 ? '24 hours' : `${days} days`}`}
-          message="This dashboard displays strictly verified real visitor telemetry from PostgreSQL (DNT & opt-out choices are respected; zero sample data is fabricated)."
-        />
-      ) : (
-        <>
-          <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-            {kpis.map((item) => (
-              <div key={item.label} className="admin-surface rounded-2xl p-4">
-                <p className="text-xs font-medium text-[var(--text-secondary)]">{item.label}</p>
-                <p className="mt-2 font-mono text-2xl font-bold tracking-tight tabular-nums text-[var(--text-primary)] sm:text-3xl">
-                  {item.value.toLocaleString()}
-                </p>
-                <p className="mt-1 text-[11px] text-[var(--text-muted)]">{item.hint}</p>
-              </div>
+    <div className="space-y-4">
+      {/* FIXED NON-RELOADABLE CONTROL STRIP */}
+      <div className="admin-surface space-y-3 rounded-2xl p-3.5 sm:p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          {/* Date Presets */}
+          <div className="flex flex-wrap items-center gap-1.5" role="group" aria-label="Date range">
+            {PRESET_BUTTONS.map((btn) => (
+              <button
+                key={btn.key}
+                type="button"
+                onClick={() => setPreset(btn.key)}
+                className={`min-h-[34px] rounded-full px-3 text-xs font-semibold transition ${
+                  preset === btn.key
+                    ? 'bg-[var(--accent)] text-white shadow-sm shadow-blue-600/25'
+                    : 'admin-muted text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                {btn.label}
+              </button>
             ))}
           </div>
 
+          {/* Action Controls */}
+          <div className="flex flex-wrap items-center gap-2">
+            {report || statusInfo?.connected ? (
+              <>
+                <label className="admin-muted inline-flex min-h-[34px] cursor-pointer items-center gap-2 rounded-full px-3 text-xs font-medium text-[var(--text-primary)]">
+                  <input
+                    type="checkbox"
+                    checked={compare}
+                    onChange={(e) => setCompare(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded accent-[var(--accent)]"
+                  />
+                  <span>Compare prev</span>
+                </label>
+
+                <button
+                  type="button"
+                  onClick={() => setFiltersOpen((v) => !v)}
+                  className={`inline-flex min-h-[34px] items-center gap-1.5 rounded-full px-3 text-xs font-medium transition ${
+                    filtersOpen || activeFilterCount > 0
+                      ? 'border border-[var(--accent)] bg-[var(--accent-soft)] text-[var(--accent)]'
+                      : 'admin-muted text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  <FilterIcon className="h-3.5 w-3.5" />
+                  <span>Filters</span>
+                  {activeFilterCount > 0 ? (
+                    <span className="rounded-full bg-[var(--accent)] px-1.5 py-0.2 font-mono text-[10px] text-white">
+                      {activeFilterCount}
+                    </span>
+                  ) : null}
+                </button>
+              </>
+            ) : null}
+
+            <Button size="sm" variant="secondary" onClick={exportCsv}>
+              <DownloadIcon className="h-3.5 w-3.5" />
+              <span>CSV</span>
+            </Button>
+
+            <Button
+              size="sm"
+              variant="primary"
+              onClick={() => {
+                forceRefreshRef.current = true;
+                void reportQuery.refetch();
+                if (activeTab === 'realtime' && report) void realtimeQuery.refetch();
+                void firstPartyQuery.refetch();
+              }}
+              disabled={reportQuery.isFetching || firstPartyQuery.isFetching}
+            >
+              <RefreshIcon
+                className={`h-3.5 w-3.5 ${
+                  reportQuery.isFetching || firstPartyQuery.isFetching ? 'animate-spin' : ''
+                }`}
+              />
+              <span>Refresh</span>
+            </Button>
+
+            {statusInfo?.connected ? (
+              <button
+                type="button"
+                title="Disconnect Google Analytics OAuth"
+                aria-label="Disconnect Google Analytics OAuth"
+                disabled={disconnectMutation.isPending}
+                onClick={() => disconnectMutation.mutate()}
+                className="inline-flex h-9 w-9 items-center justify-center rounded-full border border-rose-500/30 bg-rose-500/10 text-rose-500 transition hover:bg-rose-500/20"
+              >
+                <LogOutIcon className="h-3.5 w-3.5" />
+              </button>
+            ) : null}
+          </div>
+        </div>
+
+        {/* Custom Range Drawer */}
+        {preset === 'custom' ? (
+          <div className="flex flex-wrap items-end gap-2 border-t border-[var(--border-subtle)] pt-3">
+            <div>
+              <label className="mb-1 block text-[10px] font-semibold uppercase text-[var(--text-muted)]">
+                Start Date
+              </label>
+              <input
+                type="date"
+                value={customStart}
+                onChange={(e) => setCustomStart(e.target.value)}
+                className="admin-input min-h-[34px] text-xs"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-[10px] font-semibold uppercase text-[var(--text-muted)]">
+                End Date
+              </label>
+              <input
+                type="date"
+                value={customEnd}
+                onChange={(e) => setCustomEnd(e.target.value)}
+                className="admin-input min-h-[34px] text-xs"
+              />
+            </div>
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={!customStart || !customEnd || customStart > customEnd}
+              onClick={() => setAppliedCustom({ start: customStart, end: customEnd })}
+            >
+              Apply
+            </Button>
+          </div>
+        ) : null}
+
+        {/* Collapsible GA4 Dimension Filter Drawer */}
+        {filtersOpen && report ? (
+          <div className="grid grid-cols-1 gap-2.5 border-t border-[var(--border-subtle)] pt-3 sm:grid-cols-2 lg:grid-cols-5">
+            <select
+              aria-label="Filter by Country"
+              value={countryFilter}
+              onChange={(e) => setCountryFilter(e.target.value)}
+              className="admin-input min-h-[36px] text-xs"
+            >
+              <option value="">All Countries</option>
+              {report.filterOptions.countries.map((c) => (
+                <option key={c} value={c}>
+                  {c}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter by Device"
+              value={deviceFilter}
+              onChange={(e) => setDeviceFilter(e.target.value)}
+              className="admin-input min-h-[36px] text-xs"
+            >
+              <option value="">All Devices</option>
+              {report.filterOptions.devices.map((d) => (
+                <option key={d} value={d}>
+                  {d}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter by Source"
+              value={sourceFilter}
+              onChange={(e) => setSourceFilter(e.target.value)}
+              className="admin-input min-h-[36px] text-xs"
+            >
+              <option value="">All Sources</option>
+              {report.filterOptions.sources.map((s) => (
+                <option key={s} value={s}>
+                  {s}
+                </option>
+              ))}
+            </select>
+
+            <select
+              aria-label="Filter by Landing Page"
+              value={landingFilter}
+              onChange={(e) => setLandingFilter(e.target.value)}
+              className="admin-input min-h-[36px] text-xs"
+            >
+              <option value="">All Landing Pages</option>
+              {report.filterOptions.landingPages.map((l) => (
+                <option key={l} value={l}>
+                  {l}
+                </option>
+              ))}
+            </select>
+
+            <Button
+              size="sm"
+              variant="ghost"
+              onClick={clearFilters}
+              disabled={activeFilterCount === 0}
+            >
+              Clear Filters
+            </Button>
+          </div>
+        ) : null}
+
+        {/* Resolved Date & Timestamp Metadata Strip */}
+        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-2.5 text-[11px] text-[var(--text-muted)]">
+          <span>
+            {report ? (
+              <>
+                {formatRangeDisplay(report.range.startDate, report.range.endDate)} (
+                {report.timezone})
+                {report.range.prevStartDate && report.range.prevEndDate
+                  ? ` · vs ${formatRangeDisplay(report.range.prevStartDate, report.range.prevEndDate)}`
+                  : ''}
+              </>
+            ) : firstPartyQuery.data ? (
+              <>
+                {new Date(firstPartyQuery.data.fromDate).toLocaleDateString('en-IN', {
+                  timeZone: 'Asia/Kolkata',
+                })}{' '}
+                –{' '}
+                {new Date(firstPartyQuery.data.toDate).toLocaleDateString('en-IN', {
+                  timeZone: 'Asia/Kolkata',
+                })}{' '}
+                (Asia/Kolkata) · First-Party PostgreSQL Telemetry
+              </>
+            ) : (
+              'Preparing telemetry window...'
+            )}
+          </span>
+
+          <span className="flex items-center gap-2 font-mono">
+            {reportQuery.isFetching || firstPartyQuery.isFetching ? (
+              <span className="text-[var(--accent)]">Syncing...</span>
+            ) : null}
+            <span>
+              Last updated:{' '}
+              {lastUpdatedTs
+                ? `${new Date(lastUpdatedTs).toLocaleString('en-IN', { timeZone: 'Asia/Kolkata' })} IST`
+                : 'Syncing...'}
+            </span>
+          </span>
+        </div>
+      </div>
+
+      {/* 9-TAB HORIZONTAL RAIL */}
+      {report ? (
+        <div
+          className="flex items-center gap-1.5 overflow-x-auto pb-1"
+          role="tablist"
+          aria-label="Analytics sections"
+        >
+          {ANALYTICS_TABS.map((t) => {
+            const Icon = t.icon;
+            const active = activeTab === t.key;
+            return (
+              <button
+                key={t.key}
+                type="button"
+                role="tab"
+                aria-selected={active}
+                onClick={() => setActiveTab(t.key)}
+                className={`inline-flex min-h-[36px] shrink-0 items-center gap-1.5 rounded-full px-3.5 text-xs font-semibold transition ${
+                  active
+                    ? 'bg-[var(--accent)] text-white shadow-sm shadow-blue-600/25'
+                    : 'admin-surface text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                }`}
+              >
+                <Icon className="h-3.5 w-3.5" />
+                <span>{t.label}</span>
+              </button>
+            );
+          })}
+        </div>
+      ) : null}
+
+      {/* PARTIALLY RELOADED ANALYTICS BODY */}
+      {reportQuery.isLoading && !reportQuery.data ? (
+        <AnalyticsBodySkeleton />
+      ) : reportQuery.isError ? (
+        <StatePanel
+          kind="error"
+          title="Unable to load Google Analytics 4 reports"
+          message={reportQuery.error.message}
+          action={
+            <Button size="sm" variant="secondary" onClick={() => void reportQuery.refetch()}>
+              Retry Report Load
+            </Button>
+          }
+        />
+      ) : report ? (
+        <div
+          className={`transition-opacity duration-150 ${reportQuery.isFetching ? 'opacity-70' : 'opacity-100'}`}
+        >
+          <Ga4TabsView
+            activeTab={activeTab}
+            report={report}
+            realtime={realtimeQuery.data ?? null}
+            realtimeLoading={realtimeQuery.isFetching}
+            autoRealtime={autoRealtime}
+            onToggleAutoRealtime={() => setAutoRealtime((v) => !v)}
+            onRefreshRealtime={() => void realtimeQuery.refetch()}
+            selectedCountry={countryFilter}
+            onFilterCountry={(c) => setCountryFilter((prev) => (prev === c ? '' : c))}
+            onFilterSource={(s) => setSourceFilter((prev) => (prev === s ? '' : s))}
+          />
+        </div>
+      ) : (
+        /* GA4 OAuth Connect Card + Immediate Live First-Party PostgreSQL Analytics */
+        <div className="space-y-5">
           <Card
-            title="Real-Time Traffic & Interaction Trend"
-            description={`${days === 1 ? 'Hourly' : 'Daily'} breakdown (${engagementRatio}% interactions-to-views ratio).`}
+            title="Connect Google Analytics 4 (9-Tab GA4 & Realtime Suite)"
+            description="Authorize read-only Google Analytics Data API access via encrypted server-side OAuth tokens."
             actions={
-              <div className="flex items-center gap-1 rounded-xl bg-[var(--bg-muted)] p-1 text-xs">
-                {(
-                  [
-                    ['combined', 'All'],
-                    ['pageViews', 'Views'],
-                    ['interactions', 'Clicks'],
-                  ] as const
-                ).map(([key, label]) => (
-                  <button
-                    key={key}
-                    type="button"
-                    onClick={() => setSeriesMetric(key)}
-                    className={`rounded-lg px-2.5 py-1 font-medium transition ${
-                      seriesMetric === key
-                        ? 'bg-[var(--accent)] text-white shadow-xs'
-                        : 'text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
-                    }`}
-                  >
-                    {label}
-                  </button>
-                ))}
-              </div>
+              <Badge dot tone={statusInfo?.secretsReady ? 'info' : 'warning'}>
+                {statusInfo?.secretsReady ? 'OAuth Ready' : 'Env Setup Needed'}
+              </Badge>
             }
           >
-            {data.dailySeries.length === 0 ? (
-              <p className="text-xs text-[var(--text-muted)]">No series points yet.</p>
-            ) : (
-              <div className="space-y-4">
-                <div className="w-full overflow-hidden rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3">
-                  <svg
-                    viewBox={`0 0 ${chartW} ${chartH}`}
-                    className="h-48 w-full overflow-visible sm:h-56"
-                    role="img"
-                    aria-label="Analytics trend chart"
-                  >
-                    <defs>
-                      <linearGradient id="analyticsAreaGrad" x1="0" y1="0" x2="0" y2="1">
-                        <stop offset="0%" stopColor="#2563eb" stopOpacity="0.38" />
-                        <stop offset="100%" stopColor="#2563eb" stopOpacity="0.02" />
-                      </linearGradient>
-                    </defs>
-                    {[0, 0.25, 0.5, 0.75, 1].map((t) => {
-                      const y = padY + innerH - t * innerH;
-                      return (
-                        <g key={t}>
-                          <line
-                            x1={padX}
-                            x2={chartW - padX}
-                            y1={y}
-                            y2={y}
-                            stroke="currentColor"
-                            strokeOpacity={0.08}
-                            strokeDasharray="3 4"
-                          />
-                          <text
-                            x={4}
-                            y={y + 3}
-                            fill="currentColor"
-                            opacity={0.48}
-                            fontSize={10}
-                            fontFamily="monospace"
-                          >
-                            {Math.round(maxDaily * t)}
-                          </text>
-                        </g>
-                      );
-                    })}
-                    {pts.length > 1 ? (
-                      <>
-                        <path d={areaPath} fill="url(#analyticsAreaGrad)" />
-                        <path
-                          d={linePath}
-                          fill="none"
-                          stroke="#2563eb"
-                          strokeWidth={2.5}
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                      </>
-                    ) : null}
-                    {pts.map((p) => (
-                      <g key={p.day}>
-                        <circle
-                          cx={p.x}
-                          cy={p.y}
-                          r={pts.length > 20 ? 3 : 4.5}
-                          fill="#2563eb"
-                          stroke="var(--bg-surface)"
-                          strokeWidth={1.5}
-                        >
-                          <title>{`${p.day} — Views: ${p.pageViews}, Interactions: ${p.interactions}`}</title>
-                        </circle>
-                      </g>
-                    ))}
-                  </svg>
-                </div>
-
-                <div className="space-y-2">
-                  {data.dailySeries.slice(-10).map((row) => {
-                    const total = row.pageViews + row.interactions;
-                    const pct = Math.max(4, Math.round((total / maxDaily) * 100));
-                    return (
-                      <div key={row.day} className="grid grid-cols-12 items-center gap-2 text-xs">
-                        <span className="col-span-4 truncate font-mono text-[var(--text-muted)] sm:col-span-2">
-                          {row.day}
-                        </span>
-                        <div className="col-span-5 h-2 overflow-hidden rounded-full bg-[var(--bg-muted)] sm:col-span-8">
-                          <div
-                            className="h-full rounded-full bg-[var(--accent)]"
-                            style={{ width: `${pct}%` }}
-                          />
-                        </div>
-                        <span className="col-span-3 text-right font-mono tabular-nums text-[var(--text-secondary)] sm:col-span-2">
-                          {row.pageViews}v · {row.interactions}c
-                        </span>
-                      </div>
-                    );
-                  })}
-                </div>
+            <div className="space-y-3 text-xs text-[var(--text-secondary)]">
+              <div className="flex flex-wrap items-center gap-2">
+                <Badge tone={statusInfo?.hasClientId ? 'success' : 'warning'}>
+                  GOOGLE_CLIENT_ID: {statusInfo?.hasClientId ? 'Set' : 'Missing'}
+                </Badge>
+                <Badge tone={statusInfo?.hasClientSecret ? 'success' : 'warning'}>
+                  GOOGLE_CLIENT_SECRET: {statusInfo?.hasClientSecret ? 'Set' : 'Missing'}
+                </Badge>
+                <Badge tone={statusInfo?.hasPropertyId ? 'success' : 'warning'}>
+                  GA4_PROPERTY_ID: {statusInfo?.hasPropertyId ? 'Set' : 'Missing'}
+                </Badge>
+                <Badge tone={statusInfo?.migrationRequired ? 'danger' : 'success'}>
+                  DB Table:{' '}
+                  {statusInfo?.migrationRequired ? 'Migration 202612060005 Needed' : 'Ready'}
+                </Badge>
               </div>
-            )}
+
+              {statusInfo?.redirectUri ? (
+                <p className="font-mono text-[11px] text-[var(--text-muted)]">
+                  Authorized Redirect URI:{' '}
+                  <span className="text-[var(--text-primary)]">{statusInfo.redirectUri}</span>
+                </p>
+              ) : null}
+
+              {configBlocked?.message ? (
+                <p className="text-xs text-amber-500">{configBlocked.message}</p>
+              ) : null}
+
+              <div className="pt-1">
+                <Button
+                  size="sm"
+                  variant="primary"
+                  disabled={
+                    !statusInfo?.secretsReady ||
+                    Boolean(statusInfo?.migrationRequired) ||
+                    oauthStartMutation.isPending
+                  }
+                  onClick={() => oauthStartMutation.mutate()}
+                >
+                  <GlobeIcon className="h-3.5 w-3.5" />
+                  <span>
+                    {oauthStartMutation.isPending
+                      ? 'Redirecting to Google...'
+                      : 'Continue with Google Analytics'}
+                  </span>
+                </Button>
+              </div>
+            </div>
           </Card>
 
-          <div className="grid grid-cols-1 gap-5 lg:grid-cols-2">
-            <Card
-              title="Popular Paths"
-              description="Top visited routes inside the selected window."
-            >
-              {data.popularPaths.length === 0 ? (
-                <p className="text-xs text-[var(--text-muted)]">No path data yet.</p>
-              ) : (
-                <ul className="space-y-2.5 text-xs">
-                  {data.popularPaths.map((p) => (
-                    <li
-                      key={p.path}
-                      className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5 last:border-b-0 last:pb-0"
-                    >
-                      <span className="truncate font-mono font-medium">{p.path}</span>
-                      <Badge tone="neutral">{p.count}</Badge>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </Card>
-
-            <Card
-              title="Project Engagement"
-              description="Views and outbound code/demo clicks per project slug."
-            >
-              {data.topProjects.length === 0 ? (
-                <p className="text-xs text-[var(--text-muted)]">No project interactions yet.</p>
-              ) : (
-                <ul className="space-y-2.5 text-xs">
-                  {data.topProjects.map((proj) => (
-                    <li
-                      key={proj.projectSlug}
-                      className="flex flex-wrap items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5 last:border-b-0 last:pb-0"
-                    >
-                      <span className="truncate font-mono font-semibold">{proj.projectSlug}</span>
-                      <div className="flex flex-wrap gap-1.5">
-                        <Badge tone="info">{proj.views} views</Badge>
-                        <Badge tone="neutral">{proj.githubClicks} GH</Badge>
-                        <Badge tone="neutral">{proj.liveClicks} Live</Badge>
-                      </div>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </Card>
-
-            <Card
-              title="Top Referring Domains"
-              description="Hostnames only (never full query URLs)."
-            >
-              {data.topReferrers.length === 0 ? (
-                <p className="text-xs text-[var(--text-muted)]">
-                  No external referrers recorded yet.
-                </p>
-              ) : (
-                <ul className="space-y-2.5 text-xs">
-                  {data.topReferrers.map((r) => (
-                    <li
-                      key={r.referrerHost}
-                      className="flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5 last:border-b-0 last:pb-0"
-                    >
-                      <span className="truncate font-mono">{r.referrerHost}</span>
-                      <Badge tone="neutral">{r.count}</Badge>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </Card>
-
-            <Card
-              title="Device Categories"
-              description="Coarse viewport bucket only; no OS/fingerprinting."
-            >
-              {data.deviceBreakdown.length === 0 ? (
-                <p className="text-xs text-[var(--text-muted)]">No device stats yet.</p>
-              ) : (
-                <ul className="space-y-3 text-xs">
-                  {data.deviceBreakdown.map((d) => {
-                    const pct = Math.round((d.count / totalDevices) * 100);
-                    return (
-                      <li key={d.deviceCategory} className="space-y-1">
-                        <div className="flex items-center justify-between">
-                          <span className="font-medium capitalize">{d.deviceCategory}</span>
-                          <span className="font-mono tabular-nums text-[var(--text-secondary)]">
-                            {d.count} ({pct}%)
-                          </span>
-                        </div>
-                        <div className="h-2 overflow-hidden rounded-full bg-[var(--bg-muted)]">
-                          <div
-                            className="h-full rounded-full bg-[var(--accent)]"
-                            style={{ width: `${Math.max(4, pct)}%` }}
-                          />
-                        </div>
-                      </li>
-                    );
-                  })}
-                </ul>
-              )}
-            </Card>
-          </div>
-
-          {data.recentEvents?.length ? (
-            <Card
-              title="Live Visitor Activity Stream"
-              description="Latest privacy-safe events recorded directly from your public portfolio."
-            >
-              <div className="overflow-x-auto">
-                <table className="w-full border-collapse text-left text-xs">
-                  <thead>
-                    <tr className="border-b border-[var(--border-subtle)] text-[var(--text-muted)]">
-                      <th className="py-2 pr-3 font-semibold">Time (IST)</th>
-                      <th className="py-2 pr-3 font-semibold">Event</th>
-                      <th className="py-2 pr-3 font-semibold">Path / Target</th>
-                      <th className="py-2 pr-3 font-semibold">Referrer</th>
-                      <th className="py-2 font-semibold">Device</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[var(--border-subtle)]">
-                    {data.recentEvents.map((ev) => (
-                      <tr key={ev.id} className="hover:bg-[var(--bg-surface-hover)]">
-                        <td className="py-2.5 pr-3 font-mono whitespace-nowrap text-[var(--text-muted)]">
-                          {new Date(ev.createdAt).toLocaleTimeString('en-IN', {
-                            timeZone: 'Asia/Kolkata',
-                          })}
-                        </td>
-                        <td className="py-2.5 pr-3">
-                          <Badge tone={ev.eventType === 'page_view' ? 'info' : 'success'}>
-                            {ev.eventType}
-                          </Badge>
-                        </td>
-                        <td className="py-2.5 pr-3 font-mono text-[var(--text-primary)]">
-                          {ev.projectSlug ? `${ev.path} (${ev.projectSlug})` : ev.path}
-                        </td>
-                        <td className="py-2.5 pr-3 font-mono text-[var(--text-secondary)]">
-                          {ev.referrerHost || 'Direct'}
-                        </td>
-                        <td className="py-2.5 capitalize text-[var(--text-secondary)]">
-                          {ev.deviceCategory}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </Card>
+          {firstPartyQuery.isLoading ? (
+            <AnalyticsBodySkeleton />
+          ) : firstPartyQuery.data ? (
+            <FirstPartyAnalyticsView
+              data={firstPartyQuery.data}
+              windowLabel={fpDays === 1 ? '24h' : `${fpDays}d`}
+            />
           ) : null}
-        </>
+        </div>
       )}
     </div>
   );

@@ -1,6 +1,16 @@
 'use client';
 
 const OPT_OUT_KEY = 'portfolio_analytics_opt_out';
+const GA4_ID = (process.env.NEXT_PUBLIC_GA4_MEASUREMENT_ID || '').trim();
+
+let lastTrackedUrl: string | null = null;
+
+declare global {
+  interface Window {
+    dataLayer?: unknown[];
+    gtag?: (...args: unknown[]) => void;
+  }
+}
 
 export type PortfolioAnalyticsEventType =
   | 'page_view'
@@ -35,6 +45,40 @@ export function setAnalyticsOptOut(optedOut: boolean): void {
   }
 }
 
+export function ensureDataLayer(): void {
+  if (typeof window === 'undefined') return;
+  window.dataLayer = window.dataLayer || [];
+  if (typeof window.gtag !== 'function') {
+    window.gtag = function gtag(...args: unknown[]) {
+      window.dataLayer?.push(args);
+    };
+  }
+}
+
+export function trackPageView(url: string): void {
+  if (typeof window === 'undefined' || isAnalyticsOptedOut()) return;
+  const cleanUrl = url || '/';
+  if (lastTrackedUrl === cleanUrl) return;
+  lastTrackedUrl = cleanUrl;
+
+  ensureDataLayer();
+  window.gtag?.('event', 'page_view', {
+    page_path: cleanUrl,
+    page_location: window.location.href,
+    page_title: document.title,
+    ...(GA4_ID ? { send_to: GA4_ID } : {}),
+  });
+}
+
+export function trackEvent(eventName: string, params?: Record<string, unknown>): void {
+  if (typeof window === 'undefined' || isAnalyticsOptedOut()) return;
+  ensureDataLayer();
+  window.gtag?.('event', eventName, {
+    ...(params ?? {}),
+    ...(GA4_ID ? { send_to: GA4_ID } : {}),
+  });
+}
+
 function getDeviceCategory(): 'desktop' | 'tablet' | 'mobile' | 'other' {
   if (typeof window === 'undefined') return 'other';
   const width = window.innerWidth;
@@ -62,6 +106,13 @@ export function trackPortfolioEvent(input: {
   projectSlug?: string;
 }): void {
   if (typeof window === 'undefined' || isAnalyticsOptedOut()) return;
+
+  if (input.eventType !== 'page_view') {
+    trackEvent(input.eventType, {
+      page_path: input.path || window.location.pathname || '/',
+      ...(input.projectSlug ? { project_slug: input.projectSlug } : {}),
+    });
+  }
 
   const apiBase = (process.env.NEXT_PUBLIC_API_BASE_URL || '').replace(/\/+$/, '');
   if (!apiBase) return;

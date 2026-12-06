@@ -1,4 +1,9 @@
 import type {
+  ConfigStatusPayload,
+  CoreReportPayload,
+  DatePreset,
+  Ga4StatusResponse,
+  RealtimePayload,
   AdminCertificationCreate,
   AdminCertificationUpdate,
   AdminEnquiryReplyRequest,
@@ -750,9 +755,54 @@ export const adminApi = {
       body: JSON.stringify({}),
     }),
 
-  // Phase 8: Analytics, Operations & Backup Export
+  // Phase 8 & 10: Analytics (First-Party + Google Analytics 4 OAuth Proxy) & Operations
   getAnalytics: (days: 1 | 7 | 30 | 90 = 30) =>
     apiRequest<AnalyticsSummaryResponse>(`/v1/admin/analytics?days=${days}`),
+  getGa4Status: () => apiRequest<Ga4StatusResponse>('/v1/admin/analytics/ga4/status'),
+  startGa4OAuth: (returnOrigin: string) =>
+    apiRequest<{ authorizationUrl: string }>('/v1/admin/analytics/ga4/oauth/start', {
+      method: 'POST',
+      body: JSON.stringify({ returnOrigin }),
+    }),
+  disconnectGa4: () =>
+    apiRequest<{ disconnected: boolean }>('/v1/admin/analytics/ga4/disconnect', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+  getGa4Reports: (
+    params: {
+      preset: DatePreset;
+      startDate?: string;
+      endDate?: string;
+      compare?: boolean;
+      country?: string;
+      device?: string;
+      source?: string;
+      landingPage?: string;
+      refresh?: boolean;
+    },
+    signal?: AbortSignal,
+  ) => {
+    const sp = new URLSearchParams();
+    sp.set('preset', params.preset);
+    if (params.startDate) sp.set('startDate', params.startDate);
+    if (params.endDate) sp.set('endDate', params.endDate);
+    sp.set('compare', String(params.compare ?? true));
+    if (params.country) sp.set('country', params.country);
+    if (params.device) sp.set('device', params.device);
+    if (params.source) sp.set('source', params.source);
+    if (params.landingPage) sp.set('landingPage', params.landingPage);
+    if (params.refresh) sp.set('refresh', 'true');
+    return apiRequest<CoreReportPayload | ConfigStatusPayload>(
+      `/v1/admin/analytics/ga4/reports?${sp.toString()}`,
+      signal ? { signal } : {},
+    );
+  },
+  getGa4Realtime: (refresh = false, signal?: AbortSignal) =>
+    apiRequest<RealtimePayload>(
+      `/v1/admin/analytics/ga4/realtime${refresh ? '?refresh=true' : ''}`,
+      signal ? { signal } : {},
+    ),
   getOperationsStatus: () =>
     apiRequest<SystemOperationsStatusResponse>('/v1/admin/operations/status'),
   testIntegrationConnection: (provider: 'supabase' | 'r2' | 'resend' | 'turnstile') =>

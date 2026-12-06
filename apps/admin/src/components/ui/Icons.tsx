@@ -403,6 +403,19 @@ export function CheckIcon(props: IconProps) {
   );
 }
 
+export function GripVerticalIcon(props: IconProps) {
+  return (
+    <IconBase {...props}>
+      <circle cx="9" cy="6" r="1" fill="currentColor" stroke="none" />
+      <circle cx="9" cy="12" r="1" fill="currentColor" stroke="none" />
+      <circle cx="9" cy="18" r="1" fill="currentColor" stroke="none" />
+      <circle cx="15" cy="6" r="1" fill="currentColor" stroke="none" />
+      <circle cx="15" cy="12" r="1" fill="currentColor" stroke="none" />
+      <circle cx="15" cy="18" r="1" fill="currentColor" stroke="none" />
+    </IconBase>
+  );
+}
+
 export function SocialBrandBadge({
   provider,
   iconUrl,

@@ -188,6 +188,28 @@ pre,
   font-variant-numeric: tabular-nums;
 }
 
+.admin-scroll-area {
+  max-height: 360px;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
+  scrollbar-color: var(--border-strong) transparent;
+}
+
+.admin-scroll-area::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+.admin-scroll-area::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+.admin-scroll-area::-webkit-scrollbar-thumb {
+  background-color: var(--border-strong);
+  border-radius: 999px;
+}
+
 /* Skeleton shimmer */
 @keyframes adminShimmer {
   0% {

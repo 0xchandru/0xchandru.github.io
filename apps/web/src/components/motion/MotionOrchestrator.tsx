@@ -146,16 +146,17 @@ export function MotionOrchestrator() {
         );
       }
 
+      const isMobile = window.matchMedia('(pointer: coarse)').matches || window.innerWidth <= 768;
+
       const contactContainer = document.querySelector('.contact-container');
       if (contactContainer) {
         gsap.fromTo(
           contactContainer,
-          { opacity: 0, scale: 0.94, filter: 'blur(6px)' },
+          isMobile ? { opacity: 0, y: 20 } : { opacity: 0, scale: 0.94, filter: 'blur(6px)' },
           {
             opacity: 1,
-            scale: 1,
-            filter: 'blur(0px)',
-            duration: 0.7,
+            ...(isMobile ? { y: 0 } : { scale: 1, filter: 'blur(0px)' }),
+            duration: isMobile ? 0.45 : 0.7,
             ease: 'power3.out',
             scrollTrigger: {
               trigger: contactContainer,
@@ -170,14 +171,13 @@ export function MotionOrchestrator() {
       if (certItems.length) {
         gsap.fromTo(
           certItems,
-          { opacity: 0, scale: 0.94, filter: 'blur(6px)' },
+          isMobile ? { opacity: 0, y: 20 } : { opacity: 0, scale: 0.94, filter: 'blur(6px)' },
           {
             opacity: 1,
-            scale: 1,
-            filter: 'blur(0px)',
-            duration: 0.7,
+            ...(isMobile ? { y: 0 } : { scale: 1, filter: 'blur(0px)' }),
+            duration: isMobile ? 0.45 : 0.7,
             ease: 'power3.out',
-            stagger: 0.1,
+            stagger: isMobile ? 0.06 : 0.1,
             scrollTrigger: {
               trigger: '.cert-grid',
               start: 'top 90%',

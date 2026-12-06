@@ -191,46 +191,72 @@ export function SocialLinksSkeleton() {
   );
 }
 
-export function AnalyticsSkeleton() {
+export function AnalyticsBodySkeleton() {
   return (
-    <div className="space-y-5" role="status" aria-label="Loading analytics telemetry">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex gap-1.5">
-          {Array.from({ length: 4 }).map((_, idx) => (
-            <SkeletonBlock key={idx} className="h-9 w-14 rounded-lg" />
-          ))}
-        </div>
-        <div className="flex gap-2">
-          <SkeletonBlock className="h-8 w-24 rounded-full" />
-          <SkeletonBlock className="h-9 w-24 rounded-lg" />
-        </div>
-      </div>
-
-      <div className="grid grid-cols-2 gap-3 sm:grid-cols-4">
-        {Array.from({ length: 8 }).map((_, idx) => (
+    <div className="space-y-5" role="status" aria-label="Loading analytics reports">
+      <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
+        {Array.from({ length: 12 }).map((_, idx) => (
           <div key={idx} className="admin-surface space-y-2 rounded-2xl p-4">
-            <SkeletonBlock className="h-3 w-24" />
+            <SkeletonBlock className="h-3 w-20" />
             <SkeletonBlock className="h-7 w-16" />
+            <SkeletonBlock className="h-4 w-12 rounded-full" />
           </div>
         ))}
       </div>
 
       <div className="admin-surface space-y-3 rounded-2xl p-5">
         <div className="flex items-center justify-between">
-          <SkeletonBlock className="h-4 w-36" />
-          <SkeletonBlock className="h-8 w-40 rounded-lg" />
+          <div className="space-y-1.5">
+            <SkeletonBlock className="h-4 w-32" />
+            <SkeletonBlock className="h-3 w-48" />
+          </div>
+          <SkeletonBlock className="h-8 w-52 rounded-xl" />
         </div>
-        <SkeletonBlock className="h-48 w-full rounded-xl" />
+        <SkeletonBlock className="h-56 w-full rounded-xl" />
       </div>
 
-      <div className="grid grid-cols-1 gap-4 lg:grid-cols-2">
-        {Array.from({ length: 4 }).map((_, idx) => (
+      <div className="grid grid-cols-1 gap-4 lg:grid-cols-3">
+        {Array.from({ length: 3 }).map((_, idx) => (
           <div key={idx} className="admin-surface space-y-3 rounded-2xl p-5">
-            <SkeletonBlock className="h-4 w-36" />
-            <SkeletonBlock className="h-28 w-full rounded-xl" />
+            <SkeletonBlock className="h-4 w-32" />
+            <SkeletonBlock className="h-44 w-full rounded-xl" />
           </div>
         ))}
       </div>
+    </div>
+  );
+}
+
+export function AnalyticsSkeleton() {
+  return (
+    <div className="space-y-4" role="status" aria-label="Loading analytics telemetry">
+      <div className="admin-surface space-y-3 rounded-2xl p-4">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <div className="flex flex-wrap gap-1.5">
+            {Array.from({ length: 7 }).map((_, idx) => (
+              <SkeletonBlock key={idx} className="h-9 w-16 rounded-full" />
+            ))}
+          </div>
+          <div className="flex flex-wrap gap-2">
+            <SkeletonBlock className="h-9 w-28 rounded-full" />
+            <SkeletonBlock className="h-9 w-20 rounded-full" />
+            <SkeletonBlock className="h-9 w-16 rounded-full" />
+            <SkeletonBlock className="h-9 w-24 rounded-full" />
+          </div>
+        </div>
+        <div className="flex items-center justify-between border-t border-[var(--border-subtle)] pt-2.5">
+          <SkeletonBlock className="h-3 w-56 max-w-full" />
+          <SkeletonBlock className="h-3 w-36" />
+        </div>
+      </div>
+
+      <div className="flex gap-2 overflow-hidden pb-1">
+        {Array.from({ length: 9 }).map((_, idx) => (
+          <SkeletonBlock key={idx} className="h-9 w-24 shrink-0 rounded-full" />
+        ))}
+      </div>
+
+      <AnalyticsBodySkeleton />
     </div>
   );
 }
@@ -293,4 +319,81 @@ export function RouteSuspenseFallback({ pathname }: { pathname: string }) {
     return <InboxSplitSkeleton />;
   }
   return <TablePageSkeleton />;
+}
+
+/**
+ * Full-page layout-matched skeleton shown immediately on initial admin load
+ * instead of a centered preloader spinner.
+ */
+export function AdminShellSkeleton({ pathname }: { pathname: string }) {
+  return (
+    <div
+      role="status"
+      aria-label="Loading administrator workspace"
+      className="flex min-h-dvh bg-[var(--bg-canvas)] text-[var(--text-primary)] lg:h-dvh lg:overflow-hidden"
+    >
+      <aside className="admin-sidebar hidden h-full w-60 shrink-0 border-r lg:block">
+        <div className="flex h-full flex-col justify-between p-4">
+          <div className="space-y-6">
+            <div className="flex items-center gap-3 px-2 py-1">
+              <SkeletonBlock className="h-9 w-9 rounded-xl" />
+              <div className="space-y-1.5">
+                <SkeletonBlock className="h-4 w-24" />
+                <SkeletonBlock className="h-2.5 w-20" />
+              </div>
+            </div>
+            <div className="space-y-4">
+              {[2, 6, 3, 4].map((count, gIdx) => (
+                <div key={gIdx} className="space-y-1.5">
+                  <SkeletonBlock className="mx-2 h-2.5 w-20" />
+                  {Array.from({ length: count }).map((_, iIdx) => (
+                    <SkeletonBlock key={iIdx} className="h-8 w-full rounded-xl" />
+                  ))}
+                </div>
+              ))}
+            </div>
+          </div>
+          <div className="admin-surface flex items-center gap-2.5 rounded-2xl p-2.5">
+            <SkeletonBlock className="h-8 w-8 rounded-full" />
+            <div className="flex-1 space-y-1.5">
+              <SkeletonBlock className="h-3 w-24" />
+              <SkeletonBlock className="h-2.5 w-16" />
+            </div>
+          </div>
+        </div>
+      </aside>
+
+      <div className="flex min-w-0 flex-1 flex-col lg:h-full lg:overflow-hidden">
+        <header className="admin-sidebar sticky top-0 z-30 flex shrink-0 items-center justify-between gap-2 border-b px-4 py-2.5 sm:gap-3 sm:px-7 lg:px-10">
+          <div className="flex items-center gap-3">
+            <SkeletonBlock className="h-9 w-9 rounded-full lg:hidden" />
+            <div className="space-y-1.5">
+              <SkeletonBlock className="h-2.5 w-24" />
+              <SkeletonBlock className="h-5 w-36" />
+            </div>
+          </div>
+          <div className="flex items-center gap-2">
+            <SkeletonBlock className="h-9 w-9 rounded-full sm:w-40" />
+            <SkeletonBlock className="h-9 w-9 rounded-full" />
+            <SkeletonBlock className="h-9 w-9 rounded-full sm:w-28" />
+          </div>
+        </header>
+
+        <div className="flex-1 lg:overflow-y-auto">
+          <main className="w-full min-w-0 px-5 py-5 pb-28 sm:px-7 sm:py-7 sm:pb-28 lg:px-10 lg:py-8 lg:pb-12">
+            <RouteSuspenseFallback pathname={pathname} />
+          </main>
+        </div>
+      </div>
+
+      <nav
+        aria-hidden="true"
+        className="admin-sidebar fixed inset-x-0 bottom-0 z-30 grid grid-cols-5 gap-2 border-t px-3 py-2 lg:hidden"
+      >
+        {Array.from({ length: 5 }).map((_, idx) => (
+          <SkeletonBlock key={idx} className="h-10 rounded-xl" />
+        ))}
+      </nav>
+    </div>
+  );
 }

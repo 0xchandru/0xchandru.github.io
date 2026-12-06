@@ -66,10 +66,10 @@ export function AuditLogPage() {
         <StatePanel kind="empty" title="No matching audit entries" />
       ) : (
         <div className="admin-surface overflow-hidden rounded-2xl">
-          <div className="overflow-x-auto">
+          <div className="admin-scroll-area max-h-[540px] overflow-x-auto">
             <table className="w-full border-collapse text-left text-xs">
-              <thead>
-                <tr className="border-b border-[var(--border-subtle)] bg-[var(--bg-muted)] text-[var(--text-muted)]">
+              <thead className="sticky top-0 z-10 bg-[var(--bg-muted)]">
+                <tr className="border-b border-[var(--border-subtle)] text-[var(--text-muted)]">
                   <th className="px-4 py-3 font-semibold">Timestamp (IST)</th>
                   <th className="px-4 py-3 font-semibold">Action</th>
                   <th className="px-4 py-3 font-semibold">Target</th>

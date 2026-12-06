@@ -83,32 +83,46 @@ body.preloader-active {
   overflow: hidden;
 }
 
-@keyframes mobileNebulaDrift {
-  0% {
-    transform: translate3d(-4%, -3%, 0) scale(1);
-    opacity: 0.45;
-  }
-  50% {
-    transform: translate3d(4%, 3%, 0) scale(1.08);
-    opacity: 0.65;
-  }
-  100% {
-    transform: translate3d(-2%, 5%, 0) scale(1.03);
-    opacity: 0.5;
-  }
-}
-
 @media (max-width: 768px) {
+  /* Static subtle glow layer without expensive blur recomposition */
   .background-container::after {
     content: '';
     position: absolute;
-    inset: -20%;
+    inset: 0;
     background:
-      radial-gradient(circle at 28% 25%, rgba(168, 85, 247, 0.14), transparent 52%),
-      radial-gradient(circle at 75% 72%, rgba(99, 102, 241, 0.11), transparent 55%);
-    will-change: transform, opacity;
-    animation: mobileNebulaDrift 16s ease-in-out infinite alternate;
+      radial-gradient(circle at 28% 22%, rgba(168, 85, 247, 0.12), transparent 52%),
+      radial-gradient(circle at 75% 78%, rgba(99, 102, 241, 0.09), transparent 55%);
     pointer-events: none;
+  }
+
+  /* Eliminate costly per-frame backdrop-filter blurs on mobile scroll while preserving glass aesthetics */
+  .glass-card,
+  .experience-card,
+  .timeline-content,
+  .contact-card,
+  .footer,
+  .subpage-card,
+  .btn-resume,
+  .cert-overlay {
+    backdrop-filter: none !important;
+    -webkit-backdrop-filter: none !important;
+  }
+
+  .glass-card,
+  .experience-card,
+  .timeline-content,
+  .contact-card,
+  .subpage-card {
+    background: rgba(18, 18, 22, 0.86);
+  }
+
+  .footer {
+    background: rgba(12, 12, 16, 0.92);
+  }
+
+  .nav-pill {
+    backdrop-filter: blur(8px);
+    -webkit-backdrop-filter: blur(8px);
   }
 }
 
@@ -3826,8 +3840,4 @@ html {
   }
 }
 
-@media (prefers-reduced-motion: reduce) {
-  .background-container::after {
-    animation: none !important;
-  }
-}
+/* Mobile nebula animation disabled */

@@ -53,6 +53,7 @@ export function EnquiriesPage() {
   const listQuery = useQuery({
     queryKey: ['admin', 'enquiries', statusFilter, search],
     queryFn: () => adminApi.listEnquiries({ status: statusFilter, search: search.trim() }),
+    placeholderData: (prev) => prev,
   });
 
   const detailQuery = useQuery({
@@ -368,7 +369,7 @@ export function EnquiriesPage() {
               <span className="font-medium">Inbox</span>
               <span className="font-mono">{items.length} shown</span>
             </div>
-            <div className="divide-y divide-[var(--border-subtle)]">
+            <div className="admin-scroll-area max-h-[540px] divide-y divide-[var(--border-subtle)]">
               {items.map((item) => {
                 const active = selectedId === item.id;
                 const initial = item.name.trim().slice(0, 2).toUpperCase() || '?';

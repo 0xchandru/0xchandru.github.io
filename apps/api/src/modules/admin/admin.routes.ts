@@ -43,6 +43,8 @@ import type { GmailProvider } from '../../integrations/gmailProvider.js';
 import type { IdentityProvider } from '../../integrations/identityProvider.js';
 import type { StorageProvider } from '../../integrations/r2Storage.js';
 import type { TurnstileVerifier } from '../../integrations/turnstile.js';
+import type { Ga4AnalyticsService } from '../../integrations/ga4Provider.js';
+import { createGa4AdminRoutes } from './ga4.routes.js';
 import { createGmailAdminRoutes } from './gmail.routes.js';
 import { createMailAdminRoutes } from './mail.routes.js';
 import { createMediaAdminRoutes } from './media.routes.js';
@@ -54,6 +56,7 @@ export function createAdminRouter(deps: {
   storage: StorageProvider;
   emailProvider: EmailProvider;
   gmailProvider: GmailProvider;
+  ga4Service?: Ga4AnalyticsService | undefined;
   identityProvider: IdentityProvider;
   turnstile: TurnstileVerifier;
   authMiddleware: ReturnType<typeof createAuthMiddleware>;
@@ -468,6 +471,15 @@ export function createAdminRouter(deps: {
       gmailProvider: deps.gmailProvider,
     }),
   );
+
+  if (deps.ga4Service) {
+    router.use(
+      createGa4AdminRoutes({
+        store: deps.store,
+        ga4Service: deps.ga4Service,
+      }),
+    );
+  }
 
   // Experience CMS
   router.get('/experiences', async (_req: Request, res: Response) => {

@@ -63,6 +63,13 @@ const envSchema = z.object({
   GOOGLE_PUBSUB_AUDIENCE: z.string().optional().default(''),
   GOOGLE_PUBSUB_SERVICE_ACCOUNT_EMAIL: z.string().optional().default(''),
   GMAIL_PUBSUB_TOPIC: z.string().optional().default(''),
+
+  // Google Analytics 4 (GA4) OAuth Data & Realtime Proxy
+  GA4_PROPERTY_ID: z.string().optional().default(''),
+  GA4_MEASUREMENT_ID: z.string().optional().default(''),
+  GA4_REDIRECT_URI: z.string().optional().default(''),
+  GA4_TIMEZONE: z.string().default('Asia/Kolkata'),
+  GA4_TOKEN_ENCRYPTION_KEY: z.string().optional().default(''),
 });
 
 export type ApiEnv = z.infer<typeof envSchema>;

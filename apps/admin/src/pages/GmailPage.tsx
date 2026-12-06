@@ -48,6 +48,7 @@ export function GmailPage() {
     queryKey: ['admin', 'gmail', 'messages', direction, search],
     enabled: connected,
     queryFn: () => adminApi.listGmailMessages({ direction, search: search.trim() }),
+    placeholderData: (prev) => prev,
   });
 
   const detailQuery = useQuery({
@@ -414,7 +415,7 @@ export function GmailPage() {
                   <span className="font-medium">Gmail Threads</span>
                   <span className="font-mono">{listQuery.data!.items.length} shown</span>
                 </div>
-                <div className="divide-y divide-[var(--border-subtle)]">
+                <div className="admin-scroll-area max-h-[540px] divide-y divide-[var(--border-subtle)]">
                   {listQuery.data!.items.map((msg) => {
                     const initial = msg.fromEmail.slice(0, 2).toUpperCase() || '@';
                     return (
