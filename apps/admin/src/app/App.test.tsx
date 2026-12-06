@@ -52,7 +52,9 @@ describe('Admin Phase 5 Auth Gate & Connected CMS', () => {
     });
 
     expect(screen.getByText(/Email OTP Always ON/i)).toBeTruthy();
-    fireEvent.change(screen.getByLabelText(/Admin Email/i), {
+    const emailInput = screen.getByLabelText(/Admin Email/i);
+    expect(emailInput.getAttribute('placeholder')).toBe('Enter administrator email');
+    fireEvent.change(emailInput, {
       target: { value: 'chandraprakash.codes@gmail.com' },
     });
     fireEvent.change(screen.getByLabelText(/Password/i), {
@@ -202,5 +204,128 @@ describe('Admin Phase 5 Auth Gate & Connected CMS', () => {
     await waitFor(() => {
       expect(screen.getByRole('dialog', { name: /Upload Media to R2/i })).toBeTruthy();
     });
+  });
+
+  it('keeps user out of false login loop during transient 503 API redeploy and auto-recovers on CSRF refresh', async () => {
+    let apiAlive = false;
+    let csrfTokenCurrent = 'csrf_stale_before_deploy';
+
+    const fetchMock = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = String(input);
+      const headers = new Headers(init?.headers);
+
+      if (url.endsWith('/v1/auth/session')) {
+        if (!apiAlive) {
+          return makeJsonResponse({ status: 503, detail: 'Deploying new revision' }, 503);
+        }
+        return makeJsonResponse({
+          data: {
+            authenticated: true,
+            csrfToken: csrfTokenCurrent,
+            session: {
+              sessionId: '22222222-2222-4222-8222-222222222222',
+              adminId: '11111111-1111-4111-8111-111111111111',
+              email: 'admin@example.com',
+              displayName: 'Chandraprakash C',
+              createdAt: new Date().toISOString(),
+              lastSeenAt: new Date().toISOString(),
+              lastReauthenticatedAt: new Date().toISOString(),
+              idleExpiresAt: new Date(Date.now() + 3600_000).toISOString(),
+              absoluteExpiresAt: new Date(Date.now() + 86400_000).toISOString(),
+            },
+          },
+        });
+      }
+      if (url.endsWith('/v1/auth/csrf')) {
+        csrfTokenCurrent = 'csrf_fresh_after_deploy';
+        return makeJsonResponse({ data: { csrfToken: csrfTokenCurrent } });
+      }
+      if (url.endsWith('/v1/admin/overview')) {
+        return makeJsonResponse({
+          data: {
+            counts: {
+              publishedProjects: 0,
+              draftProjects: 0,
+              featuredProjects: 0,
+              publishedExperiences: 0,
+              publishedCertifications: 0,
+              unreadEnquiries: 0,
+              publicMediaBytes: 0,
+              deadLetterJobs: 0,
+            },
+            availability: { enabled: false, label: 'Off' },
+          },
+        });
+      }
+      if (url.endsWith('/v1/health')) {
+        return makeJsonResponse({ status: 'ok', timestamp: new Date().toISOString() });
+      }
+      if (url.endsWith('/v1/admin/settings') && init?.method !== 'PATCH') {
+        return makeJsonResponse({
+          data: {
+            availability: { enabled: false, label: 'Off' },
+            emailAck: { enabled: true },
+            announcement: { enabled: false, text: '', href: '' },
+            runtimeControls: {
+              resendInboundEnabled: true,
+              gmailIntegrationEnabled: false,
+              crossSiteCookieMode: false,
+              inlineOutboxPoller: false,
+            },
+          },
+        });
+      }
+      if (url.endsWith('/v1/admin/settings') && init?.method === 'PATCH') {
+        if (headers.get('X-CSRF-Token') !== 'csrf_fresh_after_deploy') {
+          return makeJsonResponse({ status: 403, code: 'CSRF_INVALID', detail: 'Stale CSRF' }, 403);
+        }
+        return makeJsonResponse({
+          data: {
+            availability: { enabled: true, label: 'Open' },
+            emailAck: { enabled: true },
+            announcement: { enabled: false, text: '', href: '' },
+            runtimeControls: {
+              resendInboundEnabled: true,
+              gmailIntegrationEnabled: false,
+              crossSiteCookieMode: false,
+              inlineOutboxPoller: false,
+            },
+          },
+        });
+      }
+      return makeJsonResponse({ data: { items: [] } });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(<App queryClient={new QueryClient()} />);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Reconnecting to Admin API/i)).toBeTruthy();
+    });
+    // Must NOT dump user back onto password login screen during temporary 503
+    expect(screen.queryByRole('button', { name: /Continue to Email OTP/i })).toBeNull();
+
+    // API finishes deploying; Retry recovers session seamlessly
+    apiAlive = true;
+    fireEvent.click(screen.getByRole('button', { name: /Retry Session Check/i }));
+    await waitFor(() => {
+      expect(screen.getByText(/Published Projects/i)).toBeTruthy();
+    });
+
+    // Simulate stale CSRF on first PATCH; apiClient refreshes /v1/auth/csrf and retries once
+    fireEvent.click(screen.getAllByRole('link', { name: /Site Controls/i })[0]!);
+    await waitFor(() => {
+      expect(screen.getByLabelText(/Display availability indicator/i)).toBeTruthy();
+    });
+    fireEvent.click(screen.getByLabelText(/Display availability indicator/i));
+    fireEvent.click(screen.getByRole('button', { name: /Save & Publish Controls/i }));
+
+    await waitFor(() => {
+      expect(screen.getByText(/Public Pill Active/i)).toBeTruthy();
+    });
+    expect(fetchMock).toHaveBeenCalledWith(
+      expect.stringContaining('/v1/auth/csrf'),
+      expect.any(Object),
+    );
   });
 });

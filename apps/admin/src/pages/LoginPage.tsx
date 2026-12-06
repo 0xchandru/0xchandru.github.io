@@ -179,7 +179,7 @@ export function LoginPage() {
                   value={email}
                   onChange={(e) => setEmail(e.target.value)}
                   className="admin-input"
-                  placeholder="chandraprakash.codes@gmail.com"
+                  placeholder="Enter administrator email"
                 />
               </div>
 

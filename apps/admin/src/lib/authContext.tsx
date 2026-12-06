@@ -28,8 +28,20 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         throw err;
       }
     },
-    retry: false,
-    staleTime: 30_000,
+    retry: (failureCount, err) => {
+      // Never retry client auth rejections (401/403/4xx); only retry transient 5xx / network deploys
+      if (err instanceof ApiClientError && err.status < 500) {
+        return false;
+      }
+      return failureCount < 3;
+    },
+    retryDelay: (attemptIndex) =>
+      import.meta.env.MODE === 'test' ? 0 : Math.min(1000 * 2 ** attemptIndex, 4000),
+    staleTime: 60_000,
+    refetchOnWindowFocus: true,
+    refetchOnReconnect: true,
+    refetchInterval: (query) => (query.state.data ? 4 * 60_000 : false),
+    refetchIntervalInBackground: false,
   });
 
   const status: AuthContextValue['status'] = sessionQuery.isLoading

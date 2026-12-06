@@ -44,8 +44,8 @@ const envSchema = z.object({
   OTP_RESEND_COOLDOWN_SECONDS: z.coerce.number().int().min(15).max(300).default(45),
   OTP_RESEND_BUDGET_15M: z.coerce.number().int().min(1).max(10).default(3),
 
-  SESSION_IDLE_MINUTES: z.coerce.number().int().min(5).max(240).default(30),
-  SESSION_ABSOLUTE_HOURS: z.coerce.number().int().min(1).max(72).default(12),
+  SESSION_IDLE_MINUTES: z.coerce.number().int().min(5).max(1440).default(240),
+  SESSION_ABSOLUTE_HOURS: z.coerce.number().int().min(1).max(720).default(168),
   REAUTH_FRESH_MINUTES: z.coerce.number().int().min(1).max(60).default(15),
 
   // Runtime booleans are controlled dynamically in Admin -> Site Controls (optional env override kept for test suites).

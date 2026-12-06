@@ -317,7 +317,7 @@ export function GmailPage() {
           <StatePanel
             kind="empty"
             title="Gmail OAuth is disabled or missing credentials"
-            message="Set GMAIL_INTEGRATION_ENABLED=true, GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URI, and OAUTH_TOKEN_ENCRYPTION_KEY in apps/api to enable Gmail controls."
+            message="Enable Gmail Integration in Site Controls and configure GOOGLE_CLIENT_ID, GOOGLE_CLIENT_SECRET, GOOGLE_REDIRECT_URI, and OAUTH_TOKEN_ENCRYPTION_KEY in apps/api to enable Gmail controls."
           />
         ) : !connected ? (
           <div className="space-y-4">

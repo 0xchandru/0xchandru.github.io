@@ -126,18 +126,17 @@ function AdminGate() {
         <div className="w-full max-w-md space-y-4">
           <StatePanel
             kind="error"
-            title="Admin API Unavailable"
+            title="Reconnecting to Admin API"
             message={
               errorMessage ||
-              'Unable to reach the portfolio API server. Start @portfolio/api or sign in when online.'
+              'The portfolio API is temporarily unreachable (for example during a code push or redeploy). Your signed-in session cookie remains intact.'
             }
             action={
               <Button variant="primary" size="sm" onClick={() => void refreshSession()}>
-                Retry Connection
+                Retry Session Check
               </Button>
             }
           />
-          <LoginPage />
         </div>
       </div>
     );

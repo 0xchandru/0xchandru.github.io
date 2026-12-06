@@ -29,11 +29,16 @@ function isCrossSiteRequest(res: Response, env: ApiEnv): boolean {
   }
   try {
     const adminHost = new URL(env.ADMIN_SITE_URL).hostname;
-    const reqHost = res.req?.hostname || '';
-    if (reqHost && adminHost && reqHost !== adminHost) {
-      const adminApex = adminHost.split('.').slice(-2).join('.');
+    const rawForwardedHost = res.req?.header('x-forwarded-host')?.split(',')[0]?.trim() || '';
+    const rawHost = rawForwardedHost || res.req?.header('host') || res.req?.hostname || '';
+    const reqHost = rawHost.replace(/:\d+$/, '').toLowerCase();
+    const originHeader = res.req?.header('origin');
+    const originHost = originHeader ? new URL(originHeader).hostname.toLowerCase() : '';
+    const sourceHost = originHost || adminHost.toLowerCase();
+    if (reqHost && sourceHost && reqHost !== sourceHost) {
+      const sourceApex = sourceHost.split('.').slice(-2).join('.');
       const reqApex = reqHost.split('.').slice(-2).join('.');
-      if (adminApex !== reqApex) {
+      if (sourceApex !== reqApex) {
         return true;
       }
     }

@@ -64,7 +64,30 @@ export function getCsrfToken(): string | null {
   return inMemoryCsrfToken;
 }
 
-async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
+async function refreshCsrfTokenQuietly(): Promise<string | null> {
+  try {
+    const response = await fetch(`${API_BASE_URL}/v1/auth/csrf`, {
+      method: 'GET',
+      headers: { Accept: 'application/json' },
+      credentials: 'include',
+    });
+    if (!response.ok) return null;
+    const json = (await response.json()) as { data?: { csrfToken?: string } };
+    const token = json?.data?.csrfToken ?? null;
+    if (token) {
+      inMemoryCsrfToken = token;
+    }
+    return token;
+  } catch {
+    return null;
+  }
+}
+
+async function apiRequest<T>(
+  path: string,
+  init: RequestInit = {},
+  isCsrfRetry = false,
+): Promise<T> {
   const method = (init.method || 'GET').toUpperCase();
   const headers = new Headers(init.headers);
   headers.set('Accept', 'application/json');
@@ -96,6 +119,19 @@ async function apiRequest<T>(path: string, init: RequestInit = {}): Promise<T> {
 
   if (!response.ok) {
     const problem = (json && typeof json === 'object' ? json : {}) as ApiProblemDetails;
+    if (
+      !isCsrfRetry &&
+      response.status === 403 &&
+      problem.code === 'CSRF_INVALID' &&
+      ['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) &&
+      path !== '/v1/auth/login' &&
+      path !== '/v1/auth/verify-otp'
+    ) {
+      const refreshedToken = await refreshCsrfTokenQuietly();
+      if (refreshedToken) {
+        return apiRequest<T>(path, init, true);
+      }
+    }
     if (response.status === 401) {
       inMemoryCsrfToken = null;
     }
