@@ -7,6 +7,7 @@ import {
   type ButtonHTMLAttributes,
   type ReactNode,
 } from 'react';
+import { createPortal } from 'react-dom';
 import { useTheme } from '../../lib/theme.js';
 import {
   AlertTriangleIcon,
@@ -298,18 +299,20 @@ export function FloatingAddButton({
   disabled?: boolean;
   icon?: ReactNode;
 }) {
-  return (
+  const button = (
     <button
       type="button"
       onClick={onClick}
       disabled={disabled}
       aria-label={label}
       title={label}
-      className="fixed right-4 bottom-20 z-30 inline-flex h-14 w-14 items-center justify-center rounded-full bg-[var(--accent)] text-white shadow-xl shadow-blue-600/35 transition hover:bg-[var(--accent-hover)] active:scale-95 disabled:opacity-50 sm:hidden"
+      className="fixed right-4 bottom-20 z-30 m-0 inline-flex h-14 w-14 items-center justify-center rounded-full bg-[var(--accent)] text-white shadow-xl shadow-blue-600/35 transition hover:bg-[var(--accent-hover)] active:scale-95 disabled:opacity-50 sm:hidden"
     >
       {icon ?? <PlusIcon className="h-6 w-6" />}
     </button>
   );
+
+  return typeof document !== 'undefined' ? createPortal(button, document.body) : button;
 }
 
 /**
@@ -559,12 +562,12 @@ export function FormSheet({
 
   if (!open) return null;
 
-  return (
+  const dialogContent = (
     <div
       role="dialog"
       aria-modal="true"
       aria-label={title}
-      className="admin-backdrop-in fixed inset-0 z-50 flex items-end justify-center bg-black/65 backdrop-blur-sm sm:items-center sm:p-4"
+      className="admin-backdrop-in fixed inset-0 z-50 m-0 flex items-end justify-center bg-black/65 backdrop-blur-sm sm:items-center sm:p-4"
       onClick={(e) => {
         if (e.target === e.currentTarget) attemptClose();
       }}
@@ -572,11 +575,11 @@ export function FormSheet({
       <div
         className={`admin-overlay admin-sheet-in relative flex max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-3xl sm:max-h-[88vh] sm:rounded-2xl ${maxWidthClass}`}
       >
-        <div className="flex justify-center pt-2.5 sm:hidden" aria-hidden="true">
+        <div className="flex shrink-0 justify-center pt-2.5 sm:hidden" aria-hidden="true">
           <span className="h-1 w-10 rounded-full bg-[var(--border-strong)]" />
         </div>
 
-        <header className="flex items-start justify-between gap-3 border-b border-[var(--border-subtle)] px-4 py-3.5 sm:px-6 sm:py-4">
+        <header className="flex shrink-0 items-start justify-between gap-3 border-b border-[var(--border-subtle)] px-4 py-3.5 sm:px-6 sm:py-4">
           <div className="min-w-0">
             <h2 className="text-base font-semibold tracking-tight text-[var(--text-primary)]">
               {title}
@@ -601,7 +604,7 @@ export function FormSheet({
           ref={bodyRef}
           onInput={() => setDomModified(checkDomDirty())}
           onChange={() => setDomModified(checkDomDirty())}
-          className="overflow-y-auto px-4 py-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-5"
+          className="min-h-0 flex-1 overflow-y-auto px-4 py-4 pb-[max(1.25rem,env(safe-area-inset-bottom))] sm:px-6 sm:py-5"
         >
           {children}
         </div>
@@ -650,6 +653,10 @@ export function FormSheet({
       </div>
     </div>
   );
+
+  return typeof document !== 'undefined'
+    ? createPortal(dialogContent, document.body)
+    : dialogContent;
 }
 
 /**
