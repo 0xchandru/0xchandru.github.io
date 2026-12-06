@@ -4,7 +4,7 @@ import { notFound } from 'next/navigation';
 import { CANONICAL_IDENTITY } from '@portfolio/shared';
 import { StarfieldCanvas } from '@/components/legacy/StarfieldCanvas';
 import { getPublishedProjectBySlug } from '@/lib/public-data';
-import { buildProjectJsonLd } from '@/lib/seo';
+import { buildProjectJsonLd, formatSeoDescription, formatSeoTitle } from '@/lib/seo';
 
 export const revalidate = 60;
 
@@ -18,11 +18,15 @@ export async function generateMetadata({
   if (!project) {
     return {
       title: `Project Not Found — ${CANONICAL_IDENTITY.handle}`,
+      description: 'Requested software engineering project case study could not be found.',
     };
   }
   return {
-    title: project.seoTitle || `${project.title} — ${CANONICAL_IDENTITY.handle}`,
-    description: project.seoDescription || project.summary,
+    title: formatSeoTitle(project.seoTitle || `${project.title} — ${CANONICAL_IDENTITY.handle}`),
+    description: formatSeoDescription(
+      project.seoDescription || project.summary,
+      `${project.category} engineering project`,
+    ),
     alternates: { canonical: `/projects/${project.slug}` },
   };
 }

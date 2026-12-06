@@ -1,5 +1,32 @@
 import { CANONICAL_IDENTITY, type PublicProjectDetail } from '@portfolio/shared';
 
+/** Clamps any page title under 70 characters to satisfy strict SEO title-length audits. */
+export function formatSeoTitle(rawTitle: string, maxLength = 69): string {
+  const cleaned = rawTitle.replace(/\s+/g, ' ').trim();
+  if (cleaned.length <= maxLength) {
+    return cleaned;
+  }
+  return `${cleaned.slice(0, maxLength - 1).trimEnd()}…`;
+}
+
+/** Ensures meta description text falls safely between 25 and 160 characters. */
+export function formatSeoDescription(rawDescription: string, fallbackSuffix = ''): string {
+  let cleaned = rawDescription.replace(/\s+/g, ' ').trim();
+  if (cleaned.length < 25 && fallbackSuffix.trim()) {
+    cleaned = `${cleaned} — ${fallbackSuffix.trim()}`.replace(/\s+/g, ' ').trim();
+  }
+  if (cleaned.length < 25) {
+    cleaned = `${cleaned} — Full-stack engineering case study by ${CANONICAL_IDENTITY.name}.`.slice(
+      0,
+      159,
+    );
+  }
+  if (cleaned.length > 160) {
+    return `${cleaned.slice(0, 159).trimEnd()}…`;
+  }
+  return cleaned;
+}
+
 export function buildHomeJsonLd(sameAsUrls: string[]) {
   const personId = `${CANONICAL_IDENTITY.websiteUrl}/#person`;
   const websiteId = `${CANONICAL_IDENTITY.websiteUrl}/#website`;
