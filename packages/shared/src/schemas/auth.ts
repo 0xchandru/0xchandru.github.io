@@ -6,6 +6,7 @@ export const otpPurposeSchema = z.enum([
   'reauth',
   'password_change',
   'email_change',
+  'email_change_new',
   'sensitive_action',
 ]);
 
@@ -30,6 +31,11 @@ export const authVerifyOtpRequestSchema = z.object({
     .string()
     .trim()
     .regex(/^\d{8}$/, 'Verification code must be 8 digits'),
+  totpCode: z
+    .string()
+    .trim()
+    .regex(/^\d{6}$/, 'Authenticator code must be 6 digits')
+    .optional(),
 });
 
 export const authResendOtpRequestSchema = z.object({
@@ -78,7 +84,51 @@ export const authChangePasswordRequestSchema = z.object({
     .regex(/^\d{8}$/, 'Verification code must be 8 digits'),
 });
 
+export const authTotpConfirmSchema = z.object({
+  code: z
+    .string()
+    .trim()
+    .regex(/^\d{6}$/, 'Authenticator code must be 6 digits'),
+});
+
+export const authTotpDisableSchema = z.object({
+  currentPassword: z.string().min(8).max(256),
+  challengeId: uuidSchema,
+  code: z
+    .string()
+    .trim()
+    .regex(/^\d{8}$/, 'Email OTP code must be 8 digits'),
+});
+
+export const authEmailChangeChallengeSchema = z.object({
+  currentPassword: z.string().min(8).max(256),
+  newEmail: z.string().trim().email().max(160),
+});
+
+export const authEmailChangeInitiateSchema = z.object({
+  currentPassword: z.string().min(8).max(256),
+  newEmail: z.string().trim().email().max(160),
+  challengeId: uuidSchema,
+  code: z
+    .string()
+    .trim()
+    .regex(/^\d{8}$/, 'Verification code must be 8 digits'),
+});
+
+export const authEmailChangeConfirmSchema = z.object({
+  challengeId: uuidSchema,
+  code: z
+    .string()
+    .trim()
+    .regex(/^\d{8}$/, 'Verification code must be 8 digits'),
+});
+
 export type OtpPurpose = z.infer<typeof otpPurposeSchema>;
 export type AuthLoginRequest = z.infer<typeof authLoginRequestSchema>;
 export type AuthVerifyOtpRequest = z.infer<typeof authVerifyOtpRequestSchema>;
 export type AuthSessionResponse = z.infer<typeof authSessionResponseSchema>;
+export type AuthTotpConfirmRequest = z.infer<typeof authTotpConfirmSchema>;
+export type AuthTotpDisableRequest = z.infer<typeof authTotpDisableSchema>;
+export type AuthEmailChangeChallengeRequest = z.infer<typeof authEmailChangeChallengeSchema>;
+export type AuthEmailChangeInitiateRequest = z.infer<typeof authEmailChangeInitiateSchema>;
+export type AuthEmailChangeConfirmRequest = z.infer<typeof authEmailChangeConfirmSchema>;

@@ -11,6 +11,7 @@ export interface IdentityProvider {
   isConfigured(): boolean;
   verifyPassword(email: string, password: string): Promise<VerifiedIdentity | null>;
   updatePassword(authUserId: string, newPassword: string): Promise<boolean>;
+  updateEmail?(authUserId: string, newEmail: string): Promise<boolean>;
 }
 
 export class SupabaseIdentityProvider implements IdentityProvider {
@@ -75,6 +76,26 @@ export class SupabaseIdentityProvider implements IdentityProvider {
 
     const { error } = await adminClient.auth.admin.updateUserById(authUserId, {
       password: newPassword,
+    });
+    return !error;
+  }
+
+  async updateEmail(authUserId: string, newEmail: string): Promise<boolean> {
+    if (!this.env.SUPABASE_URL || !this.env.SUPABASE_SECRET_KEY) {
+      return false;
+    }
+
+    const adminClient = createClient(this.env.SUPABASE_URL, this.env.SUPABASE_SECRET_KEY, {
+      auth: {
+        persistSession: false,
+        autoRefreshToken: false,
+        detectSessionInUrl: false,
+      },
+    });
+
+    const { error } = await adminClient.auth.admin.updateUserById(authUserId, {
+      email: newEmail,
+      email_confirm: true,
     });
     return !error;
   }

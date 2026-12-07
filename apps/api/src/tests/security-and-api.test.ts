@@ -6,6 +6,8 @@ import { Webhook } from 'svix';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { createApp } from '../app.js';
 import { loadEnv, type ApiEnv } from '../config/env.js';
+import { GoogleGmailProvider } from '../integrations/gmailProvider.js';
+import { computeHotpCode } from '../security/totp.js';
 import type {
   EmailProvider,
   SendEmailInput,
@@ -59,6 +61,7 @@ describe('API Phase 3 Security, Auth/OTP, CMS, Outbox & Webhook Integration', ()
   let store: PostgresStore;
   let env: ApiEnv;
   const sentEmails: SendEmailInput[] = [];
+  let currentAdminEmail = ADMIN_EMAIL;
   let currentAdminPassword = 'CorrectHorseBatteryStaple123!';
 
   const fakeIdentity: IdentityProvider = {
@@ -71,10 +74,10 @@ describe('API Phase 3 Security, Auth/OTP, CMS, Outbox & Webhook Integration', ()
           emailVerified: true,
         };
       }
-      if (email === ADMIN_EMAIL && password === currentAdminPassword) {
+      if (email === currentAdminEmail && password === currentAdminPassword) {
         return {
           authUserId: ADMIN_UUID,
-          email: ADMIN_EMAIL,
+          email: currentAdminEmail,
           emailVerified: true,
         };
       }
@@ -83,6 +86,11 @@ describe('API Phase 3 Security, Auth/OTP, CMS, Outbox & Webhook Integration', ()
     async updatePassword(authUserId: string, newPassword: string): Promise<boolean> {
       if (authUserId !== ADMIN_UUID) return false;
       currentAdminPassword = newPassword;
+      return true;
+    },
+    async updateEmail(authUserId: string, newEmail: string): Promise<boolean> {
+      if (authUserId !== ADMIN_UUID) return false;
+      currentAdminEmail = newEmail;
       return true;
     },
   };
@@ -649,5 +657,241 @@ describe('API Phase 3 Security, Auth/OTP, CMS, Outbox & Webhook Integration', ()
       .set('X-CSRF-Token', csrf)
       .send({ availability: { enabled: false, label: 'Open to Full-Stack Opportunities' } });
     expect(availOff.status).toBe(200);
+  });
+
+  it('supports optional TOTP enrollment/login enforcement, project draft preview & slug redirects, admin preferences, R2 reconcile, Gmail callback fallback, and 2-step email change', async () => {
+    await store.pool.query('DELETE FROM public.rate_limit_buckets');
+    const signIn = await request(app).post('/v1/auth/login').send({
+      email: currentAdminEmail,
+      password: currentAdminPassword,
+    });
+    expect(signIn.status).toBe(200);
+    const verified = await request(app)
+      .post('/v1/auth/verify-otp')
+      .send({
+        challengeId: signIn.body.data.challengeId,
+        code: extractOtpCode(sentEmails.at(-1)!.text),
+      });
+    expect(verified.status).toBe(200);
+    let cookies = verified.headers['set-cookie'] as unknown as string[];
+    let csrf = verified.body.data.csrfToken as string;
+
+    // 1. Optional Authenticator App TOTP enroll -> login enforcement -> disable
+    const statusBefore = await request(app).get('/v1/auth/totp/status').set('Cookie', cookies);
+    expect(statusBefore.status).toBe(200);
+    expect(statusBefore.body.data.enabled).toBe(false);
+
+    const enrollRes = await request(app)
+      .post('/v1/auth/totp/enroll')
+      .set('Cookie', cookies)
+      .set('Origin', 'http://localhost:5173')
+      .set('X-CSRF-Token', csrf)
+      .send({});
+    expect(enrollRes.status).toBe(200);
+    const secretBase32 = enrollRes.body.data.secretBase32 as string;
+    const currentStep = Math.floor(Date.now() / 30_000);
+    const totpCode = computeHotpCode(secretBase32, currentStep);
+
+    const confirmTotp = await request(app)
+      .post('/v1/auth/totp/confirm')
+      .set('Cookie', cookies)
+      .set('Origin', 'http://localhost:5173')
+      .set('X-CSRF-Token', csrf)
+      .send({ code: totpCode });
+    expect(confirmTotp.status).toBe(200);
+    expect(confirmTotp.body.data.enabled).toBe(true);
+
+    // Next login must require Email OTP + TOTP
+    const loginTotp = await request(app).post('/v1/auth/login').send({
+      email: currentAdminEmail,
+      password: currentAdminPassword,
+    });
+    expect(loginTotp.status).toBe(200);
+    expect(loginTotp.body.data.totpRequired).toBe(true);
+    const otpWithTotp = extractOtpCode(sentEmails.at(-1)!.text);
+
+    const missingTotpVerify = await request(app).post('/v1/auth/verify-otp').send({
+      challengeId: loginTotp.body.data.challengeId,
+      code: otpWithTotp,
+    });
+    expect(missingTotpVerify.status).toBe(401);
+
+    const okTotpVerify = await request(app)
+      .post('/v1/auth/verify-otp')
+      .send({
+        challengeId: loginTotp.body.data.challengeId,
+        code: otpWithTotp,
+        totpCode: computeHotpCode(secretBase32, Math.floor(Date.now() / 30_000)),
+      });
+    expect(okTotpVerify.status).toBe(200);
+    cookies = okTotpVerify.headers['set-cookie'] as unknown as string[];
+    csrf = okTotpVerify.body.data.csrfToken as string;
+
+    const disableChal = await request(app)
+      .post('/v1/auth/totp/disable-challenge')
+      .set('Cookie', cookies)
+      .set('Origin', 'http://localhost:5173')
+      .set('X-CSRF-Token', csrf)
+      .send({});
+    expect(disableChal.status).toBe(200);
+
+    const disableRes = await request(app)
+      .post('/v1/auth/totp/disable')
+      .set('Cookie', cookies)
+      .set('Origin', 'http://localhost:5173')
+      .set('X-CSRF-Token', csrf)
+      .send({
+        currentPassword: currentAdminPassword,
+        challengeId: disableChal.body.data.challengeId,
+        code: extractOtpCode(sentEmails.at(-1)!.text),
+      });
+    expect(disableRes.status).toBe(200);
+    expect(disableRes.body.data.disabled).toBe(true);
+
+    // 2. Signed draft preview + slug redirect
+    const createdProj = await request(app)
+      .post('/v1/admin/projects')
+      .set('Cookie', cookies)
+      .set('Origin', 'http://localhost:5173')
+      .set('X-CSRF-Token', csrf)
+      .send({
+        slug: 'draft-preview-alpha',
+        title: 'Draft Preview Alpha',
+        subtitle: 'Signed preview check',
+        category: 'Security',
+        status: 'ongoing',
+        editorialState: 'draft',
+        summary: 'Draft summary hidden from unauthenticated public viewers.',
+        featured: false,
+        sortOrder: 99,
+      });
+    expect(createdProj.status).toBe(201);
+    const projId = createdProj.body.data.project.id as string;
+
+    const anonDraft = await request(app).get('/v1/public/projects/draft-preview-alpha');
+    expect(anonDraft.status).toBe(404);
+
+    const previewTokenRes = await request(app)
+      .post(`/v1/admin/projects/${projId}/preview-token`)
+      .set('Cookie', cookies)
+      .set('Origin', 'http://localhost:5173')
+      .set('X-CSRF-Token', csrf)
+      .send({});
+    expect(previewTokenRes.status).toBe(200);
+    const token = previewTokenRes.body.data.previewToken as string;
+
+    const signedDraftRes = await request(app).get(
+      `/v1/public/projects/draft-preview-alpha?previewToken=${encodeURIComponent(token)}`,
+    );
+    expect(signedDraftRes.status).toBe(200);
+    expect(signedDraftRes.body.data.isPreview).toBe(true);
+    expect(signedDraftRes.body.data.project.title).toBe('Draft Preview Alpha');
+
+    // Publish + rename slug -> old slug returns redirectToSlug
+    const pubProj = await request(app)
+      .post(`/v1/admin/projects/${projId}/publish`)
+      .set('Cookie', cookies)
+      .set('Origin', 'http://localhost:5173')
+      .set('X-CSRF-Token', csrf);
+    expect(pubProj.status).toBe(200);
+
+    const renamedProj = await request(app)
+      .patch(`/v1/admin/projects/${projId}`)
+      .set('Cookie', cookies)
+      .set('Origin', 'http://localhost:5173')
+      .set('X-CSRF-Token', csrf)
+      .send({
+        version: pubProj.body.data.newVersion,
+        slug: 'published-preview-beta',
+      });
+    expect(renamedProj.status).toBe(200);
+
+    const redirectLookup = await request(app).get('/v1/public/projects/draft-preview-alpha');
+    expect(redirectLookup.status).toBe(200);
+    expect(redirectLookup.body.data.redirectToSlug).toBe('published-preview-beta');
+
+    await request(app)
+      .delete(`/v1/admin/projects/${projId}`)
+      .set('Cookie', cookies)
+      .set('Origin', 'http://localhost:5173')
+      .set('X-CSRF-Token', csrf);
+
+    // 3. Admin preferences remain admin-only and R2 reconcile works safely without R2 creds
+    const prefUpdate = await request(app)
+      .patch('/v1/admin/settings')
+      .set('Cookie', cookies)
+      .set('Origin', 'http://localhost:5173')
+      .set('X-CSRF-Token', csrf)
+      .send({
+        adminPreferences: {
+          displayTimezone: 'UTC',
+          reducedMotionOverride: 'reduce',
+          notifyOnEnquiry: false,
+          notifyOnSecurityAlert: true,
+          compactDensity: true,
+        },
+      });
+    expect(prefUpdate.status).toBe(200);
+    expect(prefUpdate.body.data.adminPreferences.displayTimezone).toBe('UTC');
+
+    const bootPublic = await request(app).get('/v1/public/site-settings');
+    expect(bootPublic.status).toBe(200);
+    expect(bootPublic.body.data.adminPreferences).toBeUndefined();
+
+    const reconcileRes = await request(app).get('/v1/admin/media/reconcile').set('Cookie', cookies);
+    expect(reconcileRes.status).toBe(200);
+    expect(reconcileRes.body.data.storageConfigured).toBe(false);
+
+    // 4. Gmail callback URI resolves live host when legacy unmapped api.chandraprakash.me is set
+    const gmailProvider = new GoogleGmailProvider({
+      ...env,
+      GOOGLE_REDIRECT_URI: 'https://api.chandraprakash.me/v1/integrations/gmail/callback',
+    });
+    expect(gmailProvider.getRedirectUri('https://zeroxchandru-github-io.onrender.com')).toBe(
+      'https://zeroxchandru-github-io.onrender.com/v1/integrations/gmail/callback',
+    );
+    expect(gmailProvider.getRedirectUri('https://api.chandraprakash.me')).toBe(
+      'https://api.chandraprakash.me/v1/integrations/gmail/callback',
+    );
+
+    // 5. Verified 2-step admin email change (current OTP -> new email OTP -> confirmation + security notice)
+    const emailChal = await request(app)
+      .post('/v1/auth/email/challenge')
+      .set('Cookie', cookies)
+      .set('Origin', 'http://localhost:5173')
+      .set('X-CSRF-Token', csrf)
+      .send({
+        currentPassword: currentAdminPassword,
+        newEmail: 'updated-admin@example.com',
+      });
+    expect(emailChal.status).toBe(200);
+
+    const emailInit = await request(app)
+      .post('/v1/auth/email/initiate')
+      .set('Cookie', cookies)
+      .set('Origin', 'http://localhost:5173')
+      .set('X-CSRF-Token', csrf)
+      .send({
+        currentPassword: currentAdminPassword,
+        newEmail: 'updated-admin@example.com',
+        challengeId: emailChal.body.data.challengeId,
+        code: extractOtpCode(sentEmails.at(-1)!.text),
+      });
+    expect(emailInit.status).toBe(200);
+    expect(sentEmails.at(-1)!.to).toBe('updated-admin@example.com');
+
+    const emailConfirm = await request(app)
+      .post('/v1/auth/email/confirm')
+      .set('Cookie', cookies)
+      .set('Origin', 'http://localhost:5173')
+      .set('X-CSRF-Token', csrf)
+      .send({
+        challengeId: emailInit.body.data.challengeId,
+        code: extractOtpCode(sentEmails.at(-1)!.text),
+      });
+    expect(emailConfirm.status).toBe(200);
+    expect(emailConfirm.body.data.newEmail).toBe('updated-admin@example.com');
+    expect(sentEmails.at(-1)!.to).toBe(ADMIN_EMAIL);
+    expect(currentAdminEmail).toBe('updated-admin@example.com');
   });
 });

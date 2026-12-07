@@ -1,9 +1,14 @@
 import { Router, type Request, type Response } from 'express';
 import {
   authChangePasswordRequestSchema,
+  authEmailChangeChallengeSchema,
+  authEmailChangeConfirmSchema,
+  authEmailChangeInitiateSchema,
   authLoginRequestSchema,
   authReauthenticateRequestSchema,
   authResendOtpRequestSchema,
+  authTotpConfirmSchema,
+  authTotpDisableSchema,
   authVerifyOtpRequestSchema,
 } from '@portfolio/shared';
 import type { ApiEnv } from '../../config/env.js';
@@ -71,10 +76,15 @@ export function createAuthRouter(deps: {
     validateBody(authVerifyOtpRequestSchema),
     async (req: Request, res: Response) => {
       res.setHeader('Cache-Control', 'no-store');
-      const body = res.locals.validatedBody as { challengeId: string; code: string };
+      const body = res.locals.validatedBody as {
+        challengeId: string;
+        code: string;
+        totpCode?: string;
+      };
       const result = await deps.authService.verifyLoginOtpAndIssueSession({
         challengeId: body.challengeId,
         code: body.code,
+        totpCode: body.totpCode,
         userAgent: req.header('user-agent'),
         ip: req.ip,
         requestId: (res.locals.requestId as string) ?? null,
@@ -254,6 +264,162 @@ export function createAuthRouter(deps: {
         requestId: (res.locals.requestId as string) ?? null,
       });
       res.status(200).json({ data: { passwordChanged: true } });
+    },
+  );
+
+  // Optional Authenticator TOTP (separate secondary factor; Email OTP stays Always ON)
+  router.get(
+    '/totp/status',
+    deps.authMiddleware.requireAdminSession,
+    async (_req: Request, res: Response) => {
+      const ctx = res.locals.adminContext as AuthenticatedAdminContext;
+      const status = await deps.authService.getTotpStatus(ctx.adminId);
+      res.status(200).json({ data: status });
+    },
+  );
+
+  router.post(
+    '/totp/enroll',
+    deps.authMiddleware.requireAdminSession,
+    deps.authMiddleware.requireCsrfAndOrigin,
+    async (_req: Request, res: Response) => {
+      const ctx = res.locals.adminContext as AuthenticatedAdminContext;
+      const enrollment = await deps.authService.beginTotpEnrollment({
+        adminId: ctx.adminId,
+        email: ctx.email,
+        sessionId: ctx.sessionId,
+        requestId: (res.locals.requestId as string) ?? null,
+      });
+      res.status(200).json({ data: enrollment });
+    },
+  );
+
+  router.post(
+    '/totp/confirm',
+    deps.authMiddleware.requireAdminSession,
+    deps.authMiddleware.requireCsrfAndOrigin,
+    validateBody(authTotpConfirmSchema),
+    async (_req: Request, res: Response) => {
+      const ctx = res.locals.adminContext as AuthenticatedAdminContext;
+      const body = res.locals.validatedBody as { code: string };
+      const result = await deps.authService.confirmTotpEnrollment({
+        adminId: ctx.adminId,
+        sessionId: ctx.sessionId,
+        code: body.code,
+        requestId: (res.locals.requestId as string) ?? null,
+      });
+      res.status(200).json({ data: { enabled: true, ...result } });
+    },
+  );
+
+  router.post(
+    '/totp/disable-challenge',
+    deps.authMiddleware.requireAdminSession,
+    deps.authMiddleware.requireCsrfAndOrigin,
+    async (_req: Request, res: Response) => {
+      const ctx = res.locals.adminContext as AuthenticatedAdminContext;
+      const challenge = await deps.authService.startSensitiveOtpChallenge({
+        adminId: ctx.adminId,
+        email: ctx.email,
+        purpose: 'sensitive_action',
+        requestId: (res.locals.requestId as string) ?? null,
+      });
+      res.status(200).json({ data: challenge });
+    },
+  );
+
+  router.post(
+    '/totp/disable',
+    deps.authMiddleware.requireAdminSession,
+    deps.authMiddleware.requireCsrfAndOrigin,
+    validateBody(authTotpDisableSchema),
+    async (_req: Request, res: Response) => {
+      const ctx = res.locals.adminContext as AuthenticatedAdminContext;
+      const body = res.locals.validatedBody as {
+        currentPassword: string;
+        challengeId: string;
+        code: string;
+      };
+      await deps.authService.disableTotp({
+        adminId: ctx.adminId,
+        authUserId: ctx.authUserId,
+        email: ctx.email,
+        sessionId: ctx.sessionId,
+        currentPassword: body.currentPassword,
+        challengeId: body.challengeId,
+        code: body.code,
+        requestId: (res.locals.requestId as string) ?? null,
+      });
+      res.status(200).json({ data: { disabled: true } });
+    },
+  );
+
+  // Verified 2-step Administrator Email Change
+  router.post(
+    '/email/challenge',
+    deps.authMiddleware.requireAdminSession,
+    deps.authMiddleware.requireCsrfAndOrigin,
+    validateBody(authEmailChangeChallengeSchema),
+    async (_req: Request, res: Response) => {
+      const ctx = res.locals.adminContext as AuthenticatedAdminContext;
+      const body = res.locals.validatedBody as { currentPassword: string; newEmail: string };
+      const challenge = await deps.authService.requestOldEmailChangeOtp({
+        adminId: ctx.adminId,
+        authUserId: ctx.authUserId,
+        currentEmail: ctx.email,
+        currentPassword: body.currentPassword,
+        newEmail: body.newEmail,
+        requestId: (res.locals.requestId as string) ?? null,
+      });
+      res.status(200).json({ data: challenge });
+    },
+  );
+
+  router.post(
+    '/email/initiate',
+    deps.authMiddleware.requireAdminSession,
+    deps.authMiddleware.requireCsrfAndOrigin,
+    validateBody(authEmailChangeInitiateSchema),
+    async (_req: Request, res: Response) => {
+      const ctx = res.locals.adminContext as AuthenticatedAdminContext;
+      const body = res.locals.validatedBody as {
+        currentPassword: string;
+        newEmail: string;
+        challengeId: string;
+        code: string;
+      };
+      const challenge = await deps.authService.initiateNewEmailChangeOtp({
+        adminId: ctx.adminId,
+        authUserId: ctx.authUserId,
+        currentEmail: ctx.email,
+        currentPassword: body.currentPassword,
+        newEmail: body.newEmail,
+        challengeId: body.challengeId,
+        code: body.code,
+        requestId: (res.locals.requestId as string) ?? null,
+      });
+      res.status(200).json({ data: challenge });
+    },
+  );
+
+  router.post(
+    '/email/confirm',
+    deps.authMiddleware.requireAdminSession,
+    deps.authMiddleware.requireCsrfAndOrigin,
+    validateBody(authEmailChangeConfirmSchema),
+    async (_req: Request, res: Response) => {
+      const ctx = res.locals.adminContext as AuthenticatedAdminContext;
+      const body = res.locals.validatedBody as { challengeId: string; code: string };
+      const result = await deps.authService.confirmEmailChangeOtp({
+        adminId: ctx.adminId,
+        authUserId: ctx.authUserId,
+        oldEmail: ctx.email,
+        sessionId: ctx.sessionId,
+        challengeId: body.challengeId,
+        code: body.code,
+        requestId: (res.locals.requestId as string) ?? null,
+      });
+      res.status(200).json({ data: result });
     },
   );
 

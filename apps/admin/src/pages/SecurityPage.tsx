@@ -10,10 +10,13 @@ import { useToast } from '../components/ui/ToastProvider.js';
 export function SecurityPage() {
   const qc = useQueryClient();
   const { pushToast } = useToast();
-  const { refreshSession } = useAuth();
+  const { session, refreshSession } = useAuth();
 
   const [pwSheetOpen, setPwSheetOpen] = useState(false);
   const [revokeSheetOpen, setRevokeSheetOpen] = useState(false);
+  const [totpSheetOpen, setTotpSheetOpen] = useState(false);
+  const [totpDisableSheetOpen, setTotpDisableSheetOpen] = useState(false);
+  const [emailSheetOpen, setEmailSheetOpen] = useState(false);
 
   const [currentPassword, setCurrentPassword] = useState('');
   const [newPassword, setNewPassword] = useState('');
@@ -24,9 +27,33 @@ export function SecurityPage() {
   const [reauthChallenge, setReauthChallenge] = useState<LoginChallengeResponse | null>(null);
   const [reauthOtp, setReauthOtp] = useState('');
 
+  const [totpEnrollment, setTotpEnrollment] = useState<{
+    secretBase32: string;
+    otpauthUri: string;
+  } | null>(null);
+  const [totpVerifyCode, setTotpVerifyCode] = useState('');
+  const [totpDisablePw, setTotpDisablePw] = useState('');
+  const [totpDisableChallenge, setTotpDisableChallenge] = useState<LoginChallengeResponse | null>(
+    null,
+  );
+  const [totpDisableOtp, setTotpDisableOtp] = useState('');
+
+  const [emailStep, setEmailStep] = useState<1 | 2 | 3>(1);
+  const [emailCurrentPw, setEmailCurrentPw] = useState('');
+  const [newEmailInput, setNewEmailInput] = useState('');
+  const [oldEmailChallenge, setOldEmailChallenge] = useState<LoginChallengeResponse | null>(null);
+  const [oldEmailOtp, setOldEmailOtp] = useState('');
+  const [newEmailChallenge, setNewEmailChallenge] = useState<LoginChallengeResponse | null>(null);
+  const [newEmailOtp, setNewEmailOtp] = useState('');
+
   const sessionsQuery = useQuery({
     queryKey: ['admin', 'sessions'],
     queryFn: () => adminApi.listSessions(),
+  });
+
+  const totpQuery = useQuery({
+    queryKey: ['admin', 'totp-status'],
+    queryFn: () => adminApi.getTotpStatus(),
   });
 
   const invalidate = () => qc.invalidateQueries({ queryKey: ['admin', 'sessions'] });
@@ -112,6 +139,115 @@ export function SecurityPage() {
       pushToast({ tone: 'error', title: 'Global sign-out blocked', detail: err.message }),
   });
 
+  const startTotpEnrollMutation = useMutation({
+    mutationFn: () => adminApi.beginTotpEnroll(),
+    onSuccess: (res) => {
+      setTotpEnrollment(res);
+      setTotpVerifyCode('');
+      setTotpSheetOpen(true);
+    },
+    onError: (err) => pushToast({ tone: 'error', title: 'TOTP setup failed', detail: err.message }),
+  });
+
+  const confirmTotpEnrollMutation = useMutation({
+    mutationFn: () => adminApi.confirmTotpEnroll(totpVerifyCode.trim()),
+    onSuccess: async () => {
+      setTotpSheetOpen(false);
+      setTotpEnrollment(null);
+      setTotpVerifyCode('');
+      await qc.invalidateQueries({ queryKey: ['admin', 'totp-status'] });
+      pushToast({ tone: 'success', title: 'Authenticator App (TOTP) enabled' });
+    },
+    onError: (err) =>
+      pushToast({ tone: 'error', title: 'Invalid 6-digit code', detail: err.message }),
+  });
+
+  const totpDisableChallengeMutation = useMutation({
+    mutationFn: () => adminApi.requestTotpDisableChallenge(),
+    onSuccess: (res) => {
+      setTotpDisableChallenge(res);
+      pushToast({ tone: 'info', title: 'Verification OTP sent to your email' });
+    },
+    onError: (err) => pushToast({ tone: 'error', title: err.message }),
+  });
+
+  const disableTotpMutation = useMutation({
+    mutationFn: () =>
+      adminApi.disableTotp({
+        currentPassword: totpDisablePw,
+        challengeId: totpDisableChallenge!.challengeId,
+        code: totpDisableOtp.trim(),
+      }),
+    onSuccess: async () => {
+      setTotpDisableSheetOpen(false);
+      setTotpDisablePw('');
+      setTotpDisableOtp('');
+      setTotpDisableChallenge(null);
+      await qc.invalidateQueries({ queryKey: ['admin', 'totp-status'] });
+      pushToast({ tone: 'info', title: 'Authenticator App (TOTP) disabled' });
+    },
+    onError: (err) =>
+      pushToast({ tone: 'error', title: 'Unable to disable TOTP', detail: err.message }),
+  });
+
+  const emailOldChallengeMutation = useMutation({
+    mutationFn: () =>
+      adminApi.requestEmailChangeChallenge({
+        currentPassword: emailCurrentPw,
+        newEmail: newEmailInput.trim(),
+      }),
+    onSuccess: (res) => {
+      setOldEmailChallenge(res);
+      setEmailStep(2);
+      pushToast({ tone: 'info', title: 'Step 1 OTP sent to your current verified email' });
+    },
+    onError: (err) =>
+      pushToast({ tone: 'error', title: 'Verification failed', detail: err.message }),
+  });
+
+  const emailNewInitiateMutation = useMutation({
+    mutationFn: () =>
+      adminApi.initiateEmailChange({
+        currentPassword: emailCurrentPw,
+        newEmail: newEmailInput.trim(),
+        challengeId: oldEmailChallenge!.challengeId,
+        code: oldEmailOtp.trim(),
+      }),
+    onSuccess: (res) => {
+      setNewEmailChallenge(res);
+      setEmailStep(3);
+      pushToast({ tone: 'info', title: 'Step 2 OTP sent to your NEW email address' });
+    },
+    onError: (err) =>
+      pushToast({ tone: 'error', title: 'OTP verification failed', detail: err.message }),
+  });
+
+  const emailConfirmMutation = useMutation({
+    mutationFn: () =>
+      adminApi.confirmEmailChange({
+        challengeId: newEmailChallenge!.challengeId,
+        code: newEmailOtp.trim(),
+      }),
+    onSuccess: async (res) => {
+      setEmailSheetOpen(false);
+      setEmailStep(1);
+      setEmailCurrentPw('');
+      setNewEmailInput('');
+      setOldEmailOtp('');
+      setNewEmailOtp('');
+      setOldEmailChallenge(null);
+      setNewEmailChallenge(null);
+      await Promise.all([refreshSession(), invalidate()]);
+      pushToast({
+        tone: 'success',
+        title: `Administrator email changed to ${res.newEmail}`,
+        detail: `Revoked ${res.revokedOtherSessions} other session(s). Security alert sent to old email.`,
+      });
+    },
+    onError: (err) =>
+      pushToast({ tone: 'error', title: 'Email update failed', detail: err.message }),
+  });
+
   const handlePasswordSubmit = (e: FormEvent) => {
     e.preventDefault();
     if (!pwChallenge) return;
@@ -163,6 +299,61 @@ export function SecurityPage() {
         >
           <p className="text-xs text-[var(--text-secondary)]">
             Terminates every active session including your current browser session.
+          </p>
+        </Card>
+
+        <Card
+          title="Authenticator App (Optional TOTP MFA)"
+          description="Optional secondary 6-digit authenticator factor alongside mandatory Email OTP."
+          actions={
+            totpQuery.data?.enabled ? (
+              <div className="flex items-center gap-2">
+                <Badge dot tone="success">
+                  Enabled
+                </Badge>
+                <Button size="sm" variant="danger" onClick={() => setTotpDisableSheetOpen(true)}>
+                  Disable TOTP
+                </Button>
+              </div>
+            ) : (
+              <Button
+                size="sm"
+                variant="primary"
+                disabled={startTotpEnrollMutation.isPending}
+                onClick={() => startTotpEnrollMutation.mutate()}
+              >
+                {startTotpEnrollMutation.isPending ? 'Generating Key...' : 'Setup Authenticator'}
+              </Button>
+            )
+          }
+        >
+          <p className="text-xs text-[var(--text-secondary)]">
+            {totpQuery.data?.enabled
+              ? `Active since ${totpQuery.data.verifiedAt ? new Date(totpQuery.data.verifiedAt).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }) : 'verified'}. Mandatory Email OTP stays always ON.`
+              : 'Add any TOTP authenticator app (1Password, Bitwarden, Google Authenticator, Aegis) for an extra layer during login.'}
+          </p>
+        </Card>
+
+        <Card
+          title="Administrator Verified Email"
+          description="Requires current password, OTP on current email, OTP on new email, and alerts the old address."
+          actions={
+            <Button
+              size="sm"
+              variant="secondary"
+              onClick={() => {
+                setEmailStep(1);
+                setOldEmailChallenge(null);
+                setNewEmailChallenge(null);
+                setEmailSheetOpen(true);
+              }}
+            >
+              Change Email
+            </Button>
+          }
+        >
+          <p className="font-mono text-xs text-[var(--text-primary)]">
+            {session?.email || 'Loading verified email...'}
           </p>
         </Card>
       </div>
@@ -377,6 +568,246 @@ export function SecurityPage() {
               </div>
             </div>
           )}
+        </div>
+      </FormSheet>
+
+      {/* Optional TOTP Authenticator Enrollment Modal */}
+      <FormSheet
+        open={totpSheetOpen && Boolean(totpEnrollment)}
+        onClose={() => setTotpSheetOpen(false)}
+        title="Setup Authenticator App (TOTP)"
+        description="Add this account to your authenticator app and enter the 6-digit code to activate."
+      >
+        {totpEnrollment ? (
+          <div className="space-y-4">
+            <div className="admin-muted space-y-2 rounded-xl p-3.5 text-xs">
+              <p className="font-semibold text-[var(--text-primary)]">Manual Base32 Setup Key</p>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <code className="break-all font-mono text-sm font-bold tracking-wider text-[var(--accent)]">
+                  {totpEnrollment.secretBase32}
+                </code>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="secondary"
+                  onClick={() => {
+                    void navigator.clipboard.writeText(totpEnrollment.secretBase32);
+                    pushToast({ tone: 'success', title: 'Secret key copied' });
+                  }}
+                >
+                  Copy Key
+                </Button>
+              </div>
+              <p className="pt-1 text-[11px] text-[var(--text-muted)]">
+                Or open direct TOTP link on mobile:{' '}
+                <a href={totpEnrollment.otpauthUri} className="text-[var(--accent)] underline">
+                  Open Authenticator App
+                </a>
+              </p>
+            </div>
+
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+                Enter 6-Digit Authenticator Code
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={6}
+                placeholder="000000"
+                className="admin-input text-center font-mono text-lg tracking-[0.4em]"
+                value={totpVerifyCode}
+                onChange={(e) => setTotpVerifyCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              />
+            </div>
+
+            <div className="flex justify-end gap-2 border-t border-[var(--border-subtle)] pt-4">
+              <Button type="button" variant="ghost" onClick={() => setTotpSheetOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                disabled={totpVerifyCode.length !== 6 || confirmTotpEnrollMutation.isPending}
+                onClick={() => confirmTotpEnrollMutation.mutate()}
+              >
+                {confirmTotpEnrollMutation.isPending ? 'Verifying...' : 'Activate TOTP'}
+              </Button>
+            </div>
+          </div>
+        ) : null}
+      </FormSheet>
+
+      {/* Disable TOTP Modal */}
+      <FormSheet
+        open={totpDisableSheetOpen}
+        onClose={() => setTotpDisableSheetOpen(false)}
+        title="Disable Optional Authenticator TOTP"
+        description="Requires your current password and an 8-digit Email OTP."
+      >
+        <div className="space-y-4">
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              Current Password
+            </label>
+            <input
+              type="password"
+              className="admin-input"
+              value={totpDisablePw}
+              onChange={(e) => setTotpDisablePw(e.target.value)}
+            />
+          </div>
+          <div className="admin-muted space-y-3 rounded-xl p-3.5">
+            <Button
+              type="button"
+              size="sm"
+              variant="secondary"
+              disabled={totpDisableChallengeMutation.isPending}
+              onClick={() => totpDisableChallengeMutation.mutate()}
+            >
+              {totpDisableChallenge ? 'Resend Email OTP' : '1. Send Email OTP'}
+            </Button>
+            {totpDisableChallenge ? (
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={8}
+                placeholder="00000000"
+                className="admin-input font-mono"
+                value={totpDisableOtp}
+                onChange={(e) => setTotpDisableOtp(e.target.value.replace(/\D/g, '').slice(0, 8))}
+              />
+            ) : null}
+          </div>
+          <div className="flex justify-end gap-2 border-t border-[var(--border-subtle)] pt-4">
+            <Button type="button" variant="ghost" onClick={() => setTotpDisableSheetOpen(false)}>
+              Cancel
+            </Button>
+            {totpDisableChallenge ? (
+              <Button
+                type="button"
+                variant="danger"
+                disabled={disableTotpMutation.isPending}
+                onClick={() => disableTotpMutation.mutate()}
+              >
+                {disableTotpMutation.isPending ? 'Disabling...' : 'Confirm Disable TOTP'}
+              </Button>
+            ) : null}
+          </div>
+        </div>
+      </FormSheet>
+
+      {/* 2-Step Verified Email Change Modal */}
+      <FormSheet
+        open={emailSheetOpen}
+        onClose={() => setEmailSheetOpen(false)}
+        title="Change Administrator Email"
+        description="Step 1 verifies your password & current email; Step 2 verifies your new email."
+      >
+        <div className="space-y-4">
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              Current Password
+            </label>
+            <input
+              type="password"
+              disabled={emailStep > 1}
+              className="admin-input disabled:opacity-60"
+              value={emailCurrentPw}
+              onChange={(e) => setEmailCurrentPw(e.target.value)}
+            />
+          </div>
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              New Administrator Email
+            </label>
+            <input
+              type="email"
+              disabled={emailStep > 1}
+              placeholder="new-admin@example.com"
+              className="admin-input disabled:opacity-60"
+              value={newEmailInput}
+              onChange={(e) => setNewEmailInput(e.target.value)}
+            />
+          </div>
+
+          {emailStep === 1 ? (
+            <div className="flex justify-end gap-2 border-t border-[var(--border-subtle)] pt-4">
+              <Button type="button" variant="ghost" onClick={() => setEmailSheetOpen(false)}>
+                Cancel
+              </Button>
+              <Button
+                type="button"
+                variant="primary"
+                disabled={!emailCurrentPw || !newEmailInput || emailOldChallengeMutation.isPending}
+                onClick={() => emailOldChallengeMutation.mutate()}
+              >
+                {emailOldChallengeMutation.isPending
+                  ? 'Sending...'
+                  : '1. Send OTP to Current Email'}
+              </Button>
+            </div>
+          ) : null}
+
+          {emailStep === 2 ? (
+            <div className="space-y-3 border-t border-[var(--border-subtle)] pt-4">
+              <label className="block text-xs font-semibold text-[var(--text-secondary)]">
+                Enter 8-Digit OTP sent to {session?.email}
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={8}
+                placeholder="00000000"
+                className="admin-input font-mono"
+                value={oldEmailOtp}
+                onChange={(e) => setOldEmailOtp(e.target.value.replace(/\D/g, '').slice(0, 8))}
+              />
+              <div className="flex justify-end gap-2">
+                <Button type="button" variant="ghost" onClick={() => setEmailSheetOpen(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  variant="primary"
+                  disabled={oldEmailOtp.length !== 8 || emailNewInitiateMutation.isPending}
+                  onClick={() => emailNewInitiateMutation.mutate()}
+                >
+                  {emailNewInitiateMutation.isPending ? 'Sending...' : '2. Send OTP to New Email'}
+                </Button>
+              </div>
+            </div>
+          ) : null}
+
+          {emailStep === 3 ? (
+            <div className="space-y-3 border-t border-[var(--border-subtle)] pt-4">
+              <label className="block text-xs font-semibold text-[var(--text-secondary)]">
+                Enter 8-Digit OTP sent to {newEmailInput}
+              </label>
+              <input
+                type="text"
+                inputMode="numeric"
+                maxLength={8}
+                placeholder="00000000"
+                className="admin-input font-mono"
+                value={newEmailOtp}
+                onChange={(e) => setNewEmailOtp(e.target.value.replace(/\D/g, '').slice(0, 8))}
+              />
+              <div className="flex justify-end gap-2">
+                <Button type="button" variant="ghost" onClick={() => setEmailSheetOpen(false)}>
+                  Cancel
+                </Button>
+                <Button
+                  type="button"
+                  variant="primary"
+                  disabled={newEmailOtp.length !== 8 || emailConfirmMutation.isPending}
+                  onClick={() => emailConfirmMutation.mutate()}
+                >
+                  {emailConfirmMutation.isPending ? 'Updating Email...' : '3. Confirm Email Change'}
+                </Button>
+              </div>
+            </div>
+          ) : null}
         </div>
       </FormSheet>
     </div>

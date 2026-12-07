@@ -319,10 +319,25 @@ export function GmailPage() {
           />
         ) : !connected ? (
           <div className="space-y-4">
+            {callbackError ? (
+              <div
+                role="alert"
+                className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 text-xs text-rose-600 dark:text-rose-300"
+              >
+                <strong>OAuth Connection Failed:</strong> {callbackError}. Verify that the
+                Authorized Redirect URI below is reachable and added in Google Cloud Console.
+              </div>
+            ) : null}
             <p className="text-xs leading-relaxed text-[var(--text-secondary)]">
               Connect only the minimum Gmail OAuth scopes needed. Tokens remain encrypted
               server-side with AES-256-GCM and are never exposed to the browser.
             </p>
+            {status.redirectUri ? (
+              <p className="font-mono text-[11px] text-[var(--text-muted)]">
+                Authorized Redirect URI:{' '}
+                <span className="break-all text-[var(--text-primary)]">{status.redirectUri}</span>
+              </p>
+            ) : null}
             <div className="admin-muted space-y-3 rounded-xl p-4">
               <ToggleSwitch
                 checked={includeSend}

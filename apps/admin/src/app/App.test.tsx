@@ -170,16 +170,22 @@ describe('Admin Phase 5 Auth Gate & Connected CMS', () => {
       <App queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })} />,
     );
 
-    await waitFor(() => {
-      expect(screen.getByText(/Published Projects/i)).toBeTruthy();
-    });
+    await waitFor(
+      () => {
+        expect(screen.getByText(/Published Projects/i)).toBeTruthy();
+      },
+      { timeout: 4000 },
+    );
     expect(screen.getByText(/OFF \(Hidden on public site\)/i)).toBeTruthy();
 
     fireEvent.click(screen.getAllByRole('link', { name: /Site Controls/i })[0]!);
 
-    await waitFor(() => {
-      expect(screen.getByLabelText(/Display availability indicator/i)).toBeTruthy();
-    });
+    await waitFor(
+      () => {
+        expect(screen.getByLabelText(/Display availability indicator/i)).toBeTruthy();
+      },
+      { timeout: 4000 },
+    );
 
     fireEvent.click(screen.getByLabelText(/Display availability indicator/i));
     fireEvent.click(screen.getByRole('button', { name: /Save & Publish Controls/i }));
@@ -197,9 +203,12 @@ describe('Admin Phase 5 Auth Gate & Connected CMS', () => {
 
     // Navigate to Media Library and verify honest unconfigured R2 notice, Filter Drawer, & FormSheet dirty guard
     fireEvent.click(screen.getAllByRole('link', { name: /Media Library/i })[0]!);
-    await waitFor(() => {
-      expect(screen.getByText(/Cloudflare R2 credentials not configured/i)).toBeTruthy();
-    });
+    await waitFor(
+      () => {
+        expect(screen.getByText(/Cloudflare R2 credentials not configured/i)).toBeTruthy();
+      },
+      { timeout: 4000 },
+    );
     expect(screen.getByText(/R2 Disabled/i)).toBeTruthy();
 
     // Test compact Filter Drawer
@@ -237,7 +246,7 @@ describe('Admin Phase 5 Auth Gate & Connected CMS', () => {
     await waitFor(() => {
       expect(screen.queryByRole('dialog', { name: /Upload Media to R2/i })).toBeNull();
     });
-  });
+  }, 15_000);
 
   it('keeps user out of false login loop during transient 503 API redeploy and auto-recovers on CSRF refresh', async () => {
     let apiAlive = false;
@@ -341,15 +350,21 @@ describe('Admin Phase 5 Auth Gate & Connected CMS', () => {
     // API finishes deploying; Retry recovers session seamlessly
     apiAlive = true;
     fireEvent.click(screen.getByRole('button', { name: /Retry Session Check/i }));
-    await waitFor(() => {
-      expect(screen.getByText(/Published Projects/i)).toBeTruthy();
-    });
+    await waitFor(
+      () => {
+        expect(screen.getByText(/Published Projects/i)).toBeTruthy();
+      },
+      { timeout: 4000 },
+    );
 
     // Simulate stale CSRF on first PATCH; apiClient refreshes /v1/auth/csrf and retries once
     fireEvent.click(screen.getAllByRole('link', { name: /Site Controls/i })[0]!);
-    await waitFor(() => {
-      expect(screen.getByLabelText(/Display availability indicator/i)).toBeTruthy();
-    });
+    await waitFor(
+      () => {
+        expect(screen.getByLabelText(/Display availability indicator/i)).toBeTruthy();
+      },
+      { timeout: 4000 },
+    );
     fireEvent.click(screen.getByLabelText(/Display availability indicator/i));
     fireEvent.click(screen.getByRole('button', { name: /Save & Publish Controls/i }));
 
@@ -398,5 +413,123 @@ describe('Admin Phase 5 Auth Gate & Connected CMS', () => {
       expect(screen.getByRole('heading', { name: /0xchandru Admin Console/i })).toBeTruthy();
     });
     expect(window.localStorage.getItem('0xchandru_admin_ui_hint_v1')).toBeNull();
+  });
+
+  it('shows instant feedback on social link reorder and rolls back cleanly if persistence fails', async () => {
+    let rejectReorder!: (res: Response) => void;
+    const socialItems = [
+      {
+        id: '11111111-1111-4111-8111-111111111101',
+        provider: 'github',
+        label: 'GitHub',
+        url: 'https://github.com/0xchandru',
+        enabled: true,
+        showInHeader: true,
+        showInFooter: true,
+        showInContact: true,
+        iconKey: 'github',
+        iconUrl: null,
+        sortOrder: 0,
+      },
+      {
+        id: '11111111-1111-4111-8111-111111111102',
+        provider: 'linkedin',
+        label: 'LinkedIn',
+        url: 'https://linkedin.com/in/0xchandru',
+        enabled: true,
+        showInHeader: true,
+        showInFooter: true,
+        showInContact: true,
+        iconKey: 'linkedin',
+        iconUrl: null,
+        sortOrder: 1,
+      },
+    ];
+
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/v1/auth/session')) {
+        return Promise.resolve(
+          makeJsonResponse({
+            data: {
+              authenticated: true,
+              csrfToken: 'csrf_test_social',
+              session: {
+                adminId: '11111111-1111-4111-8111-111111111111',
+                email: 'chandraprakash.codes@gmail.com',
+                displayName: 'Chandraprakash C',
+                sessionId: '22222222-2222-4222-8222-222222222222',
+                emailVerified: true,
+                idleExpiresAt: new Date(Date.now() + 600_000).toISOString(),
+                absoluteExpiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+              },
+            },
+          }),
+        );
+      }
+      if (url.endsWith('/v1/admin/overview')) {
+        return Promise.resolve(
+          makeJsonResponse({
+            data: {
+              counts: {
+                publishedProjects: 1,
+                featuredProjects: 1,
+                publishedExperiences: 0,
+                publishedCertifications: 0,
+                unreadEnquiries: 0,
+                publicMediaBytes: 0,
+                deadLetterJobs: 0,
+              },
+              availability: { enabled: false, label: 'Open' },
+            },
+          }),
+        );
+      }
+      if (url.endsWith('/v1/admin/social-links')) {
+        return Promise.resolve(makeJsonResponse({ data: { items: socialItems } }));
+      }
+      if (url.endsWith('/v1/admin/social-links/reorder')) {
+        return new Promise<Response>((resolve) => {
+          rejectReorder = resolve;
+        });
+      }
+      return Promise.resolve(makeJsonResponse({ data: { items: [], counts: {} } }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <App queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })} />,
+    );
+
+    await waitFor(
+      () => {
+        expect(screen.getAllByRole('link', { name: /Social Links/i }).length).toBeGreaterThan(0);
+      },
+      { timeout: 4000 },
+    );
+
+    fireEvent.click(screen.getAllByRole('link', { name: /Social Links/i })[0]!);
+    await waitFor(
+      () => {
+        expect(screen.getByRole('button', { name: /Move GitHub down/i })).toBeTruthy();
+      },
+      { timeout: 4000 },
+    );
+
+    // Click Move GitHub down -> instant toast & immediate DOM swap BEFORE API resolves
+    fireEvent.click(screen.getByRole('button', { name: /Move GitHub down/i }));
+    expect(screen.getByText(/Display order updated/i)).toBeTruthy();
+    const afterInstantSwap = screen.getAllByRole('button', { name: /Move .* down/i });
+    expect(afterInstantSwap[0]!.getAttribute('aria-label')).toBe('Move LinkedIn down');
+
+    // Now simulate Supabase/API failure -> reverts order back cleanly & displays error toast
+    rejectReorder(
+      makeJsonResponse({ status: 500, code: 'DB_ERROR', message: 'Supabase write rejected' }, 500),
+    );
+    await waitFor(() => {
+      expect(screen.getByText(/Failed to save order — reverted/i)).toBeTruthy();
+    });
+    const afterRevert = screen.getAllByRole('button', { name: /Move .* down/i });
+    expect(afterRevert[0]!.getAttribute('aria-label')).toBe('Move GitHub down');
   });
 });

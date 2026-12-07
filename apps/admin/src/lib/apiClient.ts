@@ -162,6 +162,7 @@ export interface LoginChallengeResponse {
   resendCooldownSeconds: number;
   otpDeliveryStatus: 'sent' | 'provider_disabled';
   message: string;
+  totpRequired?: boolean;
 }
 
 export interface VerifyOtpResponse {
@@ -285,6 +286,13 @@ export interface SiteSettingsRecord {
   analyticsConfig?: {
     enabled: boolean;
     respectDnt: boolean;
+  };
+  adminPreferences?: {
+    displayTimezone: string;
+    reducedMotionOverride: 'system' | 'reduce' | 'no-preference';
+    notifyOnEnquiry: boolean;
+    notifyOnSecurityAlert: boolean;
+    compactDensity: boolean;
   };
 }
 
@@ -428,12 +436,56 @@ export const adminApi = {
     }
     return res;
   },
+  getTotpStatus: () =>
+    apiRequest<{ enabled: boolean; pending: boolean; verifiedAt: string | null }>(
+      '/v1/auth/totp/status',
+    ),
+  beginTotpEnroll: () =>
+    apiRequest<{ secretBase32: string; otpauthUri: string }>('/v1/auth/totp/enroll', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+  confirmTotpEnroll: (code: string) =>
+    apiRequest<{ enabled: boolean; verifiedAt: string }>('/v1/auth/totp/confirm', {
+      method: 'POST',
+      body: JSON.stringify({ code }),
+    }),
+  requestTotpDisableChallenge: () =>
+    apiRequest<LoginChallengeResponse>('/v1/auth/totp/disable-challenge', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+  disableTotp: (payload: { currentPassword: string; challengeId: string; code: string }) =>
+    apiRequest<{ disabled: boolean }>('/v1/auth/totp/disable', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  requestEmailChangeChallenge: (payload: { currentPassword: string; newEmail: string }) =>
+    apiRequest<LoginChallengeResponse>('/v1/auth/email/challenge', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  initiateEmailChange: (payload: {
+    currentPassword: string;
+    newEmail: string;
+    challengeId: string;
+    code: string;
+  }) =>
+    apiRequest<LoginChallengeResponse>('/v1/auth/email/initiate', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  confirmEmailChange: (payload: { challengeId: string; code: string }) =>
+    apiRequest<{ newEmail: string; revokedOtherSessions: number }>('/v1/auth/email/confirm', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
   login: (payload: { email: string; password: string }) =>
     apiRequest<LoginChallengeResponse>('/v1/auth/login', {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  verifyOtp: async (payload: { challengeId: string; code: string }) => {
+  verifyOtp: async (payload: { challengeId: string; code: string; totpCode?: string }) => {
     const res = await apiRequest<VerifyOtpResponse>('/v1/auth/verify-otp', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -521,6 +573,13 @@ export const adminApi = {
       `/v1/admin/projects/${id}/publish`,
       { method: 'POST' },
     ),
+  createProjectPreviewToken: (id: string) =>
+    apiRequest<{
+      previewToken: string;
+      slug: string;
+      previewPath: string;
+      expiresAt: string;
+    }>(`/v1/admin/projects/${id}/preview-token`, { method: 'POST' }),
   deleteProject: (id: string) =>
     apiRequest<{ deleted: boolean }>(`/v1/admin/projects/${id}`, { method: 'DELETE' }),
 
@@ -653,6 +712,27 @@ export const adminApi = {
     }),
   getMediaDownloadUrl: (id: string) =>
     apiRequest<{ url: string; expiresAt: string }>(`/v1/admin/media/${id}/download-url`),
+  reconcileMedia: () =>
+    apiRequest<{
+      storageConfigured: boolean;
+      totalR2Objects: number;
+      totalTrackedAssets: number;
+      orphanObjects: Array<{ scope: 'public' | 'private'; objectKey: string }>;
+      missingDbObjects: Array<{
+        id: string;
+        bucketScope: 'public' | 'private';
+        objectKey: string;
+        displayFilename: string;
+      }>;
+    }>('/v1/admin/media/reconcile'),
+  purgeOrphanMediaObjects: (keys: Array<{ scope: 'public' | 'private'; objectKey: string }>) =>
+    apiRequest<{ deletedCount: number; skippedTracked: string[] }>(
+      '/v1/admin/media/reconcile/purge-orphans',
+      {
+        method: 'POST',
+        body: JSON.stringify({ keys }),
+      },
+    ),
   deleteMediaAsset: (id: string, purge = false) =>
     apiRequest<{ purged?: boolean; asset?: MediaAssetRecord }>(
       `/v1/admin/media/${id}${purge ? '?purge=true' : ''}`,
@@ -1095,6 +1175,7 @@ export interface GmailStatusResponse {
   pubsubConfigured: boolean;
   connected: boolean;
   accountEmail: string | null;
+  redirectUri?: string;
   grantedScopes: string[];
   capabilities: {
     canRead: boolean;

@@ -407,10 +407,56 @@ export async function getPortfolioBootstrap(): Promise<PortfolioBootstrapData> {
   };
 }
 
-export async function getPublishedProjectBySlug(slug: string): Promise<PublicProjectDetail | null> {
-  const res = await fetchPublicJson<{ project: PublicProjectDetail }>(
-    `/v1/public/projects/${encodeURIComponent(slug)}`,
-    ['portfolio-public', `project-${slug}`],
-  );
-  return res?.project ?? null;
+export interface ProjectLookupResult {
+  project: PublicProjectDetail | null;
+  redirectToSlug: string | null;
+  isPreview: boolean;
+}
+
+export async function getPublishedProjectBySlug(
+  slug: string,
+  previewToken?: string,
+): Promise<PublicProjectDetail | null> {
+  const res = await lookupProjectBySlug(slug, previewToken);
+  return res.project;
+}
+
+export async function lookupProjectBySlug(
+  slug: string,
+  previewToken?: string,
+): Promise<ProjectLookupResult> {
+  const baseUrl = getApiBaseUrl();
+  if (!baseUrl) {
+    return { project: null, redirectToSlug: null, isPreview: false };
+  }
+
+  try {
+    const query = previewToken ? `?previewToken=${encodeURIComponent(previewToken)}` : '';
+    const response = await fetch(
+      `${baseUrl}/v1/public/projects/${encodeURIComponent(slug)}${query}`,
+      {
+        signal: AbortSignal.timeout(2500),
+        ...(previewToken
+          ? { cache: 'no-store' as const }
+          : { next: { revalidate: 60, tags: ['portfolio-public', `project-${slug}`] } }),
+      },
+    );
+    if (!response.ok) {
+      return { project: null, redirectToSlug: null, isPreview: false };
+    }
+    const json = (await response.json()) as {
+      data?: {
+        project?: PublicProjectDetail;
+        redirectToSlug?: string;
+        isPreview?: boolean;
+      };
+    };
+    return {
+      project: json.data?.project ?? null,
+      redirectToSlug: json.data?.redirectToSlug ?? null,
+      isPreview: Boolean(json.data?.isPreview),
+    };
+  } catch {
+    return { project: null, redirectToSlug: null, isPreview: false };
+  }
 }

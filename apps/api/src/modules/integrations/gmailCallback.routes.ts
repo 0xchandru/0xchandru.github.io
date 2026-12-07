@@ -4,6 +4,12 @@ import type { GmailProvider } from '../../integrations/gmailProvider.js';
 import type { PortfolioStore } from '../../repositories/portfolioStore.js';
 import { encryptSecretAesGcm, hmacSha256Hex } from '../../security/crypto.js';
 
+function getRequestOrigin(req: Request): string {
+  const proto = req.header('x-forwarded-proto') || req.protocol || 'http';
+  const host = req.header('x-forwarded-host') || req.header('host') || 'localhost:4000';
+  return `${proto}://${host}`;
+}
+
 export function createGmailIntegrationRouter(deps: {
   env: ApiEnv;
   store: PortfolioStore;
@@ -40,9 +46,13 @@ export function createGmailIntegrationRouter(deps: {
     }
 
     try {
+      const redirectUri = deps.gmailProvider.getRedirectUri
+        ? deps.gmailProvider.getRedirectUri(getRequestOrigin(req))
+        : deps.env.GOOGLE_REDIRECT_URI;
       const tokens = await deps.gmailProvider.exchangeCode({
         code,
         codeVerifier: pending.codeVerifier,
+        redirectUri,
       });
       const profile = await deps.gmailProvider.getProfile(tokens.accessToken);
       const grantedScopes = tokens.scope

@@ -1,9 +1,9 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
-import { notFound } from 'next/navigation';
+import { notFound, permanentRedirect } from 'next/navigation';
 import { CANONICAL_IDENTITY } from '@portfolio/shared';
 import { StarfieldCanvas } from '@/components/legacy/StarfieldCanvas';
-import { getPublishedProjectBySlug } from '@/lib/public-data';
+import { getPublishedProjectBySlug, lookupProjectBySlug } from '@/lib/public-data';
 import { buildProjectJsonLd, formatSeoDescription, formatSeoTitle } from '@/lib/seo';
 
 export const revalidate = 60;
@@ -31,9 +31,20 @@ export async function generateMetadata({
   };
 }
 
-export default async function ProjectDetailPage({ params }: { params: Promise<{ slug: string }> }) {
+export default async function ProjectDetailPage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ slug: string }>;
+  searchParams: Promise<{ previewToken?: string }>;
+}) {
   const { slug } = await params;
-  const project = await getPublishedProjectBySlug(slug);
+  const { previewToken } = await searchParams;
+  const lookup = await lookupProjectBySlug(slug, previewToken);
+  if (lookup.redirectToSlug) {
+    permanentRedirect(`/projects/${lookup.redirectToSlug}`);
+  }
+  const project = lookup.project;
   if (!project) {
     notFound();
   }
@@ -50,6 +61,23 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
         </Link>
 
         <article className="subpage-card">
+          {lookup.isPreview ? (
+            <div
+              role="status"
+              style={{
+                marginBottom: '16px',
+                padding: '10px 14px',
+                borderRadius: '10px',
+                border: '1px solid rgba(245, 158, 11, 0.4)',
+                background: 'rgba(245, 158, 11, 0.12)',
+                color: '#fcd34d',
+                fontSize: '0.85rem',
+                fontWeight: 600,
+              }}
+            >
+              Authenticated Admin Draft Preview — not yet publicly listed.
+            </div>
+          ) : null}
           <div className="project-card-header" style={{ marginBottom: '16px' }}>
             <div className="project-tag">
               <span className="tag-dot" />
@@ -99,6 +127,70 @@ export default async function ProjectDetailPage({ params }: { params: Promise<{ 
             <>
               <h2>Security Considerations</h2>
               <p style={{ whiteSpace: 'pre-wrap' }}>{project.securityMd}</p>
+            </>
+          ) : null}
+
+          {project.demoVideoUrl ? (
+            <>
+              <h2>Walkthrough Demo</h2>
+              <div
+                style={{
+                  marginTop: '12px',
+                  borderRadius: '14px',
+                  overflow: 'hidden',
+                  border: '1px solid rgba(255,255,255,0.08)',
+                  background: '#050814',
+                }}
+              >
+                <video
+                  controls
+                  playsInline
+                  preload="metadata"
+                  src={project.demoVideoUrl}
+                  style={{ width: '100%', maxHeight: '460px', display: 'block' }}
+                />
+              </div>
+            </>
+          ) : null}
+
+          {project.galleryUrls.length > 0 ? (
+            <>
+              <h2>Gallery</h2>
+              <div
+                style={{
+                  marginTop: '12px',
+                  display: 'grid',
+                  gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
+                  gap: '12px',
+                }}
+              >
+                {project.galleryUrls.map((url, idx) => (
+                  <a
+                    key={`${url}-${idx}`}
+                    href={url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    style={{
+                      display: 'block',
+                      borderRadius: '12px',
+                      overflow: 'hidden',
+                      border: '1px solid rgba(255,255,255,0.08)',
+                    }}
+                  >
+                    <img
+                      src={url}
+                      alt={`${project.title} screenshot ${idx + 1}`}
+                      loading="lazy"
+                      style={{
+                        width: '100%',
+                        height: '180px',
+                        objectFit: 'cover',
+                        display: 'block',
+                      }}
+                    />
+                  </a>
+                ))}
+              </div>
             </>
           ) : null}
 

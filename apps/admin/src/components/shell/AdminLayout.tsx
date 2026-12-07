@@ -111,6 +111,10 @@ export function AdminLayout({ children }: { children: ReactNode }) {
   const location = useLocation();
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [paletteOpen, setPaletteOpen] = useState(false);
+  const [installPrompt, setInstallPrompt] = useState<{
+    prompt: () => Promise<void>;
+    userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+  } | null>(null);
 
   useEffect(() => {
     prefetchRouteChunk(location.pathname);
@@ -125,10 +129,21 @@ export function AdminLayout({ children }: { children: ReactNode }) {
         setPaletteOpen((prev) => !prev);
       }
     };
+    const onBeforeInstallPrompt = (e: Event) => {
+      e.preventDefault();
+      setInstallPrompt(
+        e as unknown as {
+          prompt: () => Promise<void>;
+          userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
+        },
+      );
+    };
     window.addEventListener('keydown', onKeyDown);
+    window.addEventListener('beforeinstallprompt', onBeforeInstallPrompt);
     return () => {
       cancelIdle();
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('beforeinstallprompt', onBeforeInstallPrompt);
     };
   }, []);
 
@@ -331,6 +346,19 @@ export function AdminLayout({ children }: { children: ReactNode }) {
             </button>
 
             <ThemeToggleButton variant="topbar" />
+
+            {installPrompt ? (
+              <button
+                type="button"
+                onClick={() => {
+                  void installPrompt.prompt().then(() => setInstallPrompt(null));
+                }}
+                title="Install Admin App"
+                className="hidden sm:inline-flex h-9 items-center gap-1.5 rounded-full border border-[var(--border-subtle)] bg-[var(--bg-surface)] px-3 text-xs font-medium text-[var(--text-primary)] transition hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-hover)]"
+              >
+                <span>Install App</span>
+              </button>
+            ) : null}
 
             <a
               href={PUBLIC_WEB_URL}

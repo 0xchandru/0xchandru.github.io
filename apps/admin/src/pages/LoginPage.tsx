@@ -12,6 +12,7 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [challenge, setChallenge] = useState<LoginChallengeResponse | null>(null);
   const [otpCode, setOtpCode] = useState('');
+  const [totpCode, setTotpCode] = useState('');
   const [cooldown, setCooldown] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -57,6 +58,7 @@ export function LoginPage() {
       const res = await adminApi.verifyOtp({
         challengeId: challenge.challengeId,
         code: otpCode.trim(),
+        ...(challenge.totpRequired && totpCode.trim() ? { totpCode: totpCode.trim() } : {}),
       });
       setAuthenticatedSession(res.session, res.csrfToken);
     } catch (err) {
@@ -240,6 +242,30 @@ export function LoginPage() {
                 />
               </div>
 
+              {challenge?.totpRequired ? (
+                <div>
+                  <label
+                    htmlFor="admin-totp"
+                    className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]"
+                  >
+                    6-Digit Authenticator App Code (TOTP)
+                  </label>
+                  <input
+                    id="admin-totp"
+                    type="text"
+                    inputMode="numeric"
+                    pattern="[0-9]{6}"
+                    maxLength={6}
+                    required
+                    autoComplete="one-time-code"
+                    value={totpCode}
+                    onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+                    className="admin-input text-center font-mono text-lg font-semibold tracking-[0.4em]"
+                    placeholder="000000"
+                  />
+                </div>
+              ) : null}
+
               <Button type="submit" variant="primary" className="w-full" disabled={submitting}>
                 {submitting ? 'Verifying code...' : 'Verify OTP & Sign In'}
               </Button>
@@ -252,6 +278,7 @@ export function LoginPage() {
                   onClick={() => {
                     setStep('password');
                     setOtpCode('');
+                    setTotpCode('');
                     setChallenge(null);
                     setErrorMsg(null);
                     setInfoMsg(null);

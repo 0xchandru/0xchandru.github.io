@@ -35,6 +35,14 @@ export interface AdminChallengeRecord {
   lastSentAt: Date;
   consumedAt: Date | null;
   invalidatedAt: Date | null;
+  targetEmail?: string | null;
+}
+
+export interface AdminTotpFactorRecord {
+  adminId: string;
+  secretEnc: string;
+  verifiedAt: Date | null;
+  updatedAt: Date;
 }
 
 export interface AdminSessionWithAllowlist {
@@ -114,7 +122,13 @@ export interface PortfolioStore {
     expiresAt: Date;
     maxAttempts: number;
     requestId: string | null;
+    targetEmail?: string | null;
   }): Promise<string>;
+  getAdminTotpFactor(adminId: string): Promise<AdminTotpFactorRecord | null>;
+  upsertPendingAdminTotpFactor(adminId: string, secretEnc: string): Promise<void>;
+  markAdminTotpVerified(adminId: string): Promise<void>;
+  deleteAdminTotpFactor(adminId: string): Promise<void>;
+  updateAdminVerifiedEmail(adminId: string, newEmail: string): Promise<void>;
   getOtpChallengeById(challengeId: string): Promise<AdminChallengeRecord | null>;
   countRecentOtpChallenges(adminId: string, windowMinutes: number): Promise<number>;
   updateOtpChallengeForResend(input: {
@@ -156,6 +170,8 @@ export interface PortfolioStore {
   // Public Reads & Submissions
   listPublicProjects(): Promise<Array<Record<string, unknown>>>;
   getPublicProjectBySlug(slug: string): Promise<Record<string, unknown> | null>;
+  getPublishedRedirectBySlug(oldSlug: string): Promise<string | null>;
+  getProjectForPreviewBySlug(slug: string): Promise<Record<string, unknown> | null>;
   listPublicExperiences(): Promise<Array<Record<string, unknown>>>;
   listPublicCertifications(): Promise<Array<Record<string, unknown>>>;
   getPublicSiteSettings(): Promise<Record<string, unknown>>;
@@ -220,6 +236,15 @@ export interface PortfolioStore {
         }
       | undefined;
     analyticsConfig?: { enabled: boolean; respectDnt: boolean } | undefined;
+    adminPreferences?:
+      | {
+          displayTimezone: string;
+          reducedMotionOverride: 'system' | 'reduce' | 'no-preference';
+          notifyOnEnquiry: boolean;
+          notifyOnSecurityAlert: boolean;
+          compactDensity: boolean;
+        }
+      | undefined;
   }): Promise<Record<string, unknown>>;
 
   // Phase 6: R2 Media Library & Resume Versioning
@@ -305,6 +330,16 @@ export interface PortfolioStore {
     actorAdminId: string;
   }): Promise<Record<string, unknown>>;
   listExpiredMediaIntents(limit: number): Promise<Array<Record<string, unknown>>>;
+  listTrackedMediaObjectKeys(): Promise<{
+    publicKeys: Set<string>;
+    privateKeys: Set<string>;
+    readyAssets: Array<{
+      id: string;
+      bucketScope: 'public' | 'private';
+      objectKey: string;
+      displayFilename: string;
+    }>;
+  }>;
 
   // Webhooks & Outbox Worker
   recordWebhookEventIfNew(input: {

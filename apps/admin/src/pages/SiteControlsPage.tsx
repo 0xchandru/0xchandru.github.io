@@ -27,6 +27,7 @@ export function SiteControlsPage() {
         announcement: next.announcement,
         ...(next.runtimeControls ? { runtimeControls: next.runtimeControls } : {}),
         ...(next.analyticsConfig ? { analyticsConfig: next.analyticsConfig } : {}),
+        ...(next.adminPreferences ? { adminPreferences: next.adminPreferences } : {}),
       }),
     onSuccess: async (updated) => {
       setForm(updated);
@@ -70,6 +71,13 @@ export function SiteControlsPage() {
     enabled: true,
     respectDnt: true,
   };
+  const adminPreferences = form.adminPreferences ?? {
+    displayTimezone: 'Asia/Kolkata',
+    reducedMotionOverride: 'system' as const,
+    notifyOnEnquiry: true,
+    notifyOnSecurityAlert: true,
+    compactDensity: false,
+  };
 
   const patchRuntime = (patch: Partial<typeof runtimeControls>) => {
     setForm({
@@ -82,6 +90,13 @@ export function SiteControlsPage() {
     setForm({
       ...form,
       analyticsConfig: { ...analyticsConfig, ...patch },
+    });
+  };
+
+  const patchPreferences = (patch: Partial<typeof adminPreferences>) => {
+    setForm({
+      ...form,
+      adminPreferences: { ...adminPreferences, ...patch },
     });
   };
 
@@ -255,6 +270,90 @@ export function SiteControlsPage() {
           >
             {saveMutation.isPending ? 'Saving...' : 'Save & Publish Controls'}
           </Button>
+        </div>
+      </Card>
+
+      <Card
+        title="Admin Preferences & Workspace Defaults"
+        description="Timezone display defaults, accessibility motion override, and alert preferences persisted cleanly."
+      >
+        <div className="space-y-4">
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            <div>
+              <label
+                htmlFor="admin-pref-tz"
+                className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]"
+              >
+                Dashboard Display Timezone
+              </label>
+              <select
+                id="admin-pref-tz"
+                className="admin-input"
+                value={adminPreferences.displayTimezone}
+                onChange={(e) => patchPreferences({ displayTimezone: e.target.value })}
+              >
+                <option value="Asia/Kolkata">Asia/Kolkata (IST)</option>
+                <option value="UTC">UTC</option>
+                <option value="America/New_York">America/New_York</option>
+                <option value="Europe/London">Europe/London</option>
+              </select>
+            </div>
+            <div>
+              <label
+                htmlFor="admin-pref-motion"
+                className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]"
+              >
+                Motion Preference
+              </label>
+              <select
+                id="admin-pref-motion"
+                className="admin-input"
+                value={adminPreferences.reducedMotionOverride}
+                onChange={(e) =>
+                  patchPreferences({
+                    reducedMotionOverride: e.target
+                      .value as typeof adminPreferences.reducedMotionOverride,
+                  })
+                }
+              >
+                <option value="system">Follow System Setting</option>
+                <option value="reduce">Reduce Motion Always</option>
+                <option value="no-preference">Allow Smooth Transitions</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="admin-muted space-y-3 rounded-xl p-4">
+            <ToggleSwitch
+              checked={adminPreferences.notifyOnEnquiry}
+              onChange={(notifyOnEnquiry) => patchPreferences({ notifyOnEnquiry })}
+              label="Notify on new public contact enquiries"
+            />
+            <div className="border-t border-[var(--border-subtle)] pt-3">
+              <ToggleSwitch
+                checked={adminPreferences.notifyOnSecurityAlert}
+                onChange={(notifyOnSecurityAlert) => patchPreferences({ notifyOnSecurityAlert })}
+                label="Notify on admin security events (OTP, password, email changes)"
+              />
+            </div>
+            <div className="border-t border-[var(--border-subtle)] pt-3">
+              <ToggleSwitch
+                checked={adminPreferences.compactDensity}
+                onChange={(compactDensity) => patchPreferences({ compactDensity })}
+                label="Prefer compact table & card density"
+              />
+            </div>
+          </div>
+
+          <div className="flex justify-end">
+            <Button
+              variant="secondary"
+              disabled={saveMutation.isPending}
+              onClick={() => saveMutation.mutate(form)}
+            >
+              {saveMutation.isPending ? 'Saving...' : 'Save Preferences'}
+            </Button>
+          </div>
         </div>
       </Card>
 

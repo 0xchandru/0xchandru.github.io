@@ -47,8 +47,18 @@ export interface GmailParsedMessage {
 export interface GmailProvider {
   isOAuthConfigured(): boolean;
   isPubSubConfigured(): boolean;
-  buildAuthorizationUrl(input: { state: string; codeChallenge: string; scopes: string[] }): string;
-  exchangeCode(input: { code: string; codeVerifier: string }): Promise<GmailTokenResponse>;
+  getRedirectUri?(requestOrigin?: string): string;
+  buildAuthorizationUrl(input: {
+    state: string;
+    codeChallenge: string;
+    scopes: string[];
+    redirectUri?: string;
+  }): string;
+  exchangeCode(input: {
+    code: string;
+    codeVerifier: string;
+    redirectUri?: string;
+  }): Promise<GmailTokenResponse>;
   refreshAccessToken(refreshToken: string): Promise<{ accessToken: string; expiresIn: number }>;
   revokeToken(token: string): Promise<void>;
   getProfile(accessToken: string): Promise<GmailProfileInfo>;
@@ -145,7 +155,6 @@ export class GoogleGmailProvider implements GmailProvider {
       Boolean(
         this.env.GOOGLE_CLIENT_ID &&
         this.env.GOOGLE_CLIENT_SECRET &&
-        this.env.GOOGLE_REDIRECT_URI &&
         this.env.OAUTH_TOKEN_ENCRYPTION_KEY,
       )
     );
@@ -158,10 +167,36 @@ export class GoogleGmailProvider implements GmailProvider {
     );
   }
 
-  buildAuthorizationUrl(input: { state: string; codeChallenge: string; scopes: string[] }): string {
+  getRedirectUri(requestOrigin?: string): string {
+    const configured = (this.env.GOOGLE_REDIRECT_URI || '').trim();
+    if (requestOrigin) {
+      try {
+        const cleanOrigin = new URL(requestOrigin).origin;
+        if (!configured) {
+          return `${cleanOrigin}/v1/integrations/gmail/callback`;
+        }
+        const configuredHost = new URL(configured).hostname.toLowerCase();
+        const requestHost = new URL(cleanOrigin).hostname.toLowerCase();
+        // If deployed on onrender.com/staging while env still holds unmapped api.chandraprakash.me, use live request host
+        if (configuredHost === 'api.chandraprakash.me' && requestHost !== configuredHost) {
+          return `${cleanOrigin}/v1/integrations/gmail/callback`;
+        }
+      } catch {
+        // fallback below
+      }
+    }
+    return configured || `http://localhost:${this.env.PORT}/v1/integrations/gmail/callback`;
+  }
+
+  buildAuthorizationUrl(input: {
+    state: string;
+    codeChallenge: string;
+    scopes: string[];
+    redirectUri?: string;
+  }): string {
     const params = new URLSearchParams({
       client_id: this.env.GOOGLE_CLIENT_ID,
-      redirect_uri: this.env.GOOGLE_REDIRECT_URI,
+      redirect_uri: input.redirectUri || this.getRedirectUri(),
       response_type: 'code',
       scope: input.scopes.join(' '),
       access_type: 'offline',
@@ -174,12 +209,16 @@ export class GoogleGmailProvider implements GmailProvider {
     return `https://accounts.google.com/o/oauth2/v2/auth?${params.toString()}`;
   }
 
-  async exchangeCode(input: { code: string; codeVerifier: string }): Promise<GmailTokenResponse> {
+  async exchangeCode(input: {
+    code: string;
+    codeVerifier: string;
+    redirectUri?: string;
+  }): Promise<GmailTokenResponse> {
     const body = new URLSearchParams({
       code: input.code,
       client_id: this.env.GOOGLE_CLIENT_ID,
       client_secret: this.env.GOOGLE_CLIENT_SECRET,
-      redirect_uri: this.env.GOOGLE_REDIRECT_URI,
+      redirect_uri: input.redirectUri || this.getRedirectUri(),
       grant_type: 'authorization_code',
       code_verifier: input.codeVerifier,
     });

@@ -84,6 +84,9 @@ export const publicProjectDetailSchema = publicProjectItemSchema.extend({
   seoTitle: z.string().nullable(),
   seoDescription: z.string().nullable(),
   canonicalPath: z.string().nullable(),
+  galleryUrls: z.array(z.string()).default([]),
+  demoVideoUrl: z.string().nullable().default(null),
+  redirectToSlug: z.string().nullable().optional(),
 });
 
 export const publicProjectsResponseSchema = z.object({

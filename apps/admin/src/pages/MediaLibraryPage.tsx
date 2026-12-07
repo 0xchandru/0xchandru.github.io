@@ -4,8 +4,10 @@ import {
   type MediaUploadIntentRequest,
 } from '@portfolio/shared';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState, type ChangeEvent, type ClipboardEvent, type DragEvent } from 'react';
-import { adminApi, type MediaAssetRecord } from '../lib/apiClient.js';
+import { useRef, useState, type ChangeEvent, type ClipboardEvent, type DragEvent } from 'react';
+import { adminApi, ApiClientError, type MediaAssetRecord } from '../lib/apiClient.js';
+
+type MediaReconcileResponse = Awaited<ReturnType<typeof adminApi.reconcileMedia>>;
 import { prepareMediaForUpload, type PreparedMediaFile } from '../lib/imageOptimizer.js';
 import {
   Badge,
@@ -29,10 +31,164 @@ import {
 } from '../components/ui/Icons.js';
 import { useToast } from '../components/ui/ToastProvider.js';
 
+const MULTIPART_THRESHOLD_BYTES = 5 * 1024 * 1024;
+const MULTIPART_CHUNK_BYTES = 5 * 1024 * 1024;
+
+interface QueuedMediaItem {
+  id: string;
+  fileName: string;
+  prepared: PreparedMediaFile | null;
+  status: 'preparing' | 'ready' | 'uploading' | 'done' | 'error' | 'aborted';
+  progressPercent: number;
+  error?: string | undefined;
+}
+
 function formatBytes(bytes: number) {
   if (bytes < 1024) return `${bytes} B`;
   if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
+}
+
+async function uploadSinglePreparedItem(
+  item: PreparedMediaFile,
+  opts: {
+    bucketScope: 'public' | 'private';
+    category: MediaUploadIntentRequest['category'];
+    preset: CompressionPreset;
+    altText: string;
+    signal: AbortSignal;
+    onProgress: (percent: number) => void;
+  },
+) {
+  const isMultipart = item.finalBytes > MULTIPART_THRESHOLD_BYTES;
+  const partCount = isMultipart
+    ? Math.max(2, Math.ceil(item.finalBytes / MULTIPART_CHUNK_BYTES))
+    : undefined;
+
+  const intentRes = await adminApi.createMediaUploadIntent({
+    bucketScope: opts.bucketScope,
+    category: opts.category,
+    filename: item.preparedFile.name,
+    declaredMime: item.declaredMime as MediaUploadIntentRequest['declaredMime'],
+    sizeBytes: item.finalBytes,
+    originalBytes: item.originalBytes,
+    checksumSha256: item.checksumSha256,
+    preset: opts.preset,
+    width: item.width,
+    height: item.height,
+    ...(typeof item.durationSeconds === 'number' ? { durationSeconds: item.durationSeconds } : {}),
+    isMultipart,
+    ...(partCount ? { partCount } : {}),
+    altText: opts.altText.trim(),
+  });
+
+  try {
+    if (isMultipart) {
+      const partUrls = intentRes.upload.multipart?.partUrls ?? [];
+      if (partUrls.length === 0) {
+        throw new Error('Multipart presigned part URLs missing');
+      }
+      const completedParts: Array<{ partNumber: number; etag: string }> = [];
+      for (let idx = 0; idx < partUrls.length; idx += 1) {
+        if (opts.signal.aborted) {
+          throw new DOMException('Upload aborted', 'AbortError');
+        }
+        const part = partUrls[idx];
+        if (!part) continue;
+        const start = idx * MULTIPART_CHUNK_BYTES;
+        const end = Math.min(item.finalBytes, start + MULTIPART_CHUNK_BYTES);
+        const chunk = item.preparedFile.slice(start, end);
+        const partRes = await fetch(part.url, {
+          method: 'PUT',
+          body: chunk,
+          signal: opts.signal,
+        });
+        if (!partRes.ok) {
+          throw new Error(`R2 part ${part.partNumber} failed with HTTP ${partRes.status}`);
+        }
+        const rawEtag = partRes.headers.get('etag') || partRes.headers.get('ETag') || '';
+        const etag = rawEtag.trim() || `"part-${part.partNumber}"`;
+        completedParts.push({ partNumber: part.partNumber, etag });
+        opts.onProgress(Math.min(95, Math.round(((idx + 1) / partUrls.length) * 90)));
+      }
+
+      const completed = await adminApi.completeMediaUploadIntent(intentRes.intent.id, {
+        parts: completedParts,
+        altText: opts.altText.trim(),
+        width: item.width,
+        height: item.height,
+        ...(typeof item.durationSeconds === 'number'
+          ? { durationSeconds: item.durationSeconds }
+          : {}),
+      });
+      opts.onProgress(100);
+      return completed;
+    }
+
+    if (!intentRes.upload.url) {
+      throw new Error('Presigned upload URL missing');
+    }
+    opts.onProgress(35);
+    const putRes = await fetch(intentRes.upload.url, {
+      method: 'PUT',
+      headers: intentRes.upload.requiredHeaders,
+      body: item.preparedFile,
+      signal: opts.signal,
+    });
+    if (!putRes.ok) {
+      throw new Error(`Direct R2 upload failed with HTTP ${putRes.status}`);
+    }
+    opts.onProgress(88);
+
+    const completed = await adminApi.completeMediaUploadIntent(intentRes.intent.id, {
+      altText: opts.altText.trim(),
+      width: item.width,
+      height: item.height,
+      ...(typeof item.durationSeconds === 'number'
+        ? { durationSeconds: item.durationSeconds }
+        : {}),
+    });
+
+    if (item.posterFile && item.posterChecksumSha256 && !opts.signal.aborted) {
+      const posterIntent = await adminApi.createMediaUploadIntent({
+        bucketScope: opts.bucketScope,
+        category: opts.category === 'email_attachment' ? 'email_attachment' : 'project_gallery',
+        filename: item.posterFile.name,
+        declaredMime: 'image/webp',
+        sizeBytes: item.posterFile.size,
+        originalBytes: item.posterFile.size,
+        checksumSha256: item.posterChecksumSha256,
+        preset: 'gallery-hd',
+        width: item.width,
+        height: item.height,
+        isMultipart: false,
+        altText: opts.altText.trim() ? `${opts.altText.trim()} (poster)` : 'Video poster frame',
+      });
+      if (posterIntent.upload.url) {
+        const posterPut = await fetch(posterIntent.upload.url, {
+          method: 'PUT',
+          headers: posterIntent.upload.requiredHeaders,
+          body: item.posterFile,
+          signal: opts.signal,
+        });
+        if (posterPut.ok) {
+          await adminApi.completeMediaUploadIntent(posterIntent.intent.id, {
+            altText: opts.altText.trim() ? `${opts.altText.trim()} (poster)` : 'Video poster frame',
+            width: item.width,
+            height: item.height,
+          });
+        } else {
+          await adminApi.abortMediaUploadIntent(posterIntent.intent.id).catch(() => {});
+        }
+      }
+    }
+
+    opts.onProgress(100);
+    return completed;
+  } catch (err) {
+    await adminApi.abortMediaUploadIntent(intentRes.intent.id).catch(() => {});
+    throw err;
+  }
 }
 
 export function MediaLibraryPage() {
@@ -52,9 +208,13 @@ export function MediaLibraryPage() {
     useState<MediaUploadIntentRequest['category']>('project_cover');
   const [preset, setPreset] = useState<CompressionPreset>('project-cover');
   const [altText, setAltText] = useState('');
-  const [prepared, setPrepared] = useState<PreparedMediaFile | null>(null);
+  const [queueItems, setQueueItems] = useState<QueuedMediaItem[]>([]);
   const [preparing, setPreparing] = useState(false);
+  const [uploadingQueue, setUploadingQueue] = useState(false);
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
+  const [reconcileOpen, setReconcileOpen] = useState(false);
+  const [reconcileReport, setReconcileReport] = useState<MediaReconcileResponse | null>(null);
+  const uploadAbortRef = useRef<AbortController | null>(null);
 
   const mediaQuery = useQuery({
     queryKey: ['admin', 'media', bucketScope, kindFilter, statusFilter, search, batchLimit],
@@ -71,87 +231,163 @@ export function MediaLibraryPage() {
 
   const invalidate = () => qc.invalidateQueries({ queryKey: ['admin', 'media'] });
 
-  const processSelectedFile = async (file: File) => {
-    if (prepared?.previewUrl) URL.revokeObjectURL(prepared.previewUrl);
-
-    setPreparing(true);
-    try {
-      const next = await prepareMediaForUpload(file, preset);
-      setPrepared(next);
-    } catch (err) {
-      pushToast({
-        tone: 'error',
-        title: 'File inspection failed',
-        detail: err instanceof Error ? err.message : 'Unable to prepare file',
-      });
-    } finally {
-      setPreparing(false);
+  const clearQueue = () => {
+    uploadAbortRef.current?.abort();
+    uploadAbortRef.current = null;
+    for (const item of queueItems) {
+      if (item.prepared?.previewUrl) URL.revokeObjectURL(item.prepared.previewUrl);
     }
+    setQueueItems([]);
+  };
+
+  const processSelectedFiles = async (files: FileList | File[]) => {
+    const picked = Array.from(files);
+    if (picked.length === 0) return;
+
+    const placeholders: QueuedMediaItem[] = picked.map((file, idx) => ({
+      id: `q-${Date.now().toString(36)}-${idx}-${Math.random().toString(36).slice(2, 6)}`,
+      fileName: file.name,
+      prepared: null,
+      status: 'preparing',
+      progressPercent: 0,
+    }));
+    setQueueItems((prev) => [...prev, ...placeholders]);
+    setPreparing(true);
+
+    for (let i = 0; i < picked.length; i += 1) {
+      const file = picked[i];
+      const placeholder = placeholders[i];
+      if (!file || !placeholder) continue;
+      const targetId = placeholder.id;
+      try {
+        const next = await prepareMediaForUpload(file, preset);
+        setQueueItems((prev) =>
+          prev.map((q) =>
+            q.id === targetId ? { ...q, prepared: next, status: 'ready', progressPercent: 0 } : q,
+          ),
+        );
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'Unable to prepare file';
+        setQueueItems((prev) =>
+          prev.map((q) => (q.id === targetId ? { ...q, status: 'error', error: msg } : q)),
+        );
+      }
+    }
+    setPreparing(false);
   };
 
   const handleFileChange = async (e: ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    await processSelectedFile(file);
+    const files = e.target.files;
+    if (!files || files.length === 0) return;
+    await processSelectedFiles(files);
+    e.target.value = '';
   };
 
   const handleDrop = async (e: DragEvent<HTMLLabelElement>) => {
     e.preventDefault();
-    const file = e.dataTransfer.files?.[0];
-    if (file) await processSelectedFile(file);
+    if (e.dataTransfer.files.length > 0) await processSelectedFiles(e.dataTransfer.files);
   };
 
   const handlePaste = async (e: ClipboardEvent<HTMLDivElement>) => {
-    const file = Array.from(e.clipboardData.files)[0];
-    if (file) await processSelectedFile(file);
+    const files = Array.from(e.clipboardData.files);
+    if (files.length > 0) await processSelectedFiles(files);
   };
 
-  const uploadMutation = useMutation({
-    mutationFn: async (item: PreparedMediaFile) => {
-      const intentRes = await adminApi.createMediaUploadIntent({
-        bucketScope: uploadScope,
-        category: uploadCategory,
-        filename: item.preparedFile.name,
-        declaredMime: item.declaredMime as MediaUploadIntentRequest['declaredMime'],
-        sizeBytes: item.finalBytes,
-        originalBytes: item.originalBytes,
-        checksumSha256: item.checksumSha256,
-        preset,
-        width: item.width,
-        height: item.height,
-        isMultipart: false,
-        altText: altText.trim(),
-      });
+  const runQueueUpload = async () => {
+    const readyItems = queueItems.filter(
+      (q) => (q.status === 'ready' || q.status === 'error' || q.status === 'aborted') && q.prepared,
+    );
+    if (readyItems.length === 0 || uploadingQueue) return;
 
-      if (!intentRes.upload.url) {
-        throw new Error('Presigned upload URL missing');
+    const controller = new AbortController();
+    uploadAbortRef.current = controller;
+    setUploadingQueue(true);
+
+    let successCount = 0;
+    for (const qItem of readyItems) {
+      if (controller.signal.aborted) break;
+      const preparedFile = qItem.prepared;
+      if (!preparedFile) continue;
+
+      setQueueItems((prev) =>
+        prev.map((q) =>
+          q.id === qItem.id
+            ? { ...q, status: 'uploading', progressPercent: 5, error: undefined }
+            : q,
+        ),
+      );
+
+      try {
+        await uploadSinglePreparedItem(preparedFile, {
+          bucketScope: uploadScope,
+          category: uploadCategory,
+          preset,
+          altText,
+          signal: controller.signal,
+          onProgress: (percent) => {
+            setQueueItems((prev) =>
+              prev.map((q) => (q.id === qItem.id ? { ...q, progressPercent: percent } : q)),
+            );
+          },
+        });
+        successCount += 1;
+        setQueueItems((prev) =>
+          prev.map((q) => (q.id === qItem.id ? { ...q, status: 'done', progressPercent: 100 } : q)),
+        );
+      } catch (err) {
+        const aborted = err instanceof DOMException && err.name === 'AbortError';
+        const message = aborted
+          ? 'Cancelled'
+          : err instanceof Error
+            ? err.message
+            : 'Upload failed';
+        setQueueItems((prev) =>
+          prev.map((q) =>
+            q.id === qItem.id ? { ...q, status: aborted ? 'aborted' : 'error', error: message } : q,
+          ),
+        );
       }
+    }
 
-      const putRes = await fetch(intentRes.upload.url, {
-        method: 'PUT',
-        headers: intentRes.upload.requiredHeaders,
-        body: item.preparedFile,
-      });
-      if (!putRes.ok) {
-        await adminApi.abortMediaUploadIntent(intentRes.intent.id).catch(() => {});
-        throw new Error(`Direct R2 upload failed with HTTP ${putRes.status}`);
-      }
-
-      return adminApi.completeMediaUploadIntent(intentRes.intent.id, {
-        altText: altText.trim(),
-        width: item.width,
-        height: item.height,
-      });
-    },
-    onSuccess: async () => {
-      if (prepared?.previewUrl) URL.revokeObjectURL(prepared.previewUrl);
-      setPrepared(null);
-      setAltText('');
-      setUploadOpen(false);
+    uploadAbortRef.current = null;
+    setUploadingQueue(false);
+    if (successCount > 0) {
       await invalidate();
-      pushToast({ tone: 'success', title: 'Media verified and stored in R2' });
+      pushToast({
+        tone: 'success',
+        title: `${successCount} media file${successCount === 1 ? '' : 's'} stored in R2`,
+      });
+    }
+  };
+
+  const reconcileMutation = useMutation({
+    mutationFn: () => adminApi.reconcileMedia(),
+    onSuccess: (report) => {
+      setReconcileReport(report);
+      setReconcileOpen(true);
     },
-    onError: (err) => pushToast({ tone: 'error', title: 'Upload failed', detail: err.message }),
+    onError: (err) => pushToast({ tone: 'error', title: 'R2 audit failed', detail: err.message }),
+  });
+
+  const purgeOrphansMutation = useMutation({
+    mutationFn: (keys: Array<{ scope: 'public' | 'private'; objectKey: string }>) =>
+      adminApi.purgeOrphanMediaObjects(keys),
+    onSuccess: async (res) => {
+      pushToast({
+        tone: 'success',
+        title: `Purged ${res.deletedCount} orphan R2 object${res.deletedCount === 1 ? '' : 's'}`,
+      });
+      const refreshed = await adminApi.reconcileMedia();
+      setReconcileReport(refreshed);
+      await invalidate();
+    },
+    onError: (err) => {
+      const detail =
+        err instanceof ApiClientError && err.status === 403
+          ? 'Fresh password/OTP verification required before purging R2 objects. Visit Security -> Refresh Reauth first.'
+          : err.message;
+      pushToast({ tone: 'error', title: 'Purge blocked', detail });
+    },
   });
 
   const deleteMutation = useMutation({
@@ -207,7 +443,7 @@ export function MediaLibraryPage() {
   const data = mediaQuery.data;
   const publicBase = data?.publicBaseUrl?.replace(/\/+$/, '') ?? '';
   const hasActiveFilters = bucketScope !== 'all' || kindFilter !== '' || statusFilter !== 'ready';
-  const uploadFormDirty = Boolean(prepared || altText.trim().length > 0);
+  const uploadFormDirty = Boolean(queueItems.length > 0 || altText.trim().length > 0);
 
   return (
     <div className="space-y-4">
@@ -283,15 +519,25 @@ export function MediaLibraryPage() {
         onOpenFilters={() => setFilterDrawerOpen(true)}
         filterAriaLabel="Filter media assets"
         extraActions={
-          <button
-            type="button"
-            onClick={() => void mediaQuery.refetch()}
-            aria-label="Refresh media library"
-            title="Refresh media library"
-            className="admin-surface inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
-          >
-            <RefreshIcon className={`h-4 w-4 ${mediaQuery.isFetching ? 'animate-spin' : ''}`} />
-          </button>
+          <div className="flex items-center gap-2">
+            <Button
+              size="sm"
+              variant="secondary"
+              disabled={reconcileMutation.isPending}
+              onClick={() => reconcileMutation.mutate()}
+            >
+              {reconcileMutation.isPending ? 'Scanning R2...' : 'R2 Sync Audit'}
+            </Button>
+            <button
+              type="button"
+              onClick={() => void mediaQuery.refetch()}
+              aria-label="Refresh media library"
+              title="Refresh media library"
+              className="admin-surface inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)]"
+            >
+              <RefreshIcon className={`h-4 w-4 ${mediaQuery.isFetching ? 'animate-spin' : ''}`} />
+            </button>
+          </div>
         }
         primaryAction={
           <Button size="md" variant="primary" onClick={() => setUploadOpen(true)}>
@@ -514,8 +760,7 @@ export function MediaLibraryPage() {
       <FormSheet
         open={uploadOpen}
         onClose={() => {
-          if (prepared?.previewUrl) URL.revokeObjectURL(prepared.previewUrl);
-          setPrepared(null);
+          clearQueue();
           setAltText('');
           setUploadOpen(false);
         }}
@@ -605,66 +850,206 @@ export function MediaLibraryPage() {
           >
             <input
               type="file"
+              multiple
               accept="image/jpeg,image/png,image/webp,image/avif,image/gif,video/mp4,video/webm,application/pdf"
               onChange={(e) => void handleFileChange(e)}
               className="sr-only"
-              aria-label="Select media file"
+              aria-label="Select media files"
             />
             <UploadIcon className="mb-2 h-6 w-6 text-[var(--accent)]" />
             <p className="text-sm font-semibold text-[var(--text-primary)]">
-              {preparing ? 'Optimizing & hashing...' : 'Select, drop file, or Ctrl+V to paste'}
+              {preparing
+                ? 'Worker optimizing & hashing files...'
+                : 'Select, drop files, or Ctrl+V to queue'}
             </p>
             <p className="mt-1 text-xs text-[var(--text-muted)]">
-              JPEG, PNG, WebP, AVIF, GIF, MP4, WebM, PDF
+              Multi-file Web Worker queue · Auto multipart R2 upload over 5 MB · Video poster
+              capture
             </p>
           </label>
 
-          {prepared ? (
-            <div className="admin-muted rounded-xl p-4">
-              <div className="flex items-center gap-3.5">
-                {prepared.previewUrl ? (
-                  <img
-                    src={prepared.previewUrl}
-                    alt="Prepared upload preview"
-                    className="h-14 w-14 shrink-0 rounded-lg object-cover"
-                  />
-                ) : null}
-                <div className="min-w-0 flex-1 text-xs">
-                  <p className="truncate font-semibold text-[var(--text-primary)]">
-                    {prepared.preparedFile.name}
-                  </p>
-                  <p className="mt-0.5 text-[var(--text-secondary)]">
-                    {formatBytes(prepared.originalBytes)} → {formatBytes(prepared.finalBytes)} (
-                    {prepared.savingsPercent}% saved) · {prepared.note}
-                  </p>
-                  <p className="mt-0.5 truncate font-mono text-[10px] text-[var(--text-muted)]">
-                    SHA-256: {prepared.checksumSha256}
-                  </p>
-                </div>
+          {queueItems.length > 0 ? (
+            <div className="admin-muted space-y-3 rounded-xl p-4">
+              <div className="max-h-60 space-y-2.5 overflow-y-auto pr-1">
+                {queueItems.map((qItem) => (
+                  <div
+                    key={qItem.id}
+                    className="rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-surface)] p-2.5"
+                  >
+                    <div className="flex items-center gap-3">
+                      {qItem.prepared?.previewUrl ? (
+                        <img
+                          src={qItem.prepared.previewUrl}
+                          alt="Prepared upload preview"
+                          className="h-11 w-11 shrink-0 rounded-md object-cover"
+                        />
+                      ) : null}
+                      <div className="min-w-0 flex-1 text-xs">
+                        <div className="flex items-center justify-between gap-2">
+                          <p className="truncate font-semibold text-[var(--text-primary)]">
+                            {qItem.prepared?.preparedFile.name || qItem.fileName}
+                          </p>
+                          <Badge
+                            tone={
+                              qItem.status === 'done'
+                                ? 'success'
+                                : qItem.status === 'error'
+                                  ? 'danger'
+                                  : qItem.status === 'uploading'
+                                    ? 'info'
+                                    : 'neutral'
+                            }
+                          >
+                            {qItem.status === 'uploading'
+                              ? `${qItem.progressPercent}%`
+                              : qItem.status.toUpperCase()}
+                          </Badge>
+                        </div>
+                        {qItem.prepared ? (
+                          <p className="mt-0.5 text-[11px] text-[var(--text-secondary)]">
+                            {formatBytes(qItem.prepared.originalBytes)} →{' '}
+                            {formatBytes(qItem.prepared.finalBytes)} (
+                            {qItem.prepared.savingsPercent}% saved) · {qItem.prepared.note}
+                          </p>
+                        ) : null}
+                        {qItem.error ? (
+                          <p className="mt-0.5 text-[11px] text-rose-500">{qItem.error}</p>
+                        ) : null}
+                      </div>
+                    </div>
+                  </div>
+                ))}
               </div>
-              <div className="mt-4 flex flex-wrap justify-end gap-2">
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => {
-                    if (prepared.previewUrl) URL.revokeObjectURL(prepared.previewUrl);
-                    setPrepared(null);
-                  }}
-                >
-                  Clear
-                </Button>
+
+              <div className="flex flex-wrap justify-end gap-2 pt-1">
+                {uploadingQueue ? (
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    onClick={() => uploadAbortRef.current?.abort()}
+                  >
+                    Abort Upload
+                  </Button>
+                ) : (
+                  <Button size="sm" variant="ghost" onClick={clearQueue}>
+                    Clear Queue
+                  </Button>
+                )}
                 <Button
                   size="sm"
                   variant="primary"
-                  disabled={!data?.storageConfigured || uploadMutation.isPending}
-                  onClick={() => uploadMutation.mutate(prepared)}
+                  disabled={
+                    !data?.storageConfigured ||
+                    uploadingQueue ||
+                    preparing ||
+                    !queueItems.some(
+                      (q) =>
+                        (q.status === 'ready' || q.status === 'error' || q.status === 'aborted') &&
+                        Boolean(q.prepared),
+                    )
+                  }
+                  onClick={() => void runQueueUpload()}
                 >
-                  {uploadMutation.isPending ? 'Uploading...' : 'Upload to R2'}
+                  {uploadingQueue
+                    ? 'Uploading Queue...'
+                    : `Upload ${queueItems.filter((q) => q.status !== 'done').length} File(s) to R2`}
                 </Button>
               </div>
             </div>
           ) : null}
         </div>
+      </FormSheet>
+
+      {/* R2 <-> DB Orphan Reconciliation Drawer */}
+      <FormSheet
+        open={reconcileOpen}
+        onClose={() => setReconcileOpen(false)}
+        title="R2 Storage Reconciliation Audit"
+        description="Compares live Cloudflare R2 objects against tracked PostgreSQL media assets."
+        confirmOnDirtyClose={false}
+        maxWidthClass="sm:max-w-xl"
+      >
+        {reconcileReport ? (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-3 text-xs sm:grid-cols-4">
+              <div className="admin-muted rounded-xl p-3">
+                <p className="text-[var(--text-secondary)]">R2 Scanned</p>
+                <p className="mt-1 font-mono text-base font-bold">
+                  {reconcileReport.totalR2Objects}
+                </p>
+              </div>
+              <div className="admin-muted rounded-xl p-3">
+                <p className="text-[var(--text-secondary)]">DB Tracked</p>
+                <p className="mt-1 font-mono text-base font-bold">
+                  {reconcileReport.totalTrackedAssets}
+                </p>
+              </div>
+              <div className="admin-muted rounded-xl p-3">
+                <p className="text-[var(--text-secondary)]">Orphan R2 Keys</p>
+                <p className="mt-1 font-mono text-base font-bold text-amber-500">
+                  {reconcileReport.orphanObjects.length}
+                </p>
+              </div>
+              <div className="admin-muted rounded-xl p-3">
+                <p className="text-[var(--text-secondary)]">Missing in R2</p>
+                <p className="mt-1 font-mono text-base font-bold text-rose-500">
+                  {reconcileReport.missingDbObjects.length}
+                </p>
+              </div>
+            </div>
+
+            {reconcileReport.orphanObjects.length > 0 ? (
+              <div className="space-y-2">
+                <div className="flex items-center justify-between gap-2">
+                  <p className="text-xs font-semibold text-[var(--text-primary)]">
+                    Orphan R2 Objects (not tracked in PostgreSQL)
+                  </p>
+                  <Button
+                    size="sm"
+                    variant="danger"
+                    disabled={purgeOrphansMutation.isPending}
+                    onClick={() => purgeOrphansMutation.mutate(reconcileReport.orphanObjects)}
+                  >
+                    {purgeOrphansMutation.isPending ? 'Purging...' : 'Purge Orphans'}
+                  </Button>
+                </div>
+                <div className="admin-muted max-h-48 space-y-1.5 overflow-y-auto rounded-xl p-3 text-[11px]">
+                  {reconcileReport.orphanObjects.map((obj) => (
+                    <div
+                      key={`${obj.scope}:${obj.objectKey}`}
+                      className="flex items-center justify-between gap-3"
+                    >
+                      <span className="truncate font-mono">{obj.objectKey}</span>
+                      <Badge tone="neutral">{obj.scope}</Badge>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : (
+              <p className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3 text-xs text-emerald-700 dark:text-emerald-300">
+                Zero orphan R2 objects found.
+              </p>
+            )}
+
+            {reconcileReport.missingDbObjects.length > 0 ? (
+              <div className="space-y-2">
+                <p className="text-xs font-semibold text-[var(--text-primary)]">
+                  Missing R2 Objects (DB record exists without bucket file)
+                </p>
+                <div className="admin-muted max-h-40 space-y-1.5 overflow-y-auto rounded-xl p-3 text-[11px]">
+                  {reconcileReport.missingDbObjects.map((m) => (
+                    <div key={m.id} className="flex items-center justify-between gap-3">
+                      <span className="truncate font-medium">{m.displayFilename}</span>
+                      <span className="truncate font-mono text-[var(--text-muted)]">
+                        {m.objectKey}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            ) : null}
+          </div>
+        ) : null}
       </FormSheet>
 
       <FloatingAddButton onClick={() => setUploadOpen(true)} label="Upload Media" />

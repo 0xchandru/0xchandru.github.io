@@ -22,6 +22,7 @@ import type {
   AdminAllowlistRecord,
   AdminChallengeRecord,
   AdminSessionWithAllowlist,
+  AdminTotpFactorRecord,
   AuditLogInput,
   EncryptedOAuthTokenRecord,
   GmailConnectionState,
@@ -35,6 +36,10 @@ const DEFAULT_SOCIAL_ICON_URL_MAP = new Map<string, string>(
 
 function isUndefinedColumnError(err: unknown): boolean {
   return typeof err === 'object' && err !== null && (err as { code?: string }).code === '42703';
+}
+
+function isUndefinedTableError(err: unknown): boolean {
+  return typeof err === 'object' && err !== null && (err as { code?: string }).code === '42P01';
 }
 
 function isCheckConstraintError(err: unknown): boolean {
@@ -171,7 +176,23 @@ export class PostgresStore implements PortfolioStore {
     expiresAt: Date;
     maxAttempts: number;
     requestId: string | null;
+    targetEmail?: string | null;
   }): Promise<string> {
+    if (await this.hasColumn('admin_login_challenges', 'target_email')) {
+      const res = await this.pool.query<{ challenge_id: string }>(
+        `SELECT app_private.create_admin_otp_challenge($1, $2, $3, $4, $5, $6, $7) AS challenge_id`,
+        [
+          input.adminId,
+          input.purpose,
+          input.otpHmac,
+          input.expiresAt.toISOString(),
+          input.maxAttempts,
+          input.requestId,
+          input.targetEmail ?? null,
+        ],
+      );
+      return res.rows[0]!.challenge_id;
+    }
     const res = await this.pool.query<{ challenge_id: string }>(
       `SELECT app_private.create_admin_otp_challenge($1, $2, $3, $4, $5, $6) AS challenge_id`,
       [
@@ -187,6 +208,7 @@ export class PostgresStore implements PortfolioStore {
   }
 
   async getOtpChallengeById(challengeId: string): Promise<AdminChallengeRecord | null> {
+    const hasTargetEmail = await this.hasColumn('admin_login_challenges', 'target_email');
     const res = await this.pool.query<{
       id: string;
       admin_id: string;
@@ -199,11 +221,17 @@ export class PostgresStore implements PortfolioStore {
       last_sent_at: Date;
       consumed_at: Date | null;
       invalidated_at: Date | null;
+      target_email?: string | null;
     }>(
-      `SELECT id, admin_id, purpose, otp_hmac, expires_at, attempt_count, max_attempts,
-              resend_count, last_sent_at, consumed_at, invalidated_at
-         FROM public.admin_login_challenges
-        WHERE id = $1`,
+      hasTargetEmail
+        ? `SELECT id, admin_id, purpose, otp_hmac, expires_at, attempt_count, max_attempts,
+                  resend_count, last_sent_at, consumed_at, invalidated_at, target_email
+             FROM public.admin_login_challenges
+            WHERE id = $1`
+        : `SELECT id, admin_id, purpose, otp_hmac, expires_at, attempt_count, max_attempts,
+                  resend_count, last_sent_at, consumed_at, invalidated_at
+             FROM public.admin_login_challenges
+            WHERE id = $1`,
       [challengeId],
     );
     const row = res.rows[0];
@@ -220,7 +248,74 @@ export class PostgresStore implements PortfolioStore {
       lastSentAt: new Date(row.last_sent_at),
       consumedAt: row.consumed_at ? new Date(row.consumed_at) : null,
       invalidatedAt: row.invalidated_at ? new Date(row.invalidated_at) : null,
+      targetEmail: row.target_email ?? null,
     };
+  }
+
+  async getAdminTotpFactor(adminId: string): Promise<AdminTotpFactorRecord | null> {
+    try {
+      const res = await this.pool.query<{
+        admin_id: string;
+        secret_enc: string;
+        verified_at: Date | null;
+        updated_at: Date;
+      }>(
+        `SELECT admin_id, secret_enc, verified_at, updated_at
+           FROM public.admin_totp_factors
+          WHERE admin_id = $1
+          LIMIT 1`,
+        [adminId],
+      );
+      const row = res.rows[0];
+      if (!row) return null;
+      return {
+        adminId: row.admin_id,
+        secretEnc: row.secret_enc,
+        verifiedAt: row.verified_at ? new Date(row.verified_at) : null,
+        updatedAt: new Date(row.updated_at),
+      };
+    } catch (err) {
+      if (isUndefinedTableError(err)) return null;
+      throw err;
+    }
+  }
+
+  async upsertPendingAdminTotpFactor(adminId: string, secretEnc: string): Promise<void> {
+    await this.pool.query(
+      `INSERT INTO public.admin_totp_factors (admin_id, secret_enc, verified_at)
+       VALUES ($1, $2, NULL)
+       ON CONFLICT (admin_id) DO UPDATE
+         SET secret_enc = EXCLUDED.secret_enc,
+             verified_at = NULL`,
+      [adminId, secretEnc],
+    );
+  }
+
+  async markAdminTotpVerified(adminId: string): Promise<void> {
+    await this.pool.query(
+      `UPDATE public.admin_totp_factors
+          SET verified_at = now()
+        WHERE admin_id = $1`,
+      [adminId],
+    );
+  }
+
+  async deleteAdminTotpFactor(adminId: string): Promise<void> {
+    try {
+      await this.pool.query(`DELETE FROM public.admin_totp_factors WHERE admin_id = $1`, [adminId]);
+    } catch (err) {
+      if (isUndefinedTableError(err)) return;
+      throw err;
+    }
+  }
+
+  async updateAdminVerifiedEmail(adminId: string, newEmail: string): Promise<void> {
+    await this.pool.query(
+      `UPDATE public.admin_allowlist
+          SET verified_email = $2
+        WHERE id = $1`,
+      [adminId, newEmail],
+    );
   }
 
   async countRecentOtpChallenges(adminId: string, windowMinutes: number): Promise<number> {
@@ -521,6 +616,30 @@ export class PostgresStore implements PortfolioStore {
     return res.rows;
   }
 
+  private async hydrateProjectMediaAttachments(
+    project: Record<string, unknown>,
+  ): Promise<Record<string, unknown>> {
+    const mediaRes = await this.pool.query<{ role: string; publicUrl: string }>(
+      `SELECT pm.role, m.public_url AS "publicUrl"
+         FROM public.project_media pm
+         JOIN public.media_assets m
+           ON m.id = pm.media_asset_id
+          AND m.bucket_scope = 'public'
+          AND m.status = 'ready'
+        WHERE pm.project_id = $1
+          AND m.public_url IS NOT NULL
+        ORDER BY pm.sort_order ASC, pm.created_at ASC`,
+      [project.id],
+    );
+    const galleryUrls: string[] = [];
+    let demoVideoUrl: string | null = null;
+    for (const row of mediaRes.rows) {
+      if (row.role === 'gallery') galleryUrls.push(row.publicUrl);
+      if (row.role === 'demo_video' && !demoVideoUrl) demoVideoUrl = row.publicUrl;
+    }
+    return { ...project, galleryUrls, demoVideoUrl };
+  }
+
   async getPublicProjectBySlug(slug: string): Promise<Record<string, unknown> | null> {
     const res = await this.pool.query(
       `SELECT p.id, p.slug, p.title, p.subtitle, p.category, p.status, p.summary,
@@ -544,7 +663,50 @@ export class PostgresStore implements PortfolioStore {
         LIMIT 1`,
       [slug],
     );
-    return res.rows[0] ?? null;
+    const row = res.rows[0];
+    if (!row) return null;
+    return this.hydrateProjectMediaAttachments(row);
+  }
+
+  async getPublishedRedirectBySlug(oldSlug: string): Promise<string | null> {
+    const res = await this.pool.query<{ slug: string }>(
+      `SELECT p.slug
+         FROM public.project_slug_redirects r
+         JOIN public.projects p ON p.id = r.project_id
+        WHERE r.old_slug = $1
+          AND p.editorial_state = 'published'
+        LIMIT 1`,
+      [oldSlug],
+    );
+    return res.rows[0]?.slug ?? null;
+  }
+
+  async getProjectForPreviewBySlug(slug: string): Promise<Record<string, unknown> | null> {
+    const res = await this.pool.query(
+      `SELECT p.id, p.slug, p.title, p.subtitle, p.category, p.status, p.summary,
+              p.problem_md AS "problemMd", p.solution_md AS "solutionMd",
+              p.architecture_md AS "architectureMd", p.implementation_md AS "implementationMd",
+              p.security_md AS "securityMd", p.case_study_md AS "caseStudyMd",
+              p.highlights, p.tech_stack AS "techStack", p.integrations,
+              p.github_url AS "githubUrl", p.live_url AS "liveUrl",
+              p.cta_primary_label AS "ctaPrimaryLabel",
+              p.cta_secondary_label AS "ctaSecondaryLabel",
+              m.public_url AS "coverImageUrl",
+              COALESCE(pm.alt_text, m.alt_text, '') AS "coverImageAlt",
+              p.seo_title AS "seoTitle", p.seo_description AS "seoDescription",
+              p.canonical_path AS "canonicalPath",
+              p.featured, p.sort_order AS "sortOrder", p.published_at AS "publishedAt"
+         FROM public.projects p
+         LEFT JOIN public.project_media pm ON pm.project_id = p.id AND pm.role = 'cover'
+         LEFT JOIN public.media_assets m ON m.id = pm.media_asset_id AND m.bucket_scope = 'public' AND m.status = 'ready'
+        WHERE p.slug = $1
+          AND p.editorial_state <> 'archived'
+        LIMIT 1`,
+      [slug],
+    );
+    const row = res.rows[0];
+    if (!row) return null;
+    return this.hydrateProjectMediaAttachments(row);
   }
 
   async listPublicExperiences(): Promise<Array<Record<string, unknown>>> {
@@ -1039,13 +1201,18 @@ export class PostgresStore implements PortfolioStore {
         ],
       );
 
-      if (input.slug && input.slug !== current.slug && current.editorial_state === 'published') {
-        await client.query(
-          `INSERT INTO public.project_slug_redirects (old_slug, project_id)
-           VALUES ($1, $2)
-           ON CONFLICT (old_slug) DO UPDATE SET project_id = EXCLUDED.project_id`,
-          [current.slug, id],
-        );
+      if (input.slug && input.slug !== current.slug) {
+        await client.query(`DELETE FROM public.project_slug_redirects WHERE old_slug = $1`, [
+          input.slug,
+        ]);
+        if (current.editorial_state === 'published') {
+          await client.query(
+            `INSERT INTO public.project_slug_redirects (old_slug, project_id)
+             VALUES ($1, $2)
+             ON CONFLICT (old_slug) DO UPDATE SET project_id = EXCLUDED.project_id`,
+            [current.slug, id],
+          );
+        }
       }
 
       await client.query('COMMIT');
@@ -1608,7 +1775,7 @@ export class PostgresStore implements PortfolioStore {
     const res = await this.pool.query<{ key: string; value_json: Record<string, unknown> }>(
       `SELECT key, value_json
          FROM public.site_settings
-        WHERE key IN ('availability', 'email_ack', 'announcement', 'resume', 'runtime_controls', 'analytics_config')`,
+        WHERE key IN ('availability', 'email_ack', 'announcement', 'resume', 'runtime_controls', 'analytics_config', 'admin_preferences')`,
     );
     const map: Record<string, unknown> = {
       availability: { enabled: false, label: 'Open to Full-Stack Opportunities' },
@@ -1625,6 +1792,13 @@ export class PostgresStore implements PortfolioStore {
         enabled: true,
         respectDnt: true,
       },
+      adminPreferences: {
+        displayTimezone: 'Asia/Kolkata',
+        reducedMotionOverride: 'system',
+        notifyOnEnquiry: true,
+        notifyOnSecurityAlert: true,
+        compactDensity: false,
+      },
     };
     for (const row of res.rows) {
       if (row.key === 'email_ack') {
@@ -1637,6 +1811,11 @@ export class PostgresStore implements PortfolioStore {
       } else if (row.key === 'analytics_config') {
         map.analyticsConfig = {
           ...(map.analyticsConfig as Record<string, unknown>),
+          ...row.value_json,
+        };
+      } else if (row.key === 'admin_preferences') {
+        map.adminPreferences = {
+          ...(map.adminPreferences as Record<string, unknown>),
           ...row.value_json,
         };
       } else {
@@ -1659,6 +1838,15 @@ export class PostgresStore implements PortfolioStore {
         }
       | undefined;
     analyticsConfig?: { enabled: boolean; respectDnt: boolean } | undefined;
+    adminPreferences?:
+      | {
+          displayTimezone: string;
+          reducedMotionOverride: 'system' | 'reduce' | 'no-preference';
+          notifyOnEnquiry: boolean;
+          notifyOnSecurityAlert: boolean;
+          compactDensity: boolean;
+        }
+      | undefined;
   }): Promise<Record<string, unknown>> {
     const client = await this.pool.connect();
     try {
@@ -1701,6 +1889,14 @@ export class PostgresStore implements PortfolioStore {
            VALUES ('analytics_config', $1::jsonb)
            ON CONFLICT (key) DO UPDATE SET value_json = EXCLUDED.value_json, version = public.site_settings.version + 1`,
           [JSON.stringify(input.analyticsConfig)],
+        );
+      }
+      if (input.adminPreferences !== undefined) {
+        await client.query(
+          `INSERT INTO public.site_settings (key, value_json)
+           VALUES ('admin_preferences', $1::jsonb)
+           ON CONFLICT (key) DO UPDATE SET value_json = EXCLUDED.value_json, version = public.site_settings.version + 1`,
+          [JSON.stringify(input.adminPreferences)],
         );
       }
       await client.query('COMMIT');
@@ -2389,6 +2585,66 @@ export class PostgresStore implements PortfolioStore {
       [limit],
     );
     return res.rows;
+  }
+
+  async listTrackedMediaObjectKeys(): Promise<{
+    publicKeys: Set<string>;
+    privateKeys: Set<string>;
+    readyAssets: Array<{
+      id: string;
+      bucketScope: 'public' | 'private';
+      objectKey: string;
+      displayFilename: string;
+    }>;
+  }> {
+    const publicKeys = new Set<string>();
+    const privateKeys = new Set<string>();
+    const readyAssets: Array<{
+      id: string;
+      bucketScope: 'public' | 'private';
+      objectKey: string;
+      displayFilename: string;
+    }> = [];
+
+    const assetsRes = await this.pool.query<{
+      id: string;
+      bucket_scope: 'public' | 'private';
+      object_key: string;
+      display_filename: string;
+      status: string;
+    }>(
+      `SELECT id, bucket_scope, object_key, display_filename, status
+         FROM public.media_assets
+        WHERE status IN ('ready', 'trashed')`,
+    );
+    for (const row of assetsRes.rows) {
+      if (row.bucket_scope === 'private') privateKeys.add(row.object_key);
+      else publicKeys.add(row.object_key);
+      if (row.status === 'ready') {
+        readyAssets.push({
+          id: row.id,
+          bucketScope: row.bucket_scope,
+          objectKey: row.object_key,
+          displayFilename: row.display_filename,
+        });
+      }
+    }
+
+    const intentsRes = await this.pool.query<{
+      bucket_scope: 'public' | 'private';
+      object_key: string;
+    }>(
+      `SELECT bucket_scope, object_key
+         FROM public.media_upload_intents
+        WHERE status IN ('initiated', 'uploading')
+          AND expires_at > now()`,
+    );
+    for (const row of intentsRes.rows) {
+      if (row.bucket_scope === 'private') privateKeys.add(row.object_key);
+      else publicKeys.add(row.object_key);
+    }
+
+    return { publicKeys, privateKeys, readyAssets };
   }
 
   // Phase 7: Contact Enquiries & Resend Portfolio Mail

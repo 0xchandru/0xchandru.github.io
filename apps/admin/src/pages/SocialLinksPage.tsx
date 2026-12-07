@@ -20,6 +20,7 @@ import {
 import { SkeletonBlock } from '../components/ui/Skeletons.js';
 import {
   ChevronDownIcon,
+  ChevronUpIcon,
   EditIcon,
   ExternalLinkIcon,
   GripVerticalIcon,
@@ -126,8 +127,9 @@ export function SocialLinksPage() {
   const [form, setForm] = useState<SocialFormState | null>(null);
   const [initialSnapshot, setInitialSnapshot] = useState<string>('');
 
-  // Serialized queue for lossless rapid drag-and-drop ordering
+  // Serialized queue + rollback snapshot for instant optimistic drag-and-drop ordering
   const queuedOrderRef = useRef<Array<{ provider: string; sortOrder: number }> | null>(null);
+  const rollbackRowsRef = useRef<SocialLinkRecord[] | null>(null);
   const workerRunningRef = useRef(false);
 
   const listQuery = useQuery({
@@ -159,14 +161,22 @@ export function SocialLinksPage() {
         queuedOrderRef.current = null;
         await adminApi.reorderSocialLinks({ items: batch });
       }
+      rollbackRowsRef.current = null;
       setRowsDraft(null);
       await invalidate();
-      pushToast({ tone: 'success', title: 'Display order saved' });
     } catch (err) {
+      const rollback = rollbackRowsRef.current;
+      rollbackRowsRef.current = null;
+      queuedOrderRef.current = null;
+      if (rollback) {
+        qc.setQueryData<{ items: SocialLinkRecord[] }>(['admin', 'social-links'], {
+          items: rollback,
+        });
+      }
       setRowsDraft(null);
       pushToast({
         tone: 'error',
-        title: 'Reorder failed',
+        title: 'Failed to save order — reverted',
         detail: err instanceof Error ? err.message : 'Unable to save order',
       });
     } finally {
@@ -176,16 +186,30 @@ export function SocialLinksPage() {
   };
 
   const enqueueReorder = (nextRows: SocialLinkRecord[]) => {
+    if (!rollbackRowsRef.current) {
+      rollbackRowsRef.current = [...rows];
+    }
     const normalized = nextRows.map((item, idx) => ({ ...item, sortOrder: idx + 1 }));
     setRowsDraft(normalized);
     qc.setQueryData<{ items: SocialLinkRecord[] }>(['admin', 'social-links'], {
       items: normalized,
     });
+    pushToast({ tone: 'success', title: 'Display order updated' });
     queuedOrderRef.current = normalized.map((r) => ({
       provider: r.provider,
       sortOrder: r.sortOrder,
     }));
     void flushReorderQueue();
+  };
+
+  const moveRow = (provider: string, delta: -1 | 1) => {
+    const idx = rows.findIndex((r) => r.provider === provider);
+    const targetIdx = idx + delta;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= rows.length) return;
+    const next = [...rows];
+    const [moved] = next.splice(idx, 1);
+    next.splice(targetIdx, 0, moved!);
+    enqueueReorder(next);
   };
 
   const saveRowMutation = useMutation({
@@ -501,8 +525,20 @@ export function SocialLinksPage() {
           ))}
         </div>
       ) : (
-        <div className="admin-stage space-y-2.5">
-          {rows.map((row) => {
+        <div
+          className="admin-stage space-y-2.5"
+          onDragOver={(e: DragEvent<HTMLDivElement>) => {
+            if (!draggingProvider) return;
+            e.preventDefault();
+            e.dataTransfer.dropEffect = 'move';
+          }}
+          onDrop={(e: DragEvent<HTMLDivElement>) => {
+            if (!draggingProvider || !dropTarget) return;
+            e.preventDefault();
+            commitReorder(draggingProvider, dropTarget);
+          }}
+        >
+          {rows.map((row, rowIndex) => {
             const isDragging = draggingProvider === row.provider;
             const showBeforeSlot =
               Boolean(draggingProvider) &&
@@ -635,9 +671,32 @@ export function SocialLinksPage() {
                   </div>
 
                   <div
-                    className="flex shrink-0 items-center gap-2.5 sm:gap-3"
+                    className="flex shrink-0 items-center gap-1.5 sm:gap-2.5"
                     onClick={(e) => e.stopPropagation()}
                   >
+                    <div className="hidden items-center gap-1 sm:flex">
+                      <button
+                        type="button"
+                        onClick={() => moveRow(row.provider, -1)}
+                        disabled={rowIndex === 0}
+                        aria-label={`Move ${row.label} up`}
+                        title="Move up"
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-35"
+                      >
+                        <ChevronUpIcon className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => moveRow(row.provider, 1)}
+                        disabled={rowIndex === rows.length - 1}
+                        aria-label={`Move ${row.label} down`}
+                        title="Move down"
+                        className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-35"
+                      >
+                        <ChevronDownIcon className="h-3.5 w-3.5" />
+                      </button>
+                    </div>
+
                     <Button size="sm" variant="secondary" onClick={() => openEditModal(row)}>
                       <EditIcon className="h-3.5 w-3.5" />
                       <span>Edit</span>

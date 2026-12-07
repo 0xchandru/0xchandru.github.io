@@ -12,34 +12,53 @@ import {
   uuidSchema,
 } from './common.js';
 
-export const adminProjectCreateSchema = z.object({
+const adminProjectPatchSchema = z.object({
   slug: slugSchema,
   title: z.string().trim().min(1).max(160),
-  subtitle: z.string().trim().max(240).default(''),
+  subtitle: z.string().trim().max(240),
   category: z.string().trim().min(1).max(120),
-  status: projectStatusSchema.default('completed'),
-  editorialState: editorialStateSchema.default('draft'),
+  status: projectStatusSchema,
+  editorialState: editorialStateSchema,
   summary: z.string().trim().min(1).max(500),
-  problemMd: z.string().max(20000).default(''),
-  solutionMd: z.string().max(20000).default(''),
-  architectureMd: z.string().max(20000).default(''),
-  implementationMd: z.string().max(20000).default(''),
-  securityMd: z.string().max(20000).default(''),
-  caseStudyMd: z.string().max(40000).default(''),
-  highlights: z.array(z.string().trim().min(1).max(400)).max(20).default([]),
-  techStack: z.array(z.string().trim().min(1).max(60)).max(30).default([]),
-  integrations: z.array(z.string().trim().min(1).max(80)).max(30).default([]),
+  problemMd: z.string().max(20000),
+  solutionMd: z.string().max(20000),
+  architectureMd: z.string().max(20000),
+  implementationMd: z.string().max(20000),
+  securityMd: z.string().max(20000),
+  caseStudyMd: z.string().max(40000),
+  highlights: z.array(z.string().trim().min(1).max(400)).max(20),
+  techStack: z.array(z.string().trim().min(1).max(60)).max(30),
+  integrations: z.array(z.string().trim().min(1).max(80)).max(30),
   githubUrl: optionalSafeHttpUrlSchema,
   liveUrl: optionalSafeHttpUrlSchema,
-  ctaPrimaryLabel: z.string().trim().min(1).max(60).default('View Live'),
-  ctaSecondaryLabel: z.string().trim().min(1).max(60).default('GitHub'),
+  ctaPrimaryLabel: z.string().trim().min(1).max(60),
+  ctaSecondaryLabel: z.string().trim().min(1).max(60),
   seoTitle: z.string().trim().max(120).nullable().optional(),
   seoDescription: z.string().trim().max(320).nullable().optional(),
-  featured: z.boolean().default(false),
-  sortOrder: z.number().int().min(0).max(10000).default(0),
+  featured: z.boolean(),
+  sortOrder: z.number().int().min(0).max(10000),
 });
 
-export const adminProjectUpdateSchema = adminProjectCreateSchema.partial().extend({
+export const adminProjectCreateSchema = adminProjectPatchSchema.extend({
+  subtitle: adminProjectPatchSchema.shape.subtitle.default(''),
+  status: projectStatusSchema.default('completed'),
+  editorialState: editorialStateSchema.default('draft'),
+  problemMd: adminProjectPatchSchema.shape.problemMd.default(''),
+  solutionMd: adminProjectPatchSchema.shape.solutionMd.default(''),
+  architectureMd: adminProjectPatchSchema.shape.architectureMd.default(''),
+  implementationMd: adminProjectPatchSchema.shape.implementationMd.default(''),
+  securityMd: adminProjectPatchSchema.shape.securityMd.default(''),
+  caseStudyMd: adminProjectPatchSchema.shape.caseStudyMd.default(''),
+  highlights: adminProjectPatchSchema.shape.highlights.default([]),
+  techStack: adminProjectPatchSchema.shape.techStack.default([]),
+  integrations: adminProjectPatchSchema.shape.integrations.default([]),
+  ctaPrimaryLabel: adminProjectPatchSchema.shape.ctaPrimaryLabel.default('View Live'),
+  ctaSecondaryLabel: adminProjectPatchSchema.shape.ctaSecondaryLabel.default('GitHub'),
+  featured: z.boolean().default(false),
+  sortOrder: adminProjectPatchSchema.shape.sortOrder.default(0),
+});
+
+export const adminProjectUpdateSchema = adminProjectPatchSchema.partial().extend({
   version: z.number().int().min(1),
   changeSummary: z.string().trim().max(240).optional(),
 });
@@ -56,24 +75,35 @@ export const adminProjectReorderSchema = z.object({
     .max(200),
 });
 
-const adminExperienceBaseSchema = z.object({
+const adminExperiencePatchSchema = z.object({
   role: z.string().trim().min(1).max(140),
   employer: z.string().trim().min(1).max(140),
-  employmentType: z.string().trim().max(80).default(''),
-  location: z.string().trim().max(120).default(''),
+  employmentType: z.string().trim().max(80),
+  location: z.string().trim().max(120),
   startDate: z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
   endDate: z
     .string()
     .regex(/^\d{4}-\d{2}-\d{2}$/)
     .nullable()
     .optional(),
-  isCurrent: z.boolean().default(false),
-  summary: z.string().trim().max(2000).default(''),
-  highlights: z.array(z.string().trim().min(1).max(400)).max(20).default([]),
+  isCurrent: z.boolean(),
+  summary: z.string().trim().max(2000),
+  highlights: z.array(z.string().trim().min(1).max(400)).max(20),
   externalUrl: optionalSafeHttpUrlSchema,
+  editorialState: editorialStateSchema,
+  visible: z.boolean(),
+  sortOrder: z.number().int().min(0).max(10000),
+});
+
+const adminExperienceBaseSchema = adminExperiencePatchSchema.extend({
+  employmentType: adminExperiencePatchSchema.shape.employmentType.default(''),
+  location: adminExperiencePatchSchema.shape.location.default(''),
+  isCurrent: z.boolean().default(false),
+  summary: adminExperiencePatchSchema.shape.summary.default(''),
+  highlights: adminExperiencePatchSchema.shape.highlights.default([]),
   editorialState: editorialStateSchema.default('draft'),
   visible: z.boolean().default(false),
-  sortOrder: z.number().int().min(0).max(10000).default(0),
+  sortOrder: adminExperiencePatchSchema.shape.sortOrder.default(0),
 });
 
 export const adminExperienceCreateSchema = adminExperienceBaseSchema.superRefine((data, ctx) => {
@@ -93,7 +123,7 @@ export const adminExperienceCreateSchema = adminExperienceBaseSchema.superRefine
   }
 });
 
-export const adminExperienceUpdateSchema = adminExperienceBaseSchema
+export const adminExperienceUpdateSchema = adminExperiencePatchSchema
   .partial()
   .extend({
     version: z.number().int().min(1),
@@ -115,7 +145,7 @@ export const adminExperienceUpdateSchema = adminExperienceBaseSchema
     }
   });
 
-const adminCertificationBaseSchema = z.object({
+const adminCertificationPatchSchema = z.object({
   title: z.string().trim().min(1).max(180),
   issuer: z.string().trim().min(1).max(140),
   classification: certificationClassificationSchema,
@@ -132,10 +162,17 @@ const adminCertificationBaseSchema = z.object({
   credentialId: z.string().trim().max(140).nullable().optional(),
   credentialUrl: optionalSafeHttpUrlSchema,
   mediaAssetId: uuidSchema.nullable().optional(),
-  description: z.string().trim().max(2000).default(''),
+  description: z.string().trim().max(2000),
+  editorialState: editorialStateSchema,
+  visible: z.boolean(),
+  sortOrder: z.number().int().min(0).max(10000),
+});
+
+const adminCertificationBaseSchema = adminCertificationPatchSchema.extend({
+  description: adminCertificationPatchSchema.shape.description.default(''),
   editorialState: editorialStateSchema.default('published'),
   visible: z.boolean().default(true),
-  sortOrder: z.number().int().min(0).max(10000).default(0),
+  sortOrder: adminCertificationPatchSchema.shape.sortOrder.default(0),
 });
 
 export const adminCertificationCreateSchema = adminCertificationBaseSchema.superRefine(
@@ -150,7 +187,7 @@ export const adminCertificationCreateSchema = adminCertificationBaseSchema.super
   },
 );
 
-export const adminCertificationUpdateSchema = adminCertificationBaseSchema
+export const adminCertificationUpdateSchema = adminCertificationPatchSchema
   .partial()
   .extend({
     version: z.number().int().min(1),
@@ -254,6 +291,14 @@ export const analyticsConfigSchema = z.object({
   respectDnt: z.boolean(),
 });
 
+export const adminPreferencesSchema = z.object({
+  displayTimezone: z.string().trim().min(2).max(64).default('Asia/Kolkata'),
+  reducedMotionOverride: z.enum(['system', 'reduce', 'no-preference']).default('system'),
+  notifyOnEnquiry: z.boolean().default(true),
+  notifyOnSecurityAlert: z.boolean().default(true),
+  compactDensity: z.boolean().default(false),
+});
+
 export const adminSiteSettingsUpdateSchema = z.object({
   availability: availabilitySettingSchema.optional(),
   emailAck: emailAckSettingSchema.optional(),
@@ -266,10 +311,12 @@ export const adminSiteSettingsUpdateSchema = z.object({
     .optional(),
   runtimeControls: runtimeControlsSchema.optional(),
   analyticsConfig: analyticsConfigSchema.optional(),
+  adminPreferences: adminPreferencesSchema.optional(),
 });
 
 export type RuntimeControlsSetting = z.infer<typeof runtimeControlsSchema>;
 export type AnalyticsConfigSetting = z.infer<typeof analyticsConfigSchema>;
+export type AdminPreferencesSetting = z.infer<typeof adminPreferencesSchema>;
 
 export const adminContactEnquiryUpdateSchema = z.object({
   status: z.enum(['new', 'read', 'replied', 'archived', 'spam']).optional(),

@@ -1,0 +1,11 @@
+{
+  "name": "0xchandru Admin Control Plane",
+  "short_name": "0xchandru Admin",
+  "description": "Private single-owner portfolio CMS, media, mail, and operations console.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#09090b",
+  "theme_color": "#2563eb",
+  "icons": []
+}

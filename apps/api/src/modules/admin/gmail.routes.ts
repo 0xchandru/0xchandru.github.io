@@ -39,6 +39,12 @@ function getCapabilities(scopes: string[]) {
   };
 }
 
+function getRequestOrigin(req: Request): string {
+  const proto = req.header('x-forwarded-proto') || req.protocol || 'http';
+  const host = req.header('x-forwarded-host') || req.header('host') || 'localhost:4000';
+  return `${proto}://${host}`;
+}
+
 export function createGmailAdminRoutes(deps: {
   env: ApiEnv;
   store: PortfolioStore;
@@ -56,9 +62,12 @@ export function createGmailAdminRoutes(deps: {
     }
   };
 
-  router.get('/gmail/status', async (_req: Request, res: Response) => {
+  router.get('/gmail/status', async (req: Request, res: Response) => {
     const oauthConfigured = deps.gmailProvider.isOAuthConfigured();
     const pubsubConfigured = deps.gmailProvider.isPubSubConfigured();
+    const redirectUri = deps.gmailProvider.getRedirectUri
+      ? deps.gmailProvider.getRedirectUri(getRequestOrigin(req))
+      : deps.env.GOOGLE_REDIRECT_URI;
 
     if (!oauthConfigured) {
       res.status(200).json({
@@ -67,6 +76,7 @@ export function createGmailAdminRoutes(deps: {
           pubsubConfigured: false,
           connected: false,
           accountEmail: null,
+          redirectUri,
           grantedScopes: [],
           capabilities: { canRead: false, canSend: false, canModify: false },
           syncState: {
@@ -92,6 +102,7 @@ export function createGmailAdminRoutes(deps: {
         pubsubConfigured,
         connected,
         accountEmail: connected ? conn.accountEmail : null,
+        redirectUri,
         grantedScopes: connected ? conn.grantedScopes : [],
         capabilities,
         syncState: {
@@ -107,10 +118,13 @@ export function createGmailAdminRoutes(deps: {
   router.post(
     '/gmail/connect',
     validateBody(gmailConnectRequestSchema),
-    async (_req: Request, res: Response) => {
+    async (req: Request, res: Response) => {
       requireOAuthConfigured();
       const ctx = res.locals.adminContext as AuthenticatedAdminContext;
       const body = res.locals.validatedBody as GmailConnectRequest;
+      const redirectUri = deps.gmailProvider.getRedirectUri
+        ? deps.gmailProvider.getRedirectUri(getRequestOrigin(req))
+        : deps.env.GOOGLE_REDIRECT_URI;
 
       const scopes: string[] = [
         GMAIL_SCOPES.EMAIL,
@@ -138,6 +152,7 @@ export function createGmailAdminRoutes(deps: {
         state: rawState,
         codeChallenge,
         scopes,
+        redirectUri,
       });
 
       await deps.store.appendAuditLog({

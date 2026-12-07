@@ -226,8 +226,21 @@ export const projectMediaAttachSchema = z.object({
   sortOrder: z.number().int().min(0).max(1000).default(0),
 });
 
+export const mediaReconcilePurgeSchema = z.object({
+  keys: z
+    .array(
+      z.object({
+        scope: mediaBucketScopeSchema,
+        objectKey: z.string().trim().min(1).max(320),
+      }),
+    )
+    .min(1)
+    .max(50),
+});
+
 export type MediaUploadIntentRequest = z.infer<typeof mediaUploadIntentRequestSchema>;
 export type MediaUploadCompleteRequest = z.infer<typeof mediaUploadCompleteSchema>;
 export type MediaAssetUpdateRequest = z.infer<typeof mediaAssetUpdateSchema>;
 export type MediaResumeActivateRequest = z.infer<typeof mediaResumeActivateSchema>;
 export type ProjectMediaAttachRequest = z.infer<typeof projectMediaAttachSchema>;
+export type MediaReconcilePurgeRequest = z.infer<typeof mediaReconcilePurgeSchema>;

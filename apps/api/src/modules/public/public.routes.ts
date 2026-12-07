@@ -14,7 +14,7 @@ import { createRateLimiter } from '../../middleware/rateLimit.js';
 import { validateBody, validateParams } from '../../middleware/validate.js';
 import { ForbiddenError, NotFoundError } from '../../observability/errors.js';
 import type { PortfolioStore } from '../../repositories/portfolioStore.js';
-import { hashClientIp } from '../../security/crypto.js';
+import { hashClientIp, hmacSha256Hex, timingSafeEqualHex } from '../../security/crypto.js';
 
 export function createPublicRouter(deps: {
   env: ApiEnv;
@@ -49,14 +49,52 @@ export function createPublicRouter(deps: {
   router.get(
     '/projects/:slug',
     validateParams(z.object({ slug: slugSchema })),
-    async (_req: Request, res: Response) => {
+    async (req: Request, res: Response) => {
       const { slug } = res.locals.validatedParams as { slug: string };
-      const project = await deps.store.getPublicProjectBySlug(slug);
-      if (!project) {
-        throw new NotFoundError('PROJECT_NOT_FOUND', 'Project not found');
+      const rawPreview =
+        typeof req.query.previewToken === 'string' ? req.query.previewToken.trim() : '';
+
+      if (rawPreview) {
+        const dotIdx = rawPreview.indexOf('.');
+        const expRaw = dotIdx > 0 ? rawPreview.slice(0, dotIdx) : '';
+        const sig = dotIdx > 0 ? rawPreview.slice(dotIdx + 1) : '';
+        const exp = Number(expRaw);
+        const expected =
+          Number.isFinite(exp) && exp > Math.floor(Date.now() / 1000)
+            ? hmacSha256Hex(deps.env.APP_SESSION_HMAC_KEY, `project-preview:${slug}:${exp}`)
+            : '';
+
+        if (!expected || !sig || !timingSafeEqualHex(expected, sig)) {
+          throw new ForbiddenError(
+            'INVALID_PREVIEW_TOKEN',
+            'Invalid or expired project preview token',
+          );
+        }
+
+        const draftProject = await deps.store.getProjectForPreviewBySlug(slug);
+        if (!draftProject) {
+          throw new NotFoundError('PROJECT_NOT_FOUND', 'Project not found');
+        }
+        res.setHeader('Cache-Control', 'no-store');
+        res.status(200).json({ data: { project: draftProject, isPreview: true } });
+        return;
       }
-      res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
-      res.status(200).json({ data: { project } });
+
+      const project = await deps.store.getPublicProjectBySlug(slug);
+      if (project) {
+        res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+        res.status(200).json({ data: { project } });
+        return;
+      }
+
+      const redirectToSlug = await deps.store.getPublishedRedirectBySlug(slug);
+      if (redirectToSlug) {
+        res.setHeader('Cache-Control', 'public, max-age=60, stale-while-revalidate=300');
+        res.status(200).json({ data: { redirectToSlug } });
+        return;
+      }
+
+      throw new NotFoundError('PROJECT_NOT_FOUND', 'Project not found');
     },
   );
 

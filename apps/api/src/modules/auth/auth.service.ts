@@ -13,13 +13,16 @@ import type {
   PortfolioStore,
 } from '../../repositories/portfolioStore.js';
 import {
+  decryptSecretAesGcm,
   deriveSessionCsrfToken,
+  encryptSecretAesGcm,
   generateOpaqueToken,
   generateOtpCode,
   hashClientIp,
   hmacSha256Hex,
   summarizeUserAgent,
 } from '../../security/crypto.js';
+import { buildOtpAuthUri, generateTotpSecretBase32, verifyTotpCode } from '../../security/totp.js';
 
 export class AuthService {
   private readonly env: ApiEnv;
@@ -58,6 +61,7 @@ export class AuthService {
     expiresAt: string;
     resendAvailableAt: string;
     otpDeliveryStatus: 'sent' | 'queued' | 'disabled';
+    totpRequired?: boolean;
   }> {
     if (!this.identityProvider.isConfigured()) {
       throw new ServiceUnavailableError(
@@ -162,18 +166,22 @@ export class AuthService {
       },
     });
 
+    const totpFactor = await this.store.getAdminTotpFactor(allowlist.id);
+
     return {
       challengeId,
       purpose: 'login',
       expiresAt: expiresAt.toISOString(),
       resendAvailableAt: resendAvailableAt.toISOString(),
       otpDeliveryStatus: sendResult.status === 'sent' ? 'sent' : 'disabled',
+      totpRequired: Boolean(totpFactor?.verifiedAt),
     };
   }
 
   async verifyLoginOtpAndIssueSession(input: {
     challengeId: string;
     code: string;
+    totpCode?: string | undefined;
     userAgent: string | undefined;
     ip: string | undefined;
     requestId: string | null;
@@ -185,6 +193,34 @@ export class AuthService {
     const challenge = await this.store.getOtpChallengeById(input.challengeId);
     if (!challenge) {
       throw new UnauthorizedError('INVALID_OTP', 'Invalid or expired verification code');
+    }
+
+    const totpFactor = await this.store.getAdminTotpFactor(challenge.adminId);
+    if (totpFactor?.verifiedAt) {
+      if (!input.totpCode) {
+        throw new UnauthorizedError(
+          'TOTP_REQUIRED',
+          'Enter the 6-digit authenticator app code alongside your Email OTP.',
+        );
+      }
+      const encPayload = JSON.parse(totpFactor.secretEnc) as {
+        ciphertextB64: string;
+        nonceB64: string;
+        authTagB64: string;
+      };
+      const secretBase32 = decryptSecretAesGcm(this.env.OAUTH_TOKEN_ENCRYPTION_KEY, encPayload);
+      if (!verifyTotpCode(secretBase32, input.totpCode)) {
+        await this.store.appendAuditLog({
+          actorAdminId: challenge.adminId,
+          sessionId: null,
+          action: 'auth.totp.failed',
+          targetType: 'admin_totp_factors',
+          targetId: challenge.adminId,
+          result: 'denied',
+          requestId: input.requestId,
+        });
+        throw new UnauthorizedError('INVALID_TOTP', 'Invalid authenticator app code');
+      }
     }
 
     const providedHmac = hmacSha256Hex(
@@ -287,8 +323,12 @@ export class AuthService {
     });
 
     const msg = this.buildOtpMessage(code, challenge.purpose);
+    const recipient =
+      challenge.purpose === 'email_change_new' && challenge.targetEmail
+        ? challenge.targetEmail
+        : allowlist.verifiedEmail;
     const sendResult = await this.emailProvider.sendEmail({
-      to: allowlist.verifiedEmail,
+      to: recipient,
       subject: msg.subject,
       text: msg.text,
       html: msg.html,
@@ -471,5 +511,285 @@ export class AuthService {
       result: 'success',
       requestId: input.requestId,
     });
+  }
+
+  async getTotpStatus(adminId: string): Promise<{
+    enabled: boolean;
+    pending: boolean;
+    verifiedAt: string | null;
+  }> {
+    const factor = await this.store.getAdminTotpFactor(adminId);
+    if (!factor) {
+      return { enabled: false, pending: false, verifiedAt: null };
+    }
+    return {
+      enabled: Boolean(factor.verifiedAt),
+      pending: !factor.verifiedAt,
+      verifiedAt: factor.verifiedAt ? factor.verifiedAt.toISOString() : null,
+    };
+  }
+
+  async beginTotpEnrollment(input: {
+    adminId: string;
+    email: string;
+    sessionId: string;
+    requestId: string | null;
+  }): Promise<{ secretBase32: string; otpauthUri: string }> {
+    const secretBase32 = generateTotpSecretBase32();
+    const encrypted = encryptSecretAesGcm(this.env.OAUTH_TOKEN_ENCRYPTION_KEY, secretBase32, 1);
+    await this.store.upsertPendingAdminTotpFactor(input.adminId, JSON.stringify(encrypted));
+    await this.store.appendAuditLog({
+      actorAdminId: input.adminId,
+      sessionId: input.sessionId,
+      action: 'auth.totp.enroll_started',
+      targetType: 'admin_totp_factors',
+      targetId: input.adminId,
+      result: 'success',
+      requestId: input.requestId,
+    });
+    return {
+      secretBase32,
+      otpauthUri: buildOtpAuthUri({ secretBase32, accountEmail: input.email }),
+    };
+  }
+
+  async confirmTotpEnrollment(input: {
+    adminId: string;
+    sessionId: string;
+    code: string;
+    requestId: string | null;
+  }): Promise<{ verifiedAt: string }> {
+    const factor = await this.store.getAdminTotpFactor(input.adminId);
+    if (!factor) {
+      throw new UnauthorizedError('TOTP_NOT_PENDING', 'Start authenticator enrollment first');
+    }
+    const encPayload = JSON.parse(factor.secretEnc) as {
+      ciphertextB64: string;
+      nonceB64: string;
+      authTagB64: string;
+    };
+    const secretBase32 = decryptSecretAesGcm(this.env.OAUTH_TOKEN_ENCRYPTION_KEY, encPayload);
+    if (!verifyTotpCode(secretBase32, input.code)) {
+      throw new UnauthorizedError('INVALID_TOTP', 'Invalid authenticator 6-digit code');
+    }
+    await this.store.markAdminTotpVerified(input.adminId);
+    await this.store.appendAuditLog({
+      actorAdminId: input.adminId,
+      sessionId: input.sessionId,
+      action: 'auth.totp.enabled',
+      targetType: 'admin_totp_factors',
+      targetId: input.adminId,
+      result: 'success',
+      requestId: input.requestId,
+    });
+    return { verifiedAt: new Date().toISOString() };
+  }
+
+  async disableTotp(input: {
+    adminId: string;
+    authUserId: string;
+    email: string;
+    sessionId: string;
+    currentPassword: string;
+    challengeId: string;
+    code: string;
+    requestId: string | null;
+  }): Promise<void> {
+    const verified = await this.identityProvider.verifyPassword(input.email, input.currentPassword);
+    if (!verified || verified.authUserId !== input.authUserId) {
+      throw new UnauthorizedError('INVALID_CREDENTIALS', 'Current password is incorrect');
+    }
+    const challenge = await this.store.getOtpChallengeById(input.challengeId);
+    if (!challenge || challenge.adminId !== input.adminId) {
+      throw new UnauthorizedError('INVALID_OTP', 'Invalid or expired verification code');
+    }
+    const providedHmac = hmacSha256Hex(
+      this.env.OTP_HMAC_KEY,
+      `${challenge.adminId}:${challenge.expiresAt.toISOString()}:${input.code}`,
+    );
+    const consumed = await this.store.consumeOtpChallenge(
+      input.challengeId,
+      'sensitive_action',
+      providedHmac,
+    );
+    if (!consumed.verified) {
+      throw new UnauthorizedError('INVALID_OTP', 'Invalid or expired verification code');
+    }
+    await this.store.deleteAdminTotpFactor(input.adminId);
+    await this.store.appendAuditLog({
+      actorAdminId: input.adminId,
+      sessionId: input.sessionId,
+      action: 'auth.totp.disabled',
+      targetType: 'admin_totp_factors',
+      targetId: input.adminId,
+      result: 'success',
+      requestId: input.requestId,
+    });
+  }
+
+  async requestOldEmailChangeOtp(input: {
+    adminId: string;
+    authUserId: string;
+    currentEmail: string;
+    currentPassword: string;
+    newEmail: string;
+    requestId: string | null;
+  }) {
+    const normalizedNew = input.newEmail.trim().toLowerCase();
+    if (normalizedNew === input.currentEmail.trim().toLowerCase()) {
+      throw new ForbiddenError(
+        'SAME_EMAIL',
+        'New email address must differ from current verified email',
+      );
+    }
+    const verified = await this.identityProvider.verifyPassword(
+      input.currentEmail,
+      input.currentPassword,
+    );
+    if (!verified || verified.authUserId !== input.authUserId) {
+      throw new UnauthorizedError('INVALID_CREDENTIALS', 'Current password is incorrect');
+    }
+    return this.startSensitiveOtpChallenge({
+      adminId: input.adminId,
+      email: input.currentEmail,
+      purpose: 'email_change',
+      requestId: input.requestId,
+    });
+  }
+
+  async initiateNewEmailChangeOtp(input: {
+    adminId: string;
+    authUserId: string;
+    currentEmail: string;
+    currentPassword: string;
+    newEmail: string;
+    challengeId: string;
+    code: string;
+    requestId: string | null;
+  }) {
+    const normalizedNew = input.newEmail.trim().toLowerCase();
+    const verified = await this.identityProvider.verifyPassword(
+      input.currentEmail,
+      input.currentPassword,
+    );
+    if (!verified || verified.authUserId !== input.authUserId) {
+      throw new UnauthorizedError('INVALID_CREDENTIALS', 'Current password is incorrect');
+    }
+    const challenge = await this.store.getOtpChallengeById(input.challengeId);
+    if (!challenge || challenge.adminId !== input.adminId) {
+      throw new UnauthorizedError('INVALID_OTP', 'Invalid or expired verification code');
+    }
+    const providedHmac = hmacSha256Hex(
+      this.env.OTP_HMAC_KEY,
+      `${challenge.adminId}:${challenge.expiresAt.toISOString()}:${input.code}`,
+    );
+    const consumed = await this.store.consumeOtpChallenge(
+      input.challengeId,
+      'email_change',
+      providedHmac,
+    );
+    if (!consumed.verified) {
+      throw new UnauthorizedError('INVALID_OTP', 'Invalid or expired verification code');
+    }
+
+    const newCode = generateOtpCode();
+    const expiresAt = new Date(Date.now() + this.env.OTP_TTL_SECONDS * 1000);
+    const otpHmac = hmacSha256Hex(
+      this.env.OTP_HMAC_KEY,
+      `${input.adminId}:${expiresAt.toISOString()}:${newCode}`,
+    );
+    const newChallengeId = await this.store.createOtpChallenge({
+      adminId: input.adminId,
+      purpose: 'email_change_new',
+      otpHmac,
+      expiresAt,
+      maxAttempts: this.env.OTP_MAX_ATTEMPTS,
+      requestId: input.requestId,
+      targetEmail: normalizedNew,
+    });
+    const msg = this.buildOtpMessage(newCode, 'email_change_new');
+    const sendResult = await this.emailProvider.sendEmail({
+      to: normalizedNew,
+      subject: msg.subject,
+      text: msg.text,
+      html: msg.html,
+      idempotencyKey: `otp:${newChallengeId}:0`,
+    });
+
+    return {
+      challengeId: newChallengeId,
+      purpose: 'email_change_new' as const,
+      expiresAt: expiresAt.toISOString(),
+      otpDeliveryStatus: sendResult.status === 'sent' ? 'sent' : 'disabled',
+    };
+  }
+
+  async confirmEmailChangeOtp(input: {
+    adminId: string;
+    authUserId: string;
+    oldEmail: string;
+    sessionId: string;
+    challengeId: string;
+    code: string;
+    requestId: string | null;
+  }): Promise<{ newEmail: string; revokedOtherSessions: number }> {
+    const challenge = await this.store.getOtpChallengeById(input.challengeId);
+    if (!challenge || challenge.adminId !== input.adminId || !challenge.targetEmail) {
+      throw new UnauthorizedError('INVALID_OTP', 'Invalid or expired verification code');
+    }
+    const newEmail = challenge.targetEmail.trim().toLowerCase();
+    const providedHmac = hmacSha256Hex(
+      this.env.OTP_HMAC_KEY,
+      `${challenge.adminId}:${challenge.expiresAt.toISOString()}:${input.code}`,
+    );
+    const consumed = await this.store.consumeOtpChallenge(
+      input.challengeId,
+      'email_change_new',
+      providedHmac,
+    );
+    if (!consumed.verified) {
+      throw new UnauthorizedError('INVALID_OTP', 'Invalid or expired verification code');
+    }
+
+    if (this.identityProvider.updateEmail) {
+      const updatedIdp = await this.identityProvider.updateEmail(input.authUserId, newEmail);
+      if (!updatedIdp) {
+        throw new ServiceUnavailableError(
+          'EMAIL_UPDATE_FAILED',
+          'Unable to update administrator email on identity provider',
+        );
+      }
+    }
+
+    await this.store.updateAdminVerifiedEmail(input.adminId, newEmail);
+    const revokedOtherSessions = await this.store.revokeOtherSessions(
+      input.adminId,
+      input.sessionId,
+      'email_changed',
+    );
+
+    // Security alert notification to old email
+    await this.emailProvider
+      .sendEmail({
+        to: input.oldEmail,
+        subject: 'Security Alert: 0xchandru Admin email updated',
+        text: `Your administrator email has been changed to ${newEmail}. Other active sessions were revoked.`,
+        html: `<p>Your 0xchandru Admin email has been updated to <strong>${newEmail}</strong>.</p><p>All other active sessions were revoked. If this was not you, perform offline recovery immediately.</p>`,
+        idempotencyKey: `email-changed-alert:${input.challengeId}`,
+      })
+      .catch(() => {});
+
+    await this.store.appendAuditLog({
+      actorAdminId: input.adminId,
+      sessionId: input.sessionId,
+      action: 'auth.email.changed',
+      targetType: 'admin_allowlist',
+      targetId: input.adminId,
+      result: 'success',
+      requestId: input.requestId,
+      metadata: { oldEmail: input.oldEmail, newEmail },
+    });
+
+    return { newEmail, revokedOtherSessions };
   }
 }

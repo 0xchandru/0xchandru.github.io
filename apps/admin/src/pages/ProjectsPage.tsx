@@ -1,4 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { CANONICAL_IDENTITY } from '@portfolio/shared';
 import { useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 import {
   adminApi,
@@ -316,6 +317,38 @@ export function ProjectsPage() {
       pushToast({ tone: 'success', title: `Duplicated as ${res.project.title}` });
     },
     onError: (err) => pushToast({ tone: 'error', title: 'Duplicate failed', detail: err.message }),
+  });
+
+  const publicWebOrigin = (
+    (import.meta.env.VITE_PUBLIC_WEB_URL as string | undefined) || CANONICAL_IDENTITY.websiteUrl
+  ).replace(/\/$/, '');
+
+  const previewMutation = useMutation({
+    mutationFn: (id: string) => adminApi.createProjectPreviewToken(id),
+    onSuccess: async (res) => {
+      const targetUrl = `${publicWebOrigin}${res.previewPath}`;
+      const opened = window.open(targetUrl, '_blank', 'noopener,noreferrer');
+      if (!opened) {
+        try {
+          await navigator.clipboard?.writeText(targetUrl);
+          pushToast({
+            tone: 'info',
+            title: 'Preview URL copied to clipboard',
+            detail: 'Popup was blocked by the browser. Link expires in 15 minutes.',
+          });
+          return;
+        } catch {
+          // Ignore clipboard permission errors
+        }
+      }
+      pushToast({
+        tone: 'success',
+        title: 'Opened signed draft preview',
+        detail: `Expires ${new Date(res.expiresAt).toLocaleTimeString()}`,
+      });
+    },
+    onError: (err) =>
+      pushToast({ tone: 'error', title: 'Preview generation failed', detail: err.message }),
   });
 
   const deleteMutation = useMutation({
@@ -654,6 +687,17 @@ export function ProjectsPage() {
                         Publish
                       </Button>
                     ) : null}
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      title="Open signed preview"
+                      aria-label={`Preview ${project.title}`}
+                      disabled={previewMutation.isPending}
+                      onClick={() => previewMutation.mutate(project.id)}
+                    >
+                      <ExternalLinkIcon className="h-3.5 w-3.5" />
+                      <span>Preview</span>
+                    </Button>
                     <Button
                       size="sm"
                       variant="ghost"
@@ -1151,6 +1195,17 @@ export function ProjectsPage() {
             )}
 
             <div className="flex flex-wrap gap-2">
+              {draft.editingId ? (
+                <Button
+                  type="button"
+                  variant="secondary"
+                  disabled={previewMutation.isPending}
+                  onClick={() => draft.editingId && previewMutation.mutate(draft.editingId)}
+                >
+                  <ExternalLinkIcon className="h-3.5 w-3.5" />
+                  <span>Preview</span>
+                </Button>
+              ) : null}
               <Button type="button" variant="ghost" onClick={() => setFormOpen(false)}>
                 Cancel
               </Button>

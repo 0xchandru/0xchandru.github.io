@@ -4,12 +4,14 @@ import {
   inferMediaKind,
   MEDIA_TOTAL_QUOTA_BYTES,
   mediaAssetUpdateSchema,
+  mediaReconcilePurgeSchema,
   mediaResumeActivateSchema,
   mediaUploadCompleteSchema,
   mediaUploadIntentRequestSchema,
   sanitizeDisplayFilename,
   uuidSchema,
   type MediaAssetUpdateRequest,
+  type MediaReconcilePurgeRequest,
   type MediaResumeActivateRequest,
   type MediaUploadCompleteRequest,
   type MediaUploadIntentRequest,
@@ -17,7 +19,7 @@ import {
 import { z } from 'zod';
 import type { ApiEnv } from '../../config/env.js';
 import { detectMagicMime, type StorageProvider } from '../../integrations/r2Storage.js';
-import type { AuthenticatedAdminContext } from '../../middleware/auth.js';
+import type { AuthenticatedAdminContext, createAuthMiddleware } from '../../middleware/auth.js';
 import { validateBody, validateParams } from '../../middleware/validate.js';
 import { AppError, ConflictError, NotFoundError } from '../../observability/errors.js';
 import type { PortfolioStore } from '../../repositories/portfolioStore.js';
@@ -66,6 +68,7 @@ export function createMediaAdminRoutes(deps: {
   env: ApiEnv;
   store: PortfolioStore;
   storage: StorageProvider;
+  authMiddleware?: ReturnType<typeof createAuthMiddleware> | undefined;
 }) {
   const router = Router();
 
@@ -579,6 +582,96 @@ export function createMediaAdminRoutes(deps: {
         }
         throw err;
       }
+    },
+  );
+
+  router.get('/media/reconcile', async (_req: Request, res: Response) => {
+    const tracked = await deps.store.listTrackedMediaObjectKeys();
+    if (!deps.storage.isConfigured()) {
+      res.status(200).json({
+        data: {
+          storageConfigured: false,
+          totalR2Objects: 0,
+          totalTrackedAssets: tracked.readyAssets.length,
+          orphanObjects: [],
+          missingDbObjects: [],
+        },
+      });
+      return;
+    }
+
+    const [pubObjects, privObjects] = await Promise.all([
+      deps.storage.listObjectKeys({ scope: 'public', prefix: '' }),
+      deps.storage.listObjectKeys({ scope: 'private', prefix: '' }),
+    ]);
+
+    const pubSet = new Set(pubObjects);
+    const privSet = new Set(privObjects);
+    const orphanObjects: Array<{ scope: 'public' | 'private'; objectKey: string }> = [];
+
+    for (const key of pubObjects) {
+      if (!tracked.publicKeys.has(key)) orphanObjects.push({ scope: 'public', objectKey: key });
+    }
+    for (const key of privObjects) {
+      if (!tracked.privateKeys.has(key)) orphanObjects.push({ scope: 'private', objectKey: key });
+    }
+
+    const missingDbObjects = tracked.readyAssets.filter((a) =>
+      a.bucketScope === 'private' ? !privSet.has(a.objectKey) : !pubSet.has(a.objectKey),
+    );
+
+    res.status(200).json({
+      data: {
+        storageConfigured: true,
+        totalR2Objects: pubObjects.length + privObjects.length,
+        totalTrackedAssets: tracked.readyAssets.length,
+        orphanObjects,
+        missingDbObjects,
+      },
+    });
+  });
+
+  const requireFreshReauth =
+    deps.authMiddleware?.requireFreshReauth ??
+    ((_req: Request, _res: Response, next: () => void) => next());
+
+  router.post(
+    '/media/reconcile/purge-orphans',
+    requireFreshReauth,
+    validateBody(mediaReconcilePurgeSchema),
+    async (_req: Request, res: Response) => {
+      requireConfiguredStorage();
+      const ctx = res.locals.adminContext as AuthenticatedAdminContext;
+      const body = res.locals.validatedBody as MediaReconcilePurgeRequest;
+      const tracked = await deps.store.listTrackedMediaObjectKeys();
+
+      let deletedCount = 0;
+      const skippedTracked: string[] = [];
+
+      for (const item of body.keys) {
+        const isTracked =
+          item.scope === 'private'
+            ? tracked.privateKeys.has(item.objectKey)
+            : tracked.publicKeys.has(item.objectKey);
+        if (isTracked) {
+          skippedTracked.push(item.objectKey);
+          continue;
+        }
+        await deps.storage.deleteObject({ scope: item.scope, objectKey: item.objectKey });
+        deletedCount += 1;
+      }
+
+      await deps.store.appendAuditLog({
+        actorAdminId: ctx.adminId,
+        sessionId: ctx.sessionId,
+        action: 'admin.media.orphans_purged',
+        targetType: 'media_assets',
+        result: 'success',
+        requestId: (res.locals.requestId as string) ?? null,
+        metadata: { deletedCount, skippedTrackedCount: skippedTracked.length },
+      });
+
+      res.status(200).json({ data: { deletedCount, skippedTracked } });
     },
   );
 

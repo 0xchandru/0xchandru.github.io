@@ -36,6 +36,7 @@ import {
 import { validateBody, validateParams, validateQuery } from '../../middleware/validate.js';
 import { ConflictError, NotFoundError } from '../../observability/errors.js';
 import type { PortfolioStore } from '../../repositories/portfolioStore.js';
+import { hmacSha256Hex } from '../../security/crypto.js';
 import type { ApiEnv } from '../../config/env.js';
 import type { RuntimeFlagController } from '../../config/runtimeFlags.js';
 import type { EmailProvider } from '../../integrations/emailProvider.js';
@@ -194,36 +195,6 @@ export function createAdminRouter(deps: {
     },
   );
 
-  router.delete(
-    '/projects/:id',
-    validateParams(z.object({ id: uuidSchema })),
-    async (_req: Request, res: Response) => {
-      const ctx = res.locals.adminContext as AuthenticatedAdminContext;
-      const { id } = res.locals.validatedParams as { id: string };
-      const deleted = await deps.store.deleteAdminProject(id);
-      if (!deleted) {
-        throw new NotFoundError('PROJECT_NOT_FOUND', 'Project not found');
-      }
-      await deps.store.enqueueOutboxEvent({
-        eventType: 'cms.revalidated',
-        aggregateType: 'projects',
-        aggregateId: id,
-        idempotencyKey: `cms.revalidated:project:del:${id}:${Date.now()}`,
-        payload: { scope: 'projects' },
-      });
-      await deps.store.appendAuditLog({
-        actorAdminId: ctx.adminId,
-        sessionId: ctx.sessionId,
-        action: 'admin.project.deleted',
-        targetType: 'projects',
-        targetId: id,
-        result: 'success',
-        requestId: (res.locals.requestId as string) ?? null,
-      });
-      res.status(200).json({ data: { deleted: true } });
-    },
-  );
-
   router.get(
     '/projects/:id/revisions',
     validateParams(z.object({ id: uuidSchema })),
@@ -319,6 +290,42 @@ export function createAdminRouter(deps: {
         requestId: (res.locals.requestId as string) ?? null,
       });
       res.status(200).json({ data: { project } });
+    },
+  );
+
+  router.post(
+    '/projects/:id/preview-token',
+    validateParams(z.object({ id: uuidSchema })),
+    async (_req: Request, res: Response) => {
+      const ctx = res.locals.adminContext as AuthenticatedAdminContext;
+      const { id } = res.locals.validatedParams as { id: string };
+      const project = await deps.store.getAdminProjectById(id);
+      if (!project) {
+        throw new NotFoundError('PROJECT_NOT_FOUND', 'Project not found');
+      }
+      const slug = String(project.slug);
+      const exp = Math.floor(Date.now() / 1000) + 15 * 60;
+      const sig = hmacSha256Hex(deps.env.APP_SESSION_HMAC_KEY, `project-preview:${slug}:${exp}`);
+      const previewToken = `${exp}.${sig}`;
+
+      await deps.store.appendAuditLog({
+        actorAdminId: ctx.adminId,
+        sessionId: ctx.sessionId,
+        action: 'admin.project.preview_token_issued',
+        targetType: 'projects',
+        targetId: id,
+        result: 'success',
+        requestId: (res.locals.requestId as string) ?? null,
+      });
+
+      res.status(200).json({
+        data: {
+          previewToken,
+          slug,
+          previewPath: `/projects/${slug}?previewToken=${encodeURIComponent(previewToken)}`,
+          expiresAt: new Date(exp * 1000).toISOString(),
+        },
+      });
     },
   );
 
@@ -437,6 +444,7 @@ export function createAdminRouter(deps: {
       env: deps.env,
       store: deps.store,
       storage: deps.storage,
+      authMiddleware: deps.authMiddleware,
     }),
   );
 
@@ -827,6 +835,13 @@ export function createAdminRouter(deps: {
         analyticsConfig?: {
           enabled: boolean;
           respectDnt: boolean;
+        };
+        adminPreferences?: {
+          displayTimezone: string;
+          reducedMotionOverride: 'system' | 'reduce' | 'no-preference';
+          notifyOnEnquiry: boolean;
+          notifyOnSecurityAlert: boolean;
+          compactDensity: boolean;
         };
       };
       const updated = await deps.store.updateAdminSiteSettings(body);
