@@ -379,16 +379,16 @@ export function ToggleSwitch({
   label: string;
   ariaLabel?: string | undefined;
   description?: string | undefined;
-  showStateText?: boolean;
+  showStateText?: boolean | 'desktop';
   disabled?: boolean;
   id?: string | undefined;
 }) {
   return (
     <label
       htmlFor={id}
-      className={`inline-flex cursor-pointer items-center gap-3 select-none ${
-        disabled ? 'cursor-not-allowed opacity-60' : ''
-      }`}
+      className={`inline-flex cursor-pointer items-center select-none ${
+        !label && !description && showStateText === 'desktop' ? 'sm:gap-3' : 'gap-3'
+      } ${disabled ? 'cursor-not-allowed opacity-60' : ''}`}
     >
       <span className="relative inline-flex shrink-0 items-center">
         <input
@@ -411,7 +411,13 @@ export function ToggleSwitch({
         </span>
       </span>
       {label || description || showStateText ? (
-        <span className="min-w-0">
+        <span
+          className={
+            !label && !description && showStateText === 'desktop'
+              ? 'hidden min-w-0 sm:inline'
+              : 'min-w-0'
+          }
+        >
           <span className="block text-sm font-medium text-[var(--text-primary)]">
             {label}
             {showStateText ? (

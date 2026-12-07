@@ -85,6 +85,34 @@ interface SocialFormState {
   sortOrder: number;
 }
 
+function computeReorderPlacement(
+  rows: SocialLinkRecord[],
+  sourceProvider: string,
+  target: { provider: string; position: 'before' | 'after' } | null,
+): SocialLinkRecord[] | null {
+  if (!target || sourceProvider === target.provider) {
+    return null;
+  }
+
+  const fromIdx = rows.findIndex((r) => r.provider === sourceProvider);
+  if (fromIdx < 0) return null;
+
+  const moved = rows[fromIdx];
+  if (!moved) return null;
+
+  const next = rows.filter((_, idx) => idx !== fromIdx);
+  const adjustedTargetIdx = next.findIndex((r) => r.provider === target.provider);
+  if (adjustedTargetIdx < 0) return null;
+
+  const insertIdx = target.position === 'after' ? adjustedTargetIdx + 1 : adjustedTargetIdx;
+  if (insertIdx === fromIdx) {
+    return null;
+  }
+
+  next.splice(insertIdx, 0, moved);
+  return next;
+}
+
 function DropPlacementSlot({
   draggingLabel,
   onDrop,
@@ -96,10 +124,12 @@ function DropPlacementSlot({
     <div
       onDragOver={(e: DragEvent<HTMLDivElement>) => {
         e.preventDefault();
+        e.stopPropagation();
         e.dataTransfer.dropEffect = 'move';
       }}
       onDrop={(e: DragEvent<HTMLDivElement>) => {
         e.preventDefault();
+        e.stopPropagation();
         onDrop();
       }}
       className="flex h-14 items-center justify-center gap-2 rounded-2xl border-2 border-dashed border-[var(--accent)] bg-[var(--accent-soft)] px-4 text-xs font-semibold text-[var(--accent)] transition-all"
@@ -396,26 +426,12 @@ export function SocialLinksPage() {
     sourceProvider: string,
     target: { provider: string; position: 'before' | 'after' } | null,
   ) => {
-    if (!target || sourceProvider === target.provider) {
-      setDraggingProvider(null);
-      setDropTarget(null);
-      return;
-    }
-
-    const fromIdx = rows.findIndex((r) => r.provider === sourceProvider);
-    const targetIdx = rows.findIndex((r) => r.provider === target.provider);
-    if (fromIdx < 0 || targetIdx < 0) return;
-
-    const next = [...rows];
-    const [moved] = next.splice(fromIdx, 1);
-    const adjustedTargetIdx = next.findIndex((r) => r.provider === target.provider);
-    if (adjustedTargetIdx < 0) return;
-
-    const insertIdx = target.position === 'after' ? adjustedTargetIdx + 1 : adjustedTargetIdx;
-    next.splice(insertIdx, 0, moved!);
-
+    const next = computeReorderPlacement(rows, sourceProvider, target);
     setDraggingProvider(null);
     setDropTarget(null);
+    if (!next) {
+      return;
+    }
     enqueueReorder(next);
   };
 
@@ -428,7 +444,8 @@ export function SocialLinksPage() {
       if (clientY >= rect.top - 12 && clientY <= rect.bottom + 12) {
         const position: 'before' | 'after' =
           clientY < rect.top + rect.height / 2 ? 'before' : 'after';
-        return { provider, position };
+        const candidate = { provider, position };
+        return computeReorderPlacement(rows, sourceProvider, candidate) ? candidate : null;
       }
     }
     return null;
@@ -532,8 +549,13 @@ export function SocialLinksPage() {
             e.preventDefault();
             e.dataTransfer.dropEffect = 'move';
           }}
+          onDragLeave={(e: DragEvent<HTMLDivElement>) => {
+            if (!e.currentTarget.contains(e.relatedTarget as Node | null)) {
+              setDropTarget(null);
+            }
+          }}
           onDrop={(e: DragEvent<HTMLDivElement>) => {
-            if (!draggingProvider || !dropTarget) return;
+            if (!draggingProvider) return;
             e.preventDefault();
             commitReorder(draggingProvider, dropTarget);
           }}
@@ -581,18 +603,37 @@ export function SocialLinksPage() {
                   onDragOver={(e: DragEvent<HTMLDivElement>) => {
                     e.preventDefault();
                     e.dataTransfer.dropEffect = 'move';
-                    if (!draggingProvider || draggingProvider === row.provider) return;
+                    if (!draggingProvider) return;
+                    if (draggingProvider === row.provider) {
+                      if (dropTarget !== null) setDropTarget(null);
+                      return;
+                    }
                     const rect = e.currentTarget.getBoundingClientRect();
+                    if (!Number.isFinite(e.clientY)) return;
                     const position: 'before' | 'after' =
                       e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
+                    const candidate = { provider: row.provider, position };
+                    if (!computeReorderPlacement(rows, draggingProvider, candidate)) {
+                      if (dropTarget !== null) setDropTarget(null);
+                      return;
+                    }
                     if (dropTarget?.provider !== row.provider || dropTarget.position !== position) {
-                      setDropTarget({ provider: row.provider, position });
+                      setDropTarget(candidate);
                     }
                   }}
                   onDrop={(e: DragEvent<HTMLDivElement>) => {
                     e.preventDefault();
+                    e.stopPropagation();
                     if (!draggingProvider) return;
+                    if (draggingProvider === row.provider) {
+                      commitReorder(draggingProvider, null);
+                      return;
+                    }
                     const rect = e.currentTarget.getBoundingClientRect();
+                    if (!Number.isFinite(e.clientY)) {
+                      commitReorder(draggingProvider, dropTarget);
+                      return;
+                    }
                     const position: 'before' | 'after' =
                       e.clientY < rect.top + rect.height / 2 ? 'before' : 'after';
                     commitReorder(draggingProvider, { provider: row.provider, position });
@@ -601,13 +642,13 @@ export function SocialLinksPage() {
                     setDraggingProvider(null);
                     setDropTarget(null);
                   }}
-                  className={`admin-surface group flex flex-wrap items-center justify-between gap-3 rounded-2xl px-3.5 py-3.5 transition select-none sm:px-4 ${
+                  className={`admin-surface group flex items-center justify-between gap-2.5 rounded-2xl px-3 py-3 transition select-none sm:gap-3 sm:px-4 sm:py-3.5 ${
                     isDragging
                       ? 'scale-[0.985] opacity-40 ring-2 ring-[var(--accent)]'
                       : 'hover:border-[var(--border-strong)] hover:bg-[var(--bg-surface-hover)]'
                   }`}
                 >
-                  <div className="flex min-w-0 flex-1 items-center gap-3">
+                  <div className="flex min-w-0 flex-1 items-center gap-2.5 sm:gap-3">
                     <button
                       type="button"
                       aria-label={`Drag to reorder ${row.label}`}
@@ -615,8 +656,7 @@ export function SocialLinksPage() {
                       onTouchStart={() => setDraggingProvider(row.provider)}
                       onTouchMove={(e) => {
                         if (!draggingProvider || !e.touches[0]) return;
-                        const target = resolveDropTargetAtY(e.touches[0].clientY, draggingProvider);
-                        if (target) setDropTarget(target);
+                        setDropTarget(resolveDropTargetAtY(e.touches[0].clientY, draggingProvider));
                       }}
                       onTouchEnd={() => {
                         if (draggingProvider) {
@@ -630,7 +670,7 @@ export function SocialLinksPage() {
                         setDraggingProvider(null);
                         setDropTarget(null);
                       }}
-                      className="inline-flex h-8 w-7 shrink-0 touch-none items-center justify-center rounded-lg text-[var(--text-muted)] transition hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)] cursor-grab active:cursor-grabbing"
+                      className="inline-flex h-8 w-6 shrink-0 touch-none items-center justify-center rounded-lg text-[var(--text-muted)] transition hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)] sm:w-7 cursor-grab active:cursor-grabbing"
                     >
                       <GripVerticalIcon className="h-4 w-4" />
                     </button>
@@ -642,11 +682,11 @@ export function SocialLinksPage() {
                     />
 
                     <div className="min-w-0 flex-1">
-                      <div className="flex flex-wrap items-center gap-2">
-                        <span className="text-sm font-semibold text-[var(--text-primary)]">
+                      <div className="flex items-center gap-2">
+                        <span className="truncate text-sm font-semibold text-[var(--text-primary)]">
                           {row.label}
                         </span>
-                        <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                        <span className="hidden font-mono text-[10px] text-[var(--text-muted)] sm:inline">
                           {row.provider}
                         </span>
                       </div>
@@ -657,13 +697,13 @@ export function SocialLinksPage() {
                           rel="noopener noreferrer"
                           onClick={(e) => e.stopPropagation()}
                           draggable={false}
-                          className="mt-0.5 inline-flex max-w-full items-center gap-1 truncate font-mono text-xs text-[var(--accent)] hover:underline"
+                          className="mt-0.5 hidden max-w-full items-center gap-1 truncate font-mono text-xs text-[var(--accent)] hover:underline sm:inline-flex"
                         >
                           <span className="truncate">{row.url}</span>
                           <ExternalLinkIcon className="h-3 w-3 shrink-0" />
                         </a>
                       ) : (
-                        <p className="mt-0.5 text-xs italic text-[var(--text-muted)]">
+                        <p className="mt-0.5 hidden text-xs italic text-[var(--text-muted)] sm:block">
                           No verified URL configured yet
                         </p>
                       )}
@@ -697,14 +737,20 @@ export function SocialLinksPage() {
                       </button>
                     </div>
 
-                    <Button size="sm" variant="secondary" onClick={() => openEditModal(row)}>
+                    <Button
+                      size="sm"
+                      variant="secondary"
+                      aria-label={`Edit ${row.label}`}
+                      className="!h-9 !w-9 !px-0 sm:!h-auto sm:!w-auto sm:!px-3"
+                      onClick={() => openEditModal(row)}
+                    >
                       <EditIcon className="h-3.5 w-3.5" />
-                      <span>Edit</span>
+                      <span className="hidden sm:inline">Edit</span>
                     </Button>
 
                     <ToggleSwitch
                       checked={row.enabled}
-                      showStateText
+                      showStateText="desktop"
                       disabled={quickToggleMutation.isPending}
                       label=""
                       ariaLabel={`Toggle ${row.label} visibility`}

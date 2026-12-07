@@ -1,5 +1,5 @@
 import { QueryClient } from '@tanstack/react-query';
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setCsrfToken } from '../lib/apiClient.js';
 import { App } from './App.js';
@@ -515,6 +515,41 @@ describe('Admin Phase 5 Auth Gate & Connected CMS', () => {
       },
       { timeout: 4000 },
     );
+
+    // Dragging GitHub onto LinkedIn's top half ("before", same original slot) shows NO placeholder & triggers NO reorder
+    const githubRow = document.querySelector('[data-social-row="github"]') as HTMLElement;
+    const linkedinRow = document.querySelector('[data-social-row="linkedin"]') as HTMLElement;
+    vi.spyOn(linkedinRow, 'getBoundingClientRect').mockReturnValue({
+      top: 100,
+      bottom: 200,
+      height: 100,
+      left: 0,
+      right: 400,
+      width: 400,
+      x: 0,
+      y: 100,
+      toJSON: () => {},
+    });
+    const dt = { effectAllowed: 'move', dropEffect: 'move', setData: vi.fn() };
+    const dispatchDragEvent = (el: HTMLElement, type: 'dragOver' | 'drop', clientY: number) => {
+      const evt = createEvent[type](el);
+      Object.defineProperty(evt, 'clientY', { value: clientY });
+      Object.defineProperty(evt, 'dataTransfer', { value: dt });
+      fireEvent(el, evt);
+    };
+
+    fireEvent.dragStart(githubRow, { dataTransfer: dt });
+    dispatchDragEvent(linkedinRow, 'dragOver', 110);
+    expect(screen.queryByText(/Place .*GitHub.* here/i)).toBeNull();
+    dispatchDragEvent(linkedinRow, 'drop', 110);
+    expect(screen.queryByText(/Display order updated/i)).toBeNull();
+
+    // Hovering onto LinkedIn's bottom half ("after", moving next to LinkedIn) DOES show the placement slot
+    fireEvent.dragStart(githubRow, { dataTransfer: dt });
+    dispatchDragEvent(linkedinRow, 'dragOver', 185);
+    expect(screen.getByText(/Place .*GitHub.* here/i)).toBeTruthy();
+    fireEvent.dragEnd(githubRow);
+    expect(screen.queryByText(/Place .*GitHub.* here/i)).toBeNull();
 
     // Click Move GitHub down -> instant toast & immediate DOM swap BEFORE API resolves
     fireEvent.click(screen.getByRole('button', { name: /Move GitHub down/i }));
