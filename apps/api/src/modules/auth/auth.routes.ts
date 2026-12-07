@@ -5,12 +5,16 @@ import {
   authEmailChangeConfirmSchema,
   authEmailChangeInitiateSchema,
   authLoginRequestSchema,
+  authPasskeyLoginOptionsSchema,
+  authPasskeyRegisterVerifySchema,
   authReauthenticateRequestSchema,
   authResendOtpRequestSchema,
   authTotpConfirmSchema,
   authTotpDisableSchema,
   authVerifyOtpRequestSchema,
+  uuidSchema,
 } from '@portfolio/shared';
+import { z } from 'zod';
 import type { ApiEnv } from '../../config/env.js';
 import {
   clearSessionCookie,
@@ -19,7 +23,7 @@ import {
   type createAuthMiddleware,
 } from '../../middleware/auth.js';
 import { createRateLimiter } from '../../middleware/rateLimit.js';
-import { validateBody } from '../../middleware/validate.js';
+import { validateBody, validateParams } from '../../middleware/validate.js';
 import type { PortfolioStore } from '../../repositories/portfolioStore.js';
 import type { AuthService } from './auth.service.js';
 
@@ -80,11 +84,18 @@ export function createAuthRouter(deps: {
         challengeId: string;
         code: string;
         totpCode?: string;
+        passkeyAssertion?: {
+          id: string;
+          clientDataJSON: string;
+          authenticatorData: string;
+          signature: string;
+        };
       };
       const result = await deps.authService.verifyLoginOtpAndIssueSession({
         challengeId: body.challengeId,
         code: body.code,
         totpCode: body.totpCode,
+        passkeyAssertion: body.passkeyAssertion,
         userAgent: req.header('user-agent'),
         ip: req.ip,
         requestId: (res.locals.requestId as string) ?? null,
@@ -420,6 +431,95 @@ export function createAuthRouter(deps: {
         requestId: (res.locals.requestId as string) ?? null,
       });
       res.status(200).json({ data: result });
+    },
+  );
+
+  // Optional WebAuthn / Passkey MFA
+  router.post(
+    '/passkeys/login-options',
+    otpLimiter,
+    validateBody(authPasskeyLoginOptionsSchema),
+    async (_req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store');
+      const body = res.locals.validatedBody as { challengeId: string };
+      const options = await deps.authService.createPasskeyLoginOptions(body.challengeId);
+      res.status(200).json({ data: options });
+    },
+  );
+
+  router.get(
+    '/passkeys/status',
+    deps.authMiddleware.requireAdminSession,
+    async (_req: Request, res: Response) => {
+      const ctx = res.locals.adminContext as AuthenticatedAdminContext;
+      const result = await deps.authService.listPasskeys(ctx.adminId);
+      res.status(200).json({ data: result });
+    },
+  );
+
+  router.post(
+    '/passkeys/register-options',
+    deps.authMiddleware.requireAdminSession,
+    deps.authMiddleware.requireCsrfAndOrigin,
+    deps.authMiddleware.requireFreshReauth,
+    async (_req: Request, res: Response) => {
+      const ctx = res.locals.adminContext as AuthenticatedAdminContext;
+      const options = await deps.authService.createPasskeyRegisterOptions({
+        adminId: ctx.adminId,
+        email: ctx.email,
+        displayName: ctx.displayName,
+      });
+      res.status(200).json({ data: options });
+    },
+  );
+
+  router.post(
+    '/passkeys/register-verify',
+    deps.authMiddleware.requireAdminSession,
+    deps.authMiddleware.requireCsrfAndOrigin,
+    deps.authMiddleware.requireFreshReauth,
+    validateBody(authPasskeyRegisterVerifySchema),
+    async (_req: Request, res: Response) => {
+      const ctx = res.locals.adminContext as AuthenticatedAdminContext;
+      const body = res.locals.validatedBody as {
+        label: string;
+        id: string;
+        clientDataJSON: string;
+        attestationObject?: string;
+        publicKeySpki?: string;
+        transports: string[];
+      };
+      const result = await deps.authService.verifyPasskeyRegistration({
+        adminId: ctx.adminId,
+        sessionId: ctx.sessionId,
+        label: body.label,
+        id: body.id,
+        clientDataJSON: body.clientDataJSON,
+        attestationObject: body.attestationObject,
+        publicKeySpki: body.publicKeySpki,
+        transports: body.transports,
+        requestId: (res.locals.requestId as string) ?? null,
+      });
+      res.status(201).json({ data: result });
+    },
+  );
+
+  router.delete(
+    '/passkeys/:id',
+    deps.authMiddleware.requireAdminSession,
+    deps.authMiddleware.requireCsrfAndOrigin,
+    deps.authMiddleware.requireFreshReauth,
+    validateParams(z.object({ id: uuidSchema })),
+    async (_req: Request, res: Response) => {
+      const ctx = res.locals.adminContext as AuthenticatedAdminContext;
+      const { id } = res.locals.validatedParams as { id: string };
+      await deps.authService.deletePasskey({
+        adminId: ctx.adminId,
+        sessionId: ctx.sessionId,
+        passkeyId: id,
+        requestId: (res.locals.requestId as string) ?? null,
+      });
+      res.status(200).json({ data: { deleted: true } });
     },
   );
 

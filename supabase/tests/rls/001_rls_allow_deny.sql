@@ -94,6 +94,14 @@ BEGIN
   END;
   IF NOT v_denied THEN RAISE EXCEPTION 'anon could query app_private.oauth_tokens!'; END IF;
 
+  v_denied := false;
+  BEGIN
+    PERFORM count(*) FROM public.admin_passkeys;
+  EXCEPTION WHEN insufficient_privilege THEN
+    v_denied := true;
+  END;
+  IF NOT v_denied THEN RAISE EXCEPTION 'anon could query public.admin_passkeys!'; END IF;
+
   -- Public writes must be denied
   v_denied := false;
   BEGIN

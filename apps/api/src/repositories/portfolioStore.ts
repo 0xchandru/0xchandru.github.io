@@ -45,6 +45,29 @@ export interface AdminTotpFactorRecord {
   updatedAt: Date;
 }
 
+export interface AdminPasskeyRecord {
+  id: string;
+  adminId: string;
+  credentialId: string;
+  publicKeySpki: string;
+  algorithm: string;
+  counter: number;
+  transports: string[];
+  label: string;
+  lastUsedAt: Date | null;
+  createdAt: Date;
+}
+
+export interface AdminWebAuthnChallengeRecord {
+  id: string;
+  adminId: string;
+  challengeB64u: string;
+  purpose: 'register' | 'login';
+  loginChallengeId: string | null;
+  expiresAt: Date;
+  consumedAt: Date | null;
+}
+
 export interface AdminSessionWithAllowlist {
   sessionId: string;
   tokenHmac: string;
@@ -128,6 +151,33 @@ export interface PortfolioStore {
   upsertPendingAdminTotpFactor(adminId: string, secretEnc: string): Promise<void>;
   markAdminTotpVerified(adminId: string): Promise<void>;
   deleteAdminTotpFactor(adminId: string): Promise<void>;
+  listAdminPasskeys(adminId: string): Promise<AdminPasskeyRecord[]>;
+  getAdminPasskeyByCredentialId(
+    adminId: string,
+    credentialId: string,
+  ): Promise<AdminPasskeyRecord | null>;
+  insertAdminPasskey(input: {
+    adminId: string;
+    credentialId: string;
+    publicKeySpki: string;
+    counter: number;
+    transports: string[];
+    label: string;
+  }): Promise<AdminPasskeyRecord>;
+  updateAdminPasskeyCounter(id: string, counter: number): Promise<void>;
+  deleteAdminPasskey(adminId: string, passkeyId: string): Promise<boolean>;
+  createWebAuthnChallenge(input: {
+    adminId: string;
+    challengeB64u: string;
+    purpose: 'register' | 'login';
+    loginChallengeId?: string | null;
+    expiresAt: Date;
+  }): Promise<string>;
+  consumeLatestWebAuthnChallenge(input: {
+    adminId: string;
+    purpose: 'register' | 'login';
+    loginChallengeId?: string | null;
+  }): Promise<AdminWebAuthnChallengeRecord | null>;
   updateAdminVerifiedEmail(adminId: string, newEmail: string): Promise<void>;
   getOtpChallengeById(challengeId: string): Promise<AdminChallengeRecord | null>;
   countRecentOtpChallenges(adminId: string, windowMinutes: number): Promise<number>;
@@ -200,6 +250,11 @@ export interface PortfolioStore {
     actorAdminId: string,
     changeSummary: string,
   ): Promise<{ projectId: string; newVersion: number; revisionId: string; outboxId: string }>;
+  restoreProjectRevision(
+    projectId: string,
+    revisionId: string,
+    actorAdminId: string,
+  ): Promise<Record<string, unknown> | null>;
 
   listAdminExperiences(): Promise<Array<Record<string, unknown>>>;
   createAdminExperience(input: AdminExperienceCreate): Promise<Record<string, unknown>>;
@@ -207,6 +262,7 @@ export interface PortfolioStore {
     id: string,
     input: AdminExperienceUpdate,
   ): Promise<Record<string, unknown> | null>;
+  reorderAdminExperiences(items: Array<{ id: string; sortOrder: number }>): Promise<void>;
   deleteAdminExperience(id: string): Promise<boolean>;
 
   listAdminCertifications(): Promise<Array<Record<string, unknown>>>;
@@ -215,6 +271,7 @@ export interface PortfolioStore {
     id: string,
     input: AdminCertificationUpdate,
   ): Promise<Record<string, unknown> | null>;
+  reorderAdminCertifications(items: Array<{ id: string; sortOrder: number }>): Promise<void>;
   deleteAdminCertification(id: string): Promise<boolean>;
 
   listAdminSocialLinks(): Promise<Array<Record<string, unknown>>>;

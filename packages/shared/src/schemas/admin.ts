@@ -75,6 +75,9 @@ export const adminProjectReorderSchema = z.object({
     .max(200),
 });
 
+export const adminExperienceReorderSchema = adminProjectReorderSchema;
+export const adminCertificationReorderSchema = adminProjectReorderSchema;
+
 const adminExperiencePatchSchema = z.object({
   role: z.string().trim().min(1).max(140),
   employer: z.string().trim().min(1).max(140),

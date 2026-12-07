@@ -2,6 +2,11 @@ import { useEffect, useState, type FormEvent } from 'react';
 import { CANONICAL_IDENTITY } from '@portfolio/shared';
 import { adminApi, ApiClientError, type LoginChallengeResponse } from '../lib/apiClient.js';
 import { useAuth } from '../lib/authContext.js';
+import {
+  isWebAuthnSupported,
+  startBrowserPasskeyAssertion,
+  type PasskeyAssertionPayload,
+} from '../lib/webauthn.js';
 import { Badge, Button, Card, ThemeToggleButton } from '../components/ui/Primitives.js';
 import { KeyIcon, ShieldIcon } from '../components/ui/Icons.js';
 
@@ -13,6 +18,8 @@ export function LoginPage() {
   const [challenge, setChallenge] = useState<LoginChallengeResponse | null>(null);
   const [otpCode, setOtpCode] = useState('');
   const [totpCode, setTotpCode] = useState('');
+  const [passkeyAssertion, setPasskeyAssertion] = useState<PasskeyAssertionPayload | null>(null);
+  const [verifyingPasskey, setVerifyingPasskey] = useState(false);
   const [cooldown, setCooldown] = useState(0);
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -34,6 +41,7 @@ export function LoginPage() {
     try {
       const res = await adminApi.login({ email: email.trim(), password });
       setChallenge(res);
+      setPasskeyAssertion(null);
       setCooldown(res.resendCooldownSeconds);
       setInfoMsg(res.message);
       setStep('otp');
@@ -48,6 +56,21 @@ export function LoginPage() {
     }
   };
 
+  const handleVerifyPasskey = async () => {
+    if (!challenge || verifyingPasskey) return;
+    setVerifyingPasskey(true);
+    setErrorMsg(null);
+    try {
+      const options = await adminApi.createPasskeyLoginOptions(challenge.challengeId);
+      const assertion = await startBrowserPasskeyAssertion(options);
+      setPasskeyAssertion(assertion);
+    } catch (err) {
+      setErrorMsg(err instanceof Error ? err.message : 'Unable to verify passkey on this device.');
+    } finally {
+      setVerifyingPasskey(false);
+    }
+  };
+
   const handleOtpSubmit = async (e: FormEvent) => {
     e.preventDefault();
     if (submitting || !challenge) return;
@@ -58,7 +81,8 @@ export function LoginPage() {
       const res = await adminApi.verifyOtp({
         challengeId: challenge.challengeId,
         code: otpCode.trim(),
-        ...(challenge.totpRequired && totpCode.trim() ? { totpCode: totpCode.trim() } : {}),
+        ...(totpCode.trim() ? { totpCode: totpCode.trim() } : {}),
+        ...(passkeyAssertion ? { passkeyAssertion } : {}),
       });
       setAuthenticatedSession(res.session, res.csrfToken);
     } catch (err) {
@@ -242,6 +266,36 @@ export function LoginPage() {
                 />
               </div>
 
+              {challenge?.passkeyRequired ? (
+                <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-muted)] p-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-[var(--text-primary)]">
+                      Device Passkey (WebAuthn)
+                    </span>
+                    {passkeyAssertion ? (
+                      <Badge dot tone="success">
+                        Verified on device
+                      </Badge>
+                    ) : (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="secondary"
+                        disabled={verifyingPasskey || !isWebAuthnSupported()}
+                        onClick={() => void handleVerifyPasskey()}
+                      >
+                        {verifyingPasskey ? 'Waiting for passkey...' : 'Verify with Passkey'}
+                      </Button>
+                    )}
+                  </div>
+                  <p className="mt-1 text-[11px] text-[var(--text-secondary)]">
+                    {challenge.totpRequired
+                      ? 'Confirm using your device passkey OR your 6-digit authenticator code below.'
+                      : 'Verify your enrolled passkey alongside your 8-digit Email OTP.'}
+                  </p>
+                </div>
+              ) : null}
+
               {challenge?.totpRequired ? (
                 <div>
                   <label
@@ -256,7 +310,7 @@ export function LoginPage() {
                     inputMode="numeric"
                     pattern="[0-9]{6}"
                     maxLength={6}
-                    required
+                    required={!challenge.passkeyRequired || !passkeyAssertion}
                     autoComplete="one-time-code"
                     value={totpCode}
                     onChange={(e) => setTotpCode(e.target.value.replace(/\D/g, '').slice(0, 6))}

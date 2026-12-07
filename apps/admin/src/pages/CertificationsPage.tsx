@@ -15,6 +15,8 @@ import {
 import { SkeletonBlock } from '../components/ui/Skeletons.js';
 import {
   AwardIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
   EditIcon,
   ExternalLinkIcon,
   ImageIcon,
@@ -246,6 +248,35 @@ export function CertificationsPage() {
     setPickerExpanded(false);
   };
 
+  const reorderMutation = useMutation({
+    mutationFn: (payload: Array<{ id: string; sortOrder: number }>) =>
+      adminApi.reorderCertifications(payload),
+    onError: async (err) => {
+      await invalidate();
+      pushToast({
+        tone: 'error',
+        title: 'Failed to save order — reverted',
+        detail: err.message,
+      });
+    },
+  });
+
+  const moveCertification = (id: string, delta: -1 | 1) => {
+    const allItems = listQuery.data?.items ?? [];
+    const idx = allItems.findIndex((item) => item.id === id);
+    const targetIdx = idx + delta;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= allItems.length) return;
+    const next = [...allItems];
+    const [moved] = next.splice(idx, 1);
+    next.splice(targetIdx, 0, moved!);
+    const normalized = next.map((item, i) => ({ ...item, sortOrder: i + 1 }));
+    qc.setQueryData<{ items: CertificationRecord[] }>(['admin', 'certifications'], {
+      items: normalized,
+    });
+    pushToast({ tone: 'success', title: 'Credential display order updated' });
+    reorderMutation.mutate(normalized.map((item) => ({ id: item.id, sortOrder: item.sortOrder })));
+  };
+
   const handleSubmit = (e: FormEvent) => {
     e.preventDefault();
     saveMutation.mutate();
@@ -380,7 +411,7 @@ export function CertificationsPage() {
         />
       ) : (
         <div className="admin-stage grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {items.map((cert) => (
+          {items.map((cert, certIdx) => (
             <article
               key={cert.id}
               className="admin-surface flex flex-col overflow-hidden rounded-2xl transition hover:border-[var(--border-strong)]"
@@ -430,6 +461,30 @@ export function CertificationsPage() {
 
                 <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
                   <div className="flex items-center gap-1.5">
+                    {!hasActiveFilters && !search.trim() ? (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => moveCertification(cert.id, -1)}
+                          disabled={certIdx === 0 || reorderMutation.isPending}
+                          aria-label={`Move ${cert.title} earlier`}
+                          title="Move earlier"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-35"
+                        >
+                          <ChevronUpIcon className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => moveCertification(cert.id, 1)}
+                          disabled={certIdx === items.length - 1 || reorderMutation.isPending}
+                          aria-label={`Move ${cert.title} later`}
+                          title="Move later"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-35"
+                        >
+                          <ChevronDownIcon className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ) : null}
                     <Button size="sm" variant="secondary" onClick={() => openEditModal(cert)}>
                       <EditIcon className="h-3.5 w-3.5" />
                       <span>Edit</span>

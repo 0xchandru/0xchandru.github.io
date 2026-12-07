@@ -1,5 +1,5 @@
 import { QueryClient } from '@tanstack/react-query';
-import { cleanup, createEvent, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { setCsrfToken } from '../lib/apiClient.js';
 import { App } from './App.js';
@@ -517,40 +517,17 @@ describe('Admin Phase 5 Auth Gate & Connected CMS', () => {
       { timeout: 4000 },
     );
 
-    // Dragging GitHub onto LinkedIn's top half ("before", same original slot) shows NO placeholder & triggers NO reorder
-    const githubRow = document.querySelector('[data-social-row="github"]') as HTMLElement;
-    const linkedinRow = document.querySelector('[data-social-row="linkedin"]') as HTMLElement;
-    vi.spyOn(linkedinRow, 'getBoundingClientRect').mockReturnValue({
-      top: 100,
-      bottom: 200,
-      height: 100,
-      left: 0,
-      right: 400,
-      width: 400,
-      x: 0,
-      y: 100,
-      toJSON: () => {},
-    });
-    const dt = { effectAllowed: 'move', dropEffect: 'move', setData: vi.fn() };
-    const dispatchDragEvent = (el: HTMLElement, type: 'dragOver' | 'drop', clientY: number) => {
-      const evt = createEvent[type](el);
-      Object.defineProperty(evt, 'clientY', { value: clientY });
-      Object.defineProperty(evt, 'dataTransfer', { value: dt });
-      fireEvent(el, evt);
-    };
-
-    fireEvent.dragStart(githubRow, { dataTransfer: dt });
-    dispatchDragEvent(linkedinRow, 'dragOver', 110);
-    expect(screen.queryByText(/Place .*GitHub.* here/i)).toBeNull();
-    dispatchDragEvent(linkedinRow, 'drop', 110);
+    // Pointer dragging GitHub near its original slot shows NO slot pill & triggers NO reorder;
+    // crossing LinkedIn's midpoint shows #2 placement indicator and pointerCancel aborts cleanly.
+    const githubGrip = screen.getByRole('button', { name: /Drag to reorder GitHub/i });
+    fireEvent.pointerDown(githubGrip, { pointerId: 11, pointerType: 'touch', clientY: 34 });
+    fireEvent.pointerMove(githubGrip, { pointerId: 11, pointerType: 'touch', clientY: 50 });
+    expect(screen.queryByText('#2')).toBeNull();
+    fireEvent.pointerMove(githubGrip, { pointerId: 11, pointerType: 'touch', clientY: 130 });
+    expect(screen.getByText('#2')).toBeTruthy();
+    fireEvent.pointerCancel(githubGrip, { pointerId: 11, pointerType: 'touch' });
+    expect(screen.queryByText('#2')).toBeNull();
     expect(screen.queryByText(/Display order updated/i)).toBeNull();
-
-    // Hovering onto LinkedIn's bottom half ("after", moving next to LinkedIn) DOES show the placement slot
-    fireEvent.dragStart(githubRow, { dataTransfer: dt });
-    dispatchDragEvent(linkedinRow, 'dragOver', 185);
-    expect(screen.getByText(/Place .*GitHub.* here/i)).toBeTruthy();
-    fireEvent.dragEnd(githubRow);
-    expect(screen.queryByText(/Place .*GitHub.* here/i)).toBeNull();
 
     // Click Move GitHub down -> instant toast & immediate DOM swap BEFORE API resolves
     fireEvent.click(screen.getByRole('button', { name: /Move GitHub down/i }));
@@ -699,5 +676,104 @@ describe('Admin Phase 5 Auth Gate & Connected CMS', () => {
     });
     expect(document.body.textContent).not.toContain('&nbsp;');
     expect(screen.queryByRole('dialog')).toBeNull();
+  });
+
+  it('reorders social links via smooth pointer drag only on cross-slot move and reverts on API error', async () => {
+    let shouldFailReorder = false;
+    let reorderCalls = 0;
+    const linksState = [
+      {
+        provider: 'github',
+        label: 'GitHub',
+        url: 'https://github.com/0xchandru',
+        iconUrl: '',
+        enabled: true,
+        showInHeader: true,
+        showInFooter: true,
+        showInContact: true,
+        sortOrder: 1,
+        updatedAt: new Date().toISOString(),
+      },
+      {
+        provider: 'linkedin',
+        label: 'LinkedIn',
+        url: 'https://linkedin.com/in/chandru',
+        iconUrl: '',
+        enabled: true,
+        showInHeader: true,
+        showInFooter: true,
+        showInContact: true,
+        sortOrder: 2,
+        updatedAt: new Date().toISOString(),
+      },
+    ];
+
+    window.history.pushState({}, '', '/social-links');
+    const fetchMock = vi.fn((input: RequestInfo | URL, init?: RequestInit) => {
+      const url = typeof input === 'string' ? input : input.toString();
+      if (url.endsWith('/v1/auth/session')) {
+        return Promise.resolve(
+          makeJsonResponse({
+            data: {
+              authenticated: true,
+              csrfToken: 'csrf-token-value-123456',
+              session: {
+                sessionId: '22222222-2222-4222-8222-222222222222',
+                adminId: '11111111-1111-4111-8111-111111111111',
+                email: 'chandraprakash.codes@gmail.com',
+                displayName: 'Chandraprakash C',
+                createdAt: new Date().toISOString(),
+                lastSeenAt: new Date().toISOString(),
+                lastReauthenticatedAt: new Date().toISOString(),
+                idleExpiresAt: new Date(Date.now() + 3600_000).toISOString(),
+                absoluteExpiresAt: new Date(Date.now() + 86400_000).toISOString(),
+              },
+            },
+          }),
+        );
+      }
+      if (url.endsWith('/v1/admin/site-settings')) {
+        return Promise.resolve(makeJsonResponse({ data: { adminPreferences: {} } }));
+      }
+      if (url.endsWith('/v1/admin/social-links') && (!init?.method || init.method === 'GET')) {
+        return Promise.resolve(makeJsonResponse({ data: { items: linksState } }));
+      }
+      if (url.endsWith('/v1/admin/social-links/reorder')) {
+        reorderCalls += 1;
+        if (shouldFailReorder) {
+          return Promise.resolve(
+            makeJsonResponse({ error: { message: 'Supabase unavailable' } }, 500),
+          );
+        }
+        return Promise.resolve(makeJsonResponse({ data: { reordered: true } }));
+      }
+      return Promise.resolve(makeJsonResponse({ data: { items: [] } }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <App queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })} />,
+    );
+
+    const githubGrip = await screen.findByRole('button', { name: /Drag to reorder GitHub/i });
+
+    // Same-position pointer drag must not fire reorder API
+    fireEvent.pointerDown(githubGrip, { pointerId: 1, pointerType: 'touch', clientY: 34 });
+    fireEvent.pointerMove(githubGrip, { pointerId: 1, pointerType: 'touch', clientY: 42 });
+    fireEvent.pointerUp(githubGrip, { pointerId: 1, pointerType: 'touch', clientY: 42 });
+    expect(reorderCalls).toBe(0);
+
+    // Drag GitHub past LinkedIn center triggers optimistic reorder, then reverts on 500 error
+    shouldFailReorder = true;
+    fireEvent.pointerDown(githubGrip, { pointerId: 2, pointerType: 'touch', clientY: 34 });
+    fireEvent.pointerMove(githubGrip, { pointerId: 2, pointerType: 'touch', clientY: 130 });
+    fireEvent.pointerUp(githubGrip, { pointerId: 2, pointerType: 'touch', clientY: 130 });
+
+    await waitFor(() => {
+      expect(reorderCalls).toBe(1);
+    });
+    await waitFor(() => {
+      expect(screen.getByText(/Failed to save order/i)).toBeTruthy();
+    });
   });
 });

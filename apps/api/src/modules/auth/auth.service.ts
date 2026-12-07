@@ -3,7 +3,9 @@ import type { ApiEnv } from '../../config/env.js';
 import type { EmailProvider } from '../../integrations/emailProvider.js';
 import type { IdentityProvider } from '../../integrations/identityProvider.js';
 import {
+  AppError,
   ForbiddenError,
+  NotFoundError,
   RateLimitError,
   ServiceUnavailableError,
   UnauthorizedError,
@@ -23,6 +25,13 @@ import {
   summarizeUserAgent,
 } from '../../security/crypto.js';
 import { buildOtpAuthUri, generateTotpSecretBase32, verifyTotpCode } from '../../security/totp.js';
+import {
+  extractSpkiFromAttestationObject,
+  generateWebAuthnChallenge,
+  normalizeProvidedSpki,
+  verifyClientDataJson,
+  verifyPasskeyAssertion,
+} from '../../security/webauthn.js';
 
 export class AuthService {
   private readonly env: ApiEnv;
@@ -51,6 +60,30 @@ export class AuthService {
     };
   }
 
+  private getWebAuthnRpConfig() {
+    const allowedOrigins = Array.from(
+      new Set(
+        [this.env.ADMIN_SITE_URL, ...this.env.CORS_ALLOWED_ORIGINS.split(',')]
+          .map((s) => s.trim())
+          .filter(Boolean),
+      ),
+    );
+    const primaryOrigin = allowedOrigins[0] || 'http://localhost:5173';
+    const primaryRpId = new URL(primaryOrigin).hostname;
+    const expectedRpIds = Array.from(
+      new Set(
+        allowedOrigins.flatMap((origin) => {
+          try {
+            return [new URL(origin).hostname];
+          } catch {
+            return [];
+          }
+        }),
+      ),
+    );
+    return { allowedOrigins, primaryRpId, expectedRpIds };
+  }
+
   async startLoginChallenge(input: {
     email: string;
     password: string;
@@ -62,6 +95,7 @@ export class AuthService {
     resendAvailableAt: string;
     otpDeliveryStatus: 'sent' | 'queued' | 'disabled';
     totpRequired?: boolean;
+    passkeyRequired?: boolean;
   }> {
     if (!this.identityProvider.isConfigured()) {
       throw new ServiceUnavailableError(
@@ -166,7 +200,10 @@ export class AuthService {
       },
     });
 
-    const totpFactor = await this.store.getAdminTotpFactor(allowlist.id);
+    const [totpFactor, passkeys] = await Promise.all([
+      this.store.getAdminTotpFactor(allowlist.id),
+      this.store.listAdminPasskeys(allowlist.id),
+    ]);
 
     return {
       challengeId,
@@ -175,6 +212,7 @@ export class AuthService {
       resendAvailableAt: resendAvailableAt.toISOString(),
       otpDeliveryStatus: sendResult.status === 'sent' ? 'sent' : 'disabled',
       totpRequired: Boolean(totpFactor?.verifiedAt),
+      passkeyRequired: passkeys.length > 0,
     };
   }
 
@@ -182,6 +220,14 @@ export class AuthService {
     challengeId: string;
     code: string;
     totpCode?: string | undefined;
+    passkeyAssertion?:
+      | {
+          id: string;
+          clientDataJSON: string;
+          authenticatorData: string;
+          signature: string;
+        }
+      | undefined;
     userAgent: string | undefined;
     ip: string | undefined;
     requestId: string | null;
@@ -195,31 +241,92 @@ export class AuthService {
       throw new UnauthorizedError('INVALID_OTP', 'Invalid or expired verification code');
     }
 
-    const totpFactor = await this.store.getAdminTotpFactor(challenge.adminId);
-    if (totpFactor?.verifiedAt) {
-      if (!input.totpCode) {
+    const [totpFactor, passkeys] = await Promise.all([
+      this.store.getAdminTotpFactor(challenge.adminId),
+      this.store.listAdminPasskeys(challenge.adminId),
+    ]);
+    const totpEnabled = Boolean(totpFactor?.verifiedAt);
+    const passkeyEnabled = passkeys.length > 0;
+
+    if (totpEnabled || passkeyEnabled) {
+      if (input.totpCode && totpEnabled && totpFactor) {
+        const encPayload = JSON.parse(totpFactor.secretEnc) as {
+          ciphertextB64: string;
+          nonceB64: string;
+          authTagB64: string;
+        };
+        const secretBase32 = decryptSecretAesGcm(this.env.OAUTH_TOKEN_ENCRYPTION_KEY, encPayload);
+        if (!verifyTotpCode(secretBase32, input.totpCode)) {
+          await this.store.appendAuditLog({
+            actorAdminId: challenge.adminId,
+            sessionId: null,
+            action: 'auth.totp.failed',
+            targetType: 'admin_totp_factors',
+            targetId: challenge.adminId,
+            result: 'denied',
+            requestId: input.requestId,
+          });
+          throw new UnauthorizedError('INVALID_TOTP', 'Invalid authenticator app code');
+        }
+      } else if (input.passkeyAssertion && passkeyEnabled) {
+        const passkey = passkeys.find((p) => p.credentialId === input.passkeyAssertion?.id);
+        if (!passkey) {
+          throw new UnauthorizedError('INVALID_PASSKEY', 'Registered passkey not recognized');
+        }
+        const webAuthnChallenge = await this.store.consumeLatestWebAuthnChallenge({
+          adminId: challenge.adminId,
+          purpose: 'login',
+          loginChallengeId: challenge.id,
+        });
+        if (!webAuthnChallenge) {
+          throw new UnauthorizedError('PASSKEY_CHALLENGE_EXPIRED', 'Passkey challenge expired');
+        }
+        const { allowedOrigins, expectedRpIds } = this.getWebAuthnRpConfig();
+        let nextCounter = passkey.counter;
+        try {
+          const verified = verifyPasskeyAssertion({
+            clientDataJsonB64u: input.passkeyAssertion.clientDataJSON,
+            authenticatorDataB64u: input.passkeyAssertion.authenticatorData,
+            signatureB64u: input.passkeyAssertion.signature,
+            expectedChallenge: webAuthnChallenge.challengeB64u,
+            allowedOrigins,
+            expectedRpIds,
+            publicKeySpkiB64: passkey.publicKeySpki,
+            previousCounter: passkey.counter,
+          });
+          nextCounter = verified.nextCounter;
+        } catch (err) {
+          await this.store.appendAuditLog({
+            actorAdminId: challenge.adminId,
+            sessionId: null,
+            action: 'auth.passkey.failed',
+            targetType: 'admin_passkeys',
+            targetId: passkey.id,
+            result: 'denied',
+            requestId: input.requestId,
+            metadata: { reason: err instanceof Error ? err.message : 'verification_failed' },
+          });
+          throw new UnauthorizedError(
+            'INVALID_PASSKEY',
+            err instanceof Error ? err.message : 'Invalid passkey assertion',
+          );
+        }
+        await this.store.updateAdminPasskeyCounter(passkey.id, nextCounter);
+      } else if (passkeyEnabled && !totpEnabled) {
+        throw new UnauthorizedError(
+          'PASSKEY_REQUIRED',
+          'Verify your registered Passkey alongside your Email OTP.',
+        );
+      } else if (totpEnabled && !passkeyEnabled) {
         throw new UnauthorizedError(
           'TOTP_REQUIRED',
           'Enter the 6-digit authenticator app code alongside your Email OTP.',
         );
-      }
-      const encPayload = JSON.parse(totpFactor.secretEnc) as {
-        ciphertextB64: string;
-        nonceB64: string;
-        authTagB64: string;
-      };
-      const secretBase32 = decryptSecretAesGcm(this.env.OAUTH_TOKEN_ENCRYPTION_KEY, encPayload);
-      if (!verifyTotpCode(secretBase32, input.totpCode)) {
-        await this.store.appendAuditLog({
-          actorAdminId: challenge.adminId,
-          sessionId: null,
-          action: 'auth.totp.failed',
-          targetType: 'admin_totp_factors',
-          targetId: challenge.adminId,
-          result: 'denied',
-          requestId: input.requestId,
-        });
-        throw new UnauthorizedError('INVALID_TOTP', 'Invalid authenticator app code');
+      } else {
+        throw new UnauthorizedError(
+          'MFA_REQUIRED',
+          'Complete Authenticator App or Passkey verification alongside your Email OTP.',
+        );
       }
     }
 
@@ -791,5 +898,212 @@ export class AuthService {
     });
 
     return { newEmail, revokedOtherSessions };
+  }
+
+  async listPasskeys(adminId: string) {
+    const items = await this.store.listAdminPasskeys(adminId);
+    return {
+      items: items.map((p) => ({
+        id: p.id,
+        label: p.label,
+        algorithm: p.algorithm,
+        transports: p.transports,
+        lastUsedAt: p.lastUsedAt ? p.lastUsedAt.toISOString() : null,
+        createdAt: p.createdAt.toISOString(),
+      })),
+    };
+  }
+
+  async createPasskeyRegisterOptions(input: {
+    adminId: string;
+    email: string;
+    displayName: string;
+  }) {
+    const { primaryRpId } = this.getWebAuthnRpConfig();
+    const challenge = generateWebAuthnChallenge();
+    const existing = await this.store.listAdminPasskeys(input.adminId);
+    await this.store.createWebAuthnChallenge({
+      adminId: input.adminId,
+      challengeB64u: challenge,
+      purpose: 'register',
+      expiresAt: new Date(Date.now() + 5 * 60_000),
+    });
+    return {
+      challenge,
+      rp: { name: '0xchandru Admin', id: primaryRpId },
+      user: {
+        id: Buffer.from(input.adminId, 'utf8').toString('base64url'),
+        name: input.email,
+        displayName: input.displayName,
+      },
+      pubKeyCredParams: [{ type: 'public-key' as const, alg: -7 }],
+      excludeCredentials: existing.map((p) => ({
+        id: p.credentialId,
+        type: 'public-key' as const,
+        transports: p.transports,
+      })),
+      timeout: 60000,
+      authenticatorSelection: {
+        residentKey: 'preferred' as const,
+        userVerification: 'preferred' as const,
+      },
+      attestation: 'none' as const,
+    };
+  }
+
+  async verifyPasskeyRegistration(input: {
+    adminId: string;
+    sessionId: string;
+    label: string;
+    id: string;
+    clientDataJSON: string;
+    attestationObject?: string | undefined;
+    publicKeySpki?: string | undefined;
+    transports: string[];
+    requestId: string | null;
+  }) {
+    const challenge = await this.store.consumeLatestWebAuthnChallenge({
+      adminId: input.adminId,
+      purpose: 'register',
+    });
+    if (!challenge) {
+      throw new UnauthorizedError(
+        'PASSKEY_CHALLENGE_EXPIRED',
+        'Passkey registration challenge expired',
+      );
+    }
+    const { allowedOrigins, expectedRpIds } = this.getWebAuthnRpConfig();
+    try {
+      verifyClientDataJson({
+        clientDataJsonB64u: input.clientDataJSON,
+        expectedType: 'webauthn.create',
+        expectedChallenge: challenge.challengeB64u,
+        allowedOrigins,
+      });
+    } catch (err) {
+      throw new AppError(
+        400,
+        'PASSKEY_CLIENT_DATA_INVALID',
+        err instanceof Error ? err.message : 'Invalid WebAuthn registration clientData',
+      );
+    }
+
+    let spkiB64 = '';
+    let counter = 0;
+    if (input.attestationObject) {
+      try {
+        const extracted = extractSpkiFromAttestationObject({
+          attestationObjectB64u: input.attestationObject,
+          expectedCredentialIdB64u: input.id,
+          expectedRpIds,
+        });
+        spkiB64 = extracted.spkiB64;
+        counter = extracted.signCount;
+      } catch (err) {
+        throw new AppError(
+          400,
+          'PASSKEY_ATTESTATION_INVALID',
+          err instanceof Error ? err.message : 'Invalid passkey attestation',
+        );
+      }
+    } else if (input.publicKeySpki) {
+      try {
+        spkiB64 = normalizeProvidedSpki(input.publicKeySpki);
+      } catch {
+        throw new AppError(400, 'PASSKEY_SPKI_INVALID', 'Invalid ECDSA P-256 public key');
+      }
+    } else {
+      throw new AppError(
+        400,
+        'PASSKEY_KEY_MISSING',
+        'Either attestationObject or publicKeySpki is required',
+      );
+    }
+
+    const created = await this.store.insertAdminPasskey({
+      adminId: input.adminId,
+      credentialId: input.id,
+      publicKeySpki: spkiB64,
+      counter,
+      transports: input.transports,
+      label: input.label,
+    });
+    await this.store.appendAuditLog({
+      actorAdminId: input.adminId,
+      sessionId: input.sessionId,
+      action: 'auth.passkey.registered',
+      targetType: 'admin_passkeys',
+      targetId: created.id,
+      result: 'success',
+      requestId: input.requestId,
+      metadata: { label: created.label },
+    });
+    return {
+      passkey: {
+        id: created.id,
+        label: created.label,
+        algorithm: created.algorithm,
+        transports: created.transports,
+        lastUsedAt: null,
+        createdAt: created.createdAt.toISOString(),
+      },
+    };
+  }
+
+  async deletePasskey(input: {
+    adminId: string;
+    sessionId: string;
+    passkeyId: string;
+    requestId: string | null;
+  }): Promise<void> {
+    const deleted = await this.store.deleteAdminPasskey(input.adminId, input.passkeyId);
+    if (!deleted) {
+      throw new NotFoundError('PASSKEY_NOT_FOUND', 'Passkey not found');
+    }
+    await this.store.appendAuditLog({
+      actorAdminId: input.adminId,
+      sessionId: input.sessionId,
+      action: 'auth.passkey.deleted',
+      targetType: 'admin_passkeys',
+      targetId: input.passkeyId,
+      result: 'success',
+      requestId: input.requestId,
+    });
+  }
+
+  async createPasskeyLoginOptions(loginChallengeId: string) {
+    const challenge = await this.store.getOtpChallengeById(loginChallengeId);
+    if (
+      !challenge ||
+      challenge.consumedAt ||
+      challenge.invalidatedAt ||
+      challenge.purpose !== 'login'
+    ) {
+      throw new UnauthorizedError('CHALLENGE_INVALID', 'Login challenge is not active');
+    }
+    const passkeys = await this.store.listAdminPasskeys(challenge.adminId);
+    if (passkeys.length === 0) {
+      throw new NotFoundError('PASSKEY_NOT_CONFIGURED', 'No passkey registered for this account');
+    }
+    const { primaryRpId } = this.getWebAuthnRpConfig();
+    const webauthnChallenge = generateWebAuthnChallenge();
+    await this.store.createWebAuthnChallenge({
+      adminId: challenge.adminId,
+      challengeB64u: webauthnChallenge,
+      purpose: 'login',
+      loginChallengeId: challenge.id,
+      expiresAt: new Date(Date.now() + 5 * 60_000),
+    });
+    return {
+      challenge: webauthnChallenge,
+      rpId: primaryRpId,
+      timeout: 60000,
+      userVerification: 'preferred' as const,
+      allowCredentials: passkeys.map((p) => ({
+        id: p.credentialId,
+        type: 'public-key' as const,
+        transports: p.transports,
+      })),
+    };
   }
 }

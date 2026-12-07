@@ -25,6 +25,26 @@ export const authLoginChallengeResponseSchema = z.object({
   message: z.string(),
 });
 
+export const passkeyAssertionSchema = z.object({
+  id: z.string().trim().min(4).max(512),
+  clientDataJSON: z.string().trim().min(8).max(8192),
+  authenticatorData: z.string().trim().min(8).max(4096),
+  signature: z.string().trim().min(8).max(2048),
+});
+
+export const authPasskeyLoginOptionsSchema = z.object({
+  challengeId: uuidSchema,
+});
+
+export const authPasskeyRegisterVerifySchema = z.object({
+  label: z.string().trim().min(1).max(80).default('Device Passkey'),
+  id: z.string().trim().min(4).max(512),
+  clientDataJSON: z.string().trim().min(8).max(8192),
+  attestationObject: z.string().trim().min(8).max(16384).optional(),
+  publicKeySpki: z.string().trim().min(16).max(2048).optional(),
+  transports: z.array(z.string().trim().max(32)).max(8).default([]),
+});
+
 export const authVerifyOtpRequestSchema = z.object({
   challengeId: uuidSchema,
   code: z
@@ -36,6 +56,7 @@ export const authVerifyOtpRequestSchema = z.object({
     .trim()
     .regex(/^\d{6}$/, 'Authenticator code must be 6 digits')
     .optional(),
+  passkeyAssertion: passkeyAssertionSchema.optional(),
 });
 
 export const authResendOtpRequestSchema = z.object({
@@ -132,3 +153,6 @@ export type AuthTotpDisableRequest = z.infer<typeof authTotpDisableSchema>;
 export type AuthEmailChangeChallengeRequest = z.infer<typeof authEmailChangeChallengeSchema>;
 export type AuthEmailChangeInitiateRequest = z.infer<typeof authEmailChangeInitiateSchema>;
 export type AuthEmailChangeConfirmRequest = z.infer<typeof authEmailChangeConfirmSchema>;
+export type PasskeyAssertionRequest = z.infer<typeof passkeyAssertionSchema>;
+export type AuthPasskeyLoginOptionsRequest = z.infer<typeof authPasskeyLoginOptionsSchema>;
+export type AuthPasskeyRegisterVerifyRequest = z.infer<typeof authPasskeyRegisterVerifySchema>;

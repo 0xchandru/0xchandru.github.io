@@ -325,6 +325,24 @@ export function ProjectsPage() {
     onError: (err) => pushToast({ tone: 'error', title: 'Publish failed', detail: err.message }),
   });
 
+  const restoreRevisionMutation = useMutation({
+    mutationFn: ({ projectId, revisionId }: { projectId: string; revisionId: string }) =>
+      adminApi.restoreProjectRevision(projectId, revisionId),
+    onSuccess: async (res) => {
+      await invalidate();
+      const hydrated = fromRecord(res.project);
+      setDraft(hydrated);
+      setInitialSnapshot(JSON.stringify(hydrated));
+      void revisionsQuery.refetch();
+      pushToast({
+        tone: 'success',
+        title: 'Project revision restored',
+        detail: `Updated to v${res.project.version} from snapshot.`,
+      });
+    },
+    onError: (err) => pushToast({ tone: 'error', title: 'Restore failed', detail: err.message }),
+  });
+
   const duplicateMutation = useMutation({
     mutationFn: (id: string) => adminApi.duplicateProject(id),
     onSuccess: async (res) => {
@@ -1356,15 +1374,37 @@ export function ProjectsPage() {
               <p className="font-semibold text-[var(--text-secondary)]">
                 Recent Revisions ({revisionsQuery.data.items.length})
               </p>
-              <ul className="mt-2 space-y-1.5">
-                {revisionsQuery.data.items.slice(0, 3).map((rev) => (
-                  <li key={rev.id} className="flex items-center justify-between gap-2 text-[11px]">
-                    <span className="font-mono">
-                      v{rev.version} · {rev.changeSummary || rev.editorialState}
-                    </span>
-                    <span className="font-mono text-[var(--text-muted)]">
-                      {new Date(rev.createdAt).toLocaleDateString()}
-                    </span>
+              <ul className="mt-2 space-y-2">
+                {revisionsQuery.data.items.slice(0, 5).map((rev) => (
+                  <li
+                    key={rev.id}
+                    className="flex flex-wrap items-center justify-between gap-2 text-[11px]"
+                  >
+                    <div className="min-w-0 flex-1">
+                      <span className="font-mono text-[var(--text-primary)]">
+                        v{rev.version} · {rev.changeSummary || rev.editorialState}
+                      </span>
+                      <span className="ml-2 font-mono text-[var(--text-muted)]">
+                        {new Date(rev.createdAt).toLocaleDateString('en-IN', {
+                          timeZone: 'Asia/Kolkata',
+                        })}
+                      </span>
+                    </div>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant="ghost"
+                      className="!h-7 !px-2.5 text-[11px]"
+                      disabled={restoreRevisionMutation.isPending}
+                      onClick={() =>
+                        restoreRevisionMutation.mutate({
+                          projectId: draft.editingId!,
+                          revisionId: rev.id,
+                        })
+                      }
+                    >
+                      Restore
+                    </Button>
                   </li>
                 ))}
               </ul>

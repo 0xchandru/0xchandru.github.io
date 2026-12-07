@@ -79,6 +79,7 @@ test.describe('Phase 4 Public Web Parity & Functional Checks', () => {
     { width: 768, height: 1024 },
     { width: 390, height: 844 },
     { width: 360, height: 800 },
+    { width: 300, height: 700 },
   ]) {
     test(`zero horizontal overflow at ${vp.width}x${vp.height}`, async ({ page }) => {
       await page.setViewportSize(vp);

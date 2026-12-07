@@ -1,8 +1,10 @@
 import { Router, type Request, type Response } from 'express';
 import {
   adminCertificationCreateSchema,
+  adminCertificationReorderSchema,
   adminCertificationUpdateSchema,
   adminExperienceCreateSchema,
+  adminExperienceReorderSchema,
   adminExperienceUpdateSchema,
   adminProjectCreateSchema,
   adminProjectReorderSchema,
@@ -202,6 +204,33 @@ export function createAdminRouter(deps: {
       const { id } = res.locals.validatedParams as { id: string };
       const items = await deps.store.listProjectRevisions(id);
       res.status(200).json({ data: { items } });
+    },
+  );
+
+  router.post(
+    '/projects/:id/revisions/:revisionId/restore',
+    validateParams(z.object({ id: uuidSchema, revisionId: uuidSchema })),
+    async (_req: Request, res: Response) => {
+      const ctx = res.locals.adminContext as AuthenticatedAdminContext;
+      const { id, revisionId } = res.locals.validatedParams as {
+        id: string;
+        revisionId: string;
+      };
+      const project = await deps.store.restoreProjectRevision(id, revisionId, ctx.adminId);
+      if (!project) {
+        throw new NotFoundError('REVISION_NOT_FOUND', 'Project or revision not found');
+      }
+      await deps.store.appendAuditLog({
+        actorAdminId: ctx.adminId,
+        sessionId: ctx.sessionId,
+        action: 'admin.project.revision_restored',
+        targetType: 'projects',
+        targetId: id,
+        result: 'success',
+        requestId: (res.locals.requestId as string) ?? null,
+        metadata: { revisionId },
+      });
+      res.status(200).json({ data: { project } });
     },
   );
 
@@ -523,6 +552,33 @@ export function createAdminRouter(deps: {
   );
 
   router.patch(
+    '/experiences/reorder',
+    validateBody(adminExperienceReorderSchema),
+    async (_req: Request, res: Response) => {
+      const ctx = res.locals.adminContext as AuthenticatedAdminContext;
+      const body = res.locals.validatedBody as { items: Array<{ id: string; sortOrder: number }> };
+      await deps.store.reorderAdminExperiences(body.items);
+      await deps.store.enqueueOutboxEvent({
+        eventType: 'cms.revalidated',
+        aggregateType: 'experiences',
+        aggregateId: 'all',
+        idempotencyKey: `cms.revalidated:exp:reorder:${Date.now()}`,
+        payload: { scope: 'experience' },
+      });
+      await deps.store.appendAuditLog({
+        actorAdminId: ctx.adminId,
+        sessionId: ctx.sessionId,
+        action: 'admin.experiences.reordered',
+        targetType: 'experiences',
+        result: 'success',
+        requestId: (res.locals.requestId as string) ?? null,
+        metadata: { count: body.items.length },
+      });
+      res.status(200).json({ data: { reordered: true } });
+    },
+  );
+
+  router.patch(
     '/experiences/:id',
     validateParams(z.object({ id: uuidSchema })),
     validateBody(adminExperienceUpdateSchema),
@@ -614,6 +670,33 @@ export function createAdminRouter(deps: {
         requestId: (res.locals.requestId as string) ?? null,
       });
       res.status(201).json({ data: { certification } });
+    },
+  );
+
+  router.patch(
+    '/certifications/reorder',
+    validateBody(adminCertificationReorderSchema),
+    async (_req: Request, res: Response) => {
+      const ctx = res.locals.adminContext as AuthenticatedAdminContext;
+      const body = res.locals.validatedBody as { items: Array<{ id: string; sortOrder: number }> };
+      await deps.store.reorderAdminCertifications(body.items);
+      await deps.store.enqueueOutboxEvent({
+        eventType: 'cms.revalidated',
+        aggregateType: 'certifications',
+        aggregateId: 'all',
+        idempotencyKey: `cms.revalidated:cert:reorder:${Date.now()}`,
+        payload: { scope: 'certifications' },
+      });
+      await deps.store.appendAuditLog({
+        actorAdminId: ctx.adminId,
+        sessionId: ctx.sessionId,
+        action: 'admin.certifications.reordered',
+        targetType: 'certifications',
+        result: 'success',
+        requestId: (res.locals.requestId as string) ?? null,
+        metadata: { count: body.items.length },
+      });
+      res.status(200).json({ data: { reordered: true } });
     },
   );
 

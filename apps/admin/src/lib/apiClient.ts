@@ -163,6 +163,16 @@ export interface LoginChallengeResponse {
   otpDeliveryStatus: 'sent' | 'provider_disabled';
   message: string;
   totpRequired?: boolean;
+  passkeyRequired?: boolean;
+}
+
+export interface AdminPasskeyRecord {
+  id: string;
+  label: string;
+  algorithm: string;
+  transports: string[];
+  lastUsedAt: string | null;
+  createdAt: string;
 }
 
 export interface VerifyOtpResponse {
@@ -485,7 +495,17 @@ export const adminApi = {
       method: 'POST',
       body: JSON.stringify(payload),
     }),
-  verifyOtp: async (payload: { challengeId: string; code: string; totpCode?: string }) => {
+  verifyOtp: async (payload: {
+    challengeId: string;
+    code: string;
+    totpCode?: string;
+    passkeyAssertion?: {
+      id: string;
+      clientDataJSON: string;
+      authenticatorData: string;
+      signature: string;
+    };
+  }) => {
     const res = await apiRequest<VerifyOtpResponse>('/v1/auth/verify-otp', {
       method: 'POST',
       body: JSON.stringify(payload),
@@ -493,6 +513,48 @@ export const adminApi = {
     setCsrfToken(res.csrfToken);
     return res;
   },
+  getPasskeysStatus: () => apiRequest<{ items: AdminPasskeyRecord[] }>('/v1/auth/passkeys/status'),
+  createPasskeyRegisterOptions: () =>
+    apiRequest<{
+      challenge: string;
+      rp: { name: string; id: string };
+      user: { id: string; name: string; displayName: string };
+      pubKeyCredParams: Array<{ type: 'public-key'; alg: number }>;
+      excludeCredentials: Array<{ id: string; type: 'public-key'; transports?: string[] }>;
+      timeout: number;
+      authenticatorSelection?: AuthenticatorSelectionCriteria;
+      attestation?: AttestationConveyancePreference;
+    }>('/v1/auth/passkeys/register-options', {
+      method: 'POST',
+      body: JSON.stringify({}),
+    }),
+  verifyPasskeyRegistration: (payload: {
+    label: string;
+    id: string;
+    clientDataJSON: string;
+    attestationObject?: string;
+    publicKeySpki?: string;
+    transports: string[];
+  }) =>
+    apiRequest<{ passkey: AdminPasskeyRecord }>('/v1/auth/passkeys/register-verify', {
+      method: 'POST',
+      body: JSON.stringify(payload),
+    }),
+  deletePasskey: (id: string) =>
+    apiRequest<{ deleted: boolean }>(`/v1/auth/passkeys/${id}`, {
+      method: 'DELETE',
+    }),
+  createPasskeyLoginOptions: (challengeId: string) =>
+    apiRequest<{
+      challenge: string;
+      rpId: string;
+      timeout: number;
+      userVerification?: UserVerificationRequirement;
+      allowCredentials: Array<{ id: string; type: 'public-key'; transports?: string[] }>;
+    }>('/v1/auth/passkeys/login-options', {
+      method: 'POST',
+      body: JSON.stringify({ challengeId }),
+    }),
   resendOtp: (challengeId: string) =>
     apiRequest<LoginChallengeResponse>('/v1/auth/resend-otp', {
       method: 'POST',
@@ -549,6 +611,11 @@ export const adminApi = {
     apiRequest<{ project: AdminProjectRecord }>(`/v1/admin/projects/${id}`),
   listProjectRevisions: (id: string) =>
     apiRequest<{ items: ProjectRevisionRecord[] }>(`/v1/admin/projects/${id}/revisions`),
+  restoreProjectRevision: (projectId: string, revisionId: string) =>
+    apiRequest<{ project: AdminProjectRecord }>(
+      `/v1/admin/projects/${projectId}/revisions/${revisionId}/restore`,
+      { method: 'POST' },
+    ),
   createProject: (payload: AdminProjectCreate) =>
     apiRequest<{ project: AdminProjectRecord }>('/v1/admin/projects', {
       method: 'POST',
@@ -595,6 +662,11 @@ export const adminApi = {
       method: 'PATCH',
       body: JSON.stringify(payload),
     }),
+  reorderExperiences: (items: Array<{ id: string; sortOrder: number }>) =>
+    apiRequest<{ reordered: boolean }>('/v1/admin/experiences/reorder', {
+      method: 'PATCH',
+      body: JSON.stringify({ items }),
+    }),
   deleteExperience: (id: string) =>
     apiRequest<{ deleted: boolean }>(`/v1/admin/experiences/${id}`, { method: 'DELETE' }),
 
@@ -610,6 +682,11 @@ export const adminApi = {
     apiRequest<{ certification: CertificationRecord }>(`/v1/admin/certifications/${id}`, {
       method: 'PATCH',
       body: JSON.stringify(payload),
+    }),
+  reorderCertifications: (items: Array<{ id: string; sortOrder: number }>) =>
+    apiRequest<{ reordered: boolean }>('/v1/admin/certifications/reorder', {
+      method: 'PATCH',
+      body: JSON.stringify({ items }),
     }),
   deleteCertification: (id: string) =>
     apiRequest<{ deleted: boolean }>(`/v1/admin/certifications/${id}`, { method: 'DELETE' }),

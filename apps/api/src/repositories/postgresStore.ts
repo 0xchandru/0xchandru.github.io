@@ -21,8 +21,10 @@ import { ValidationError } from '../observability/errors.js';
 import type {
   AdminAllowlistRecord,
   AdminChallengeRecord,
+  AdminPasskeyRecord,
   AdminSessionWithAllowlist,
   AdminTotpFactorRecord,
+  AdminWebAuthnChallengeRecord,
   AuditLogInput,
   EncryptedOAuthTokenRecord,
   GmailConnectionState,
@@ -307,6 +309,224 @@ export class PostgresStore implements PortfolioStore {
       if (isUndefinedTableError(err)) return;
       throw err;
     }
+  }
+
+  async listAdminPasskeys(adminId: string): Promise<AdminPasskeyRecord[]> {
+    try {
+      const res = await this.pool.query<{
+        id: string;
+        admin_id: string;
+        credential_id: string;
+        public_key_spki: string;
+        algorithm: string;
+        counter: string | number;
+        transports: string[];
+        label: string;
+        last_used_at: Date | null;
+        created_at: Date;
+      }>(
+        `SELECT id, admin_id, credential_id, public_key_spki, algorithm,
+                counter, transports, label, last_used_at, created_at
+           FROM public.admin_passkeys
+          WHERE admin_id = $1
+          ORDER BY created_at DESC`,
+        [adminId],
+      );
+      return res.rows.map((r) => ({
+        id: r.id,
+        adminId: r.admin_id,
+        credentialId: r.credential_id,
+        publicKeySpki: r.public_key_spki,
+        algorithm: r.algorithm,
+        counter: Number(r.counter),
+        transports: r.transports ?? [],
+        label: r.label,
+        lastUsedAt: r.last_used_at ? new Date(r.last_used_at) : null,
+        createdAt: new Date(r.created_at),
+      }));
+    } catch (err) {
+      if (isUndefinedTableError(err)) return [];
+      throw err;
+    }
+  }
+
+  async getAdminPasskeyByCredentialId(
+    adminId: string,
+    credentialId: string,
+  ): Promise<AdminPasskeyRecord | null> {
+    try {
+      const res = await this.pool.query<{
+        id: string;
+        admin_id: string;
+        credential_id: string;
+        public_key_spki: string;
+        algorithm: string;
+        counter: string | number;
+        transports: string[];
+        label: string;
+        last_used_at: Date | null;
+        created_at: Date;
+      }>(
+        `SELECT id, admin_id, credential_id, public_key_spki, algorithm,
+                counter, transports, label, last_used_at, created_at
+           FROM public.admin_passkeys
+          WHERE admin_id = $1 AND credential_id = $2
+          LIMIT 1`,
+        [adminId, credentialId],
+      );
+      const r = res.rows[0];
+      if (!r) return null;
+      return {
+        id: r.id,
+        adminId: r.admin_id,
+        credentialId: r.credential_id,
+        publicKeySpki: r.public_key_spki,
+        algorithm: r.algorithm,
+        counter: Number(r.counter),
+        transports: r.transports ?? [],
+        label: r.label,
+        lastUsedAt: r.last_used_at ? new Date(r.last_used_at) : null,
+        createdAt: new Date(r.created_at),
+      };
+    } catch (err) {
+      if (isUndefinedTableError(err)) return null;
+      throw err;
+    }
+  }
+
+  async insertAdminPasskey(input: {
+    adminId: string;
+    credentialId: string;
+    publicKeySpki: string;
+    counter: number;
+    transports: string[];
+    label: string;
+  }): Promise<AdminPasskeyRecord> {
+    const res = await this.pool.query<{
+      id: string;
+      admin_id: string;
+      credential_id: string;
+      public_key_spki: string;
+      algorithm: string;
+      counter: string | number;
+      transports: string[];
+      label: string;
+      last_used_at: Date | null;
+      created_at: Date;
+    }>(
+      `INSERT INTO public.admin_passkeys (
+         admin_id, credential_id, public_key_spki, algorithm, counter, transports, label
+       )
+       VALUES ($1, $2, $3, 'ES256', $4, $5, $6)
+       RETURNING id, admin_id, credential_id, public_key_spki, algorithm,
+                 counter, transports, label, last_used_at, created_at`,
+      [
+        input.adminId,
+        input.credentialId,
+        input.publicKeySpki,
+        input.counter,
+        input.transports,
+        input.label,
+      ],
+    );
+    const r = res.rows[0]!;
+    return {
+      id: r.id,
+      adminId: r.admin_id,
+      credentialId: r.credential_id,
+      publicKeySpki: r.public_key_spki,
+      algorithm: r.algorithm,
+      counter: Number(r.counter),
+      transports: r.transports ?? [],
+      label: r.label,
+      lastUsedAt: r.last_used_at ? new Date(r.last_used_at) : null,
+      createdAt: new Date(r.created_at),
+    };
+  }
+
+  async updateAdminPasskeyCounter(id: string, counter: number): Promise<void> {
+    await this.pool.query(
+      `UPDATE public.admin_passkeys
+          SET counter = $2,
+              last_used_at = now()
+        WHERE id = $1`,
+      [id, counter],
+    );
+  }
+
+  async deleteAdminPasskey(adminId: string, passkeyId: string): Promise<boolean> {
+    const res = await this.pool.query(
+      `DELETE FROM public.admin_passkeys WHERE id = $1 AND admin_id = $2`,
+      [passkeyId, adminId],
+    );
+    return (res.rowCount ?? 0) > 0;
+  }
+
+  async createWebAuthnChallenge(input: {
+    adminId: string;
+    challengeB64u: string;
+    purpose: 'register' | 'login';
+    loginChallengeId?: string | null;
+    expiresAt: Date;
+  }): Promise<string> {
+    const res = await this.pool.query<{ id: string }>(
+      `INSERT INTO public.admin_webauthn_challenges (
+         admin_id, challenge_b64u, purpose, login_challenge_id, expires_at
+       )
+       VALUES ($1, $2, $3, $4, $5)
+       RETURNING id`,
+      [
+        input.adminId,
+        input.challengeB64u,
+        input.purpose,
+        input.loginChallengeId ?? null,
+        input.expiresAt,
+      ],
+    );
+    return res.rows[0]!.id;
+  }
+
+  async consumeLatestWebAuthnChallenge(input: {
+    adminId: string;
+    purpose: 'register' | 'login';
+    loginChallengeId?: string | null;
+  }): Promise<AdminWebAuthnChallengeRecord | null> {
+    const res = await this.pool.query<{
+      id: string;
+      admin_id: string;
+      challenge_b64u: string;
+      purpose: 'register' | 'login';
+      login_challenge_id: string | null;
+      expires_at: Date;
+      consumed_at: Date | null;
+    }>(
+      `UPDATE public.admin_webauthn_challenges
+          SET consumed_at = now()
+        WHERE id = (
+          SELECT id
+            FROM public.admin_webauthn_challenges
+           WHERE admin_id = $1
+             AND purpose = $2
+             AND ($3::uuid IS NULL OR login_challenge_id = $3::uuid)
+             AND consumed_at IS NULL
+             AND expires_at > now()
+           ORDER BY created_at DESC
+           LIMIT 1
+        )
+        RETURNING id, admin_id, challenge_b64u, purpose, login_challenge_id, expires_at, consumed_at`,
+      [input.adminId, input.purpose, input.loginChallengeId ?? null],
+    );
+    const r = res.rows[0];
+    if (!r) return null;
+    return {
+      id: r.id,
+      adminId: r.admin_id,
+      challengeB64u: r.challenge_b64u,
+      purpose: r.purpose,
+      loginChallengeId: r.login_challenge_id,
+      expiresAt: new Date(r.expires_at),
+      consumedAt: r.consumed_at ? new Date(r.consumed_at) : null,
+    };
   }
 
   async updateAdminVerifiedEmail(adminId: string, newEmail: string): Promise<void> {
@@ -1273,6 +1493,157 @@ export class PostgresStore implements PortfolioStore {
     };
   }
 
+  async restoreProjectRevision(
+    projectId: string,
+    revisionId: string,
+    actorAdminId: string,
+  ): Promise<Record<string, unknown> | null> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      const revRes = await client.query<{
+        version: number;
+        snapshot_json: Record<string, unknown>;
+      }>(
+        `SELECT version, snapshot_json
+           FROM public.content_revisions
+          WHERE id = $1 AND entity_type = 'project' AND entity_id = $2
+          LIMIT 1`,
+        [revisionId, projectId],
+      );
+      const rev = revRes.rows[0];
+      if (!rev) {
+        await client.query('ROLLBACK');
+        return null;
+      }
+
+      const curRes = await client.query<{ slug: string }>(
+        `SELECT slug FROM public.projects WHERE id = $1 FOR UPDATE`,
+        [projectId],
+      );
+      const cur = curRes.rows[0];
+      if (!cur) {
+        await client.query('ROLLBACK');
+        return null;
+      }
+
+      const snap = rev.snapshot_json;
+      let nextSlug =
+        typeof snap.slug === 'string' && snap.slug.trim() ? snap.slug.trim() : cur.slug;
+      if (nextSlug !== cur.slug) {
+        const collision = await client.query(
+          `SELECT id FROM public.projects WHERE slug = $1 AND id <> $2 LIMIT 1`,
+          [nextSlug, projectId],
+        );
+        if ((collision.rowCount ?? 0) > 0) {
+          nextSlug = cur.slug;
+        }
+      }
+
+      const highlights = Array.isArray(snap.highlights) ? snap.highlights : [];
+      const techStack = Array.isArray(snap.tech_stack) ? snap.tech_stack : [];
+      const integrations = Array.isArray(snap.integrations) ? snap.integrations : [];
+
+      const updRes = await client.query<{
+        id: string;
+        version: number;
+        editorial_state: string;
+      }>(
+        `UPDATE public.projects
+            SET slug = $2,
+                title = COALESCE($3, title),
+                subtitle = COALESCE($4, subtitle),
+                category = COALESCE($5, category),
+                status = COALESCE($6, status),
+                editorial_state = COALESCE($7, editorial_state),
+                summary = COALESCE($8, summary),
+                problem_md = COALESCE($9, problem_md),
+                solution_md = COALESCE($10, solution_md),
+                architecture_md = COALESCE($11, architecture_md),
+                implementation_md = COALESCE($12, implementation_md),
+                security_md = COALESCE($13, security_md),
+                case_study_md = COALESCE($14, case_study_md),
+                highlights = $15::jsonb,
+                tech_stack = $16::text[],
+                integrations = $17::text[],
+                github_url = $18,
+                live_url = $19,
+                cta_primary_label = COALESCE($20, cta_primary_label),
+                cta_secondary_label = COALESCE($21, cta_secondary_label),
+                seo_title = $22,
+                seo_description = $23,
+                featured = COALESCE($24, featured),
+                sort_order = COALESCE($25, sort_order),
+                version = version + 1
+          WHERE id = $1
+          RETURNING id, version, editorial_state`,
+        [
+          projectId,
+          nextSlug,
+          typeof snap.title === 'string' ? snap.title : null,
+          typeof snap.subtitle === 'string' ? snap.subtitle : null,
+          typeof snap.category === 'string' ? snap.category : null,
+          typeof snap.status === 'string' ? snap.status : null,
+          typeof snap.editorial_state === 'string' ? snap.editorial_state : null,
+          typeof snap.summary === 'string' ? snap.summary : null,
+          typeof snap.problem_md === 'string' ? snap.problem_md : null,
+          typeof snap.solution_md === 'string' ? snap.solution_md : null,
+          typeof snap.architecture_md === 'string' ? snap.architecture_md : null,
+          typeof snap.implementation_md === 'string' ? snap.implementation_md : null,
+          typeof snap.security_md === 'string' ? snap.security_md : null,
+          typeof snap.case_study_md === 'string' ? snap.case_study_md : null,
+          JSON.stringify(highlights),
+          techStack.map(String),
+          integrations.map(String),
+          typeof snap.github_url === 'string' ? snap.github_url : null,
+          typeof snap.live_url === 'string' ? snap.live_url : null,
+          typeof snap.cta_primary_label === 'string' ? snap.cta_primary_label : null,
+          typeof snap.cta_secondary_label === 'string' ? snap.cta_secondary_label : null,
+          typeof snap.seo_title === 'string' ? snap.seo_title : null,
+          typeof snap.seo_description === 'string' ? snap.seo_description : null,
+          typeof snap.featured === 'boolean' ? snap.featured : null,
+          typeof snap.sort_order === 'number' ? snap.sort_order : null,
+        ],
+      );
+
+      const updated = updRes.rows[0]!;
+      await client.query(
+        `INSERT INTO public.content_revisions (
+           entity_type, entity_id, version, editorial_state, snapshot_json, actor_admin_id, change_summary
+         )
+         SELECT 'project', p.id, p.version, p.editorial_state, to_jsonb(p), $2, $3
+           FROM public.projects p
+          WHERE p.id = $1`,
+        [projectId, actorAdminId, `Restored from v${rev.version}`],
+      );
+
+      if (updated.editorial_state === 'published') {
+        await client.query(
+          `INSERT INTO public.outbox_events (
+             event_type, aggregate_type, aggregate_id, idempotency_key, payload
+           )
+           VALUES (
+             'project.published',
+             'project',
+             $1,
+             'project.restored:' || $1 || ':v' || $2::text,
+             jsonb_build_object('projectId', $1::uuid, 'slug', $3::text, 'version', $2::int)
+           )
+           ON CONFLICT (idempotency_key) DO NOTHING`,
+          [projectId, updated.version, nextSlug],
+        );
+      }
+
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+    return this.getAdminProjectById(projectId);
+  }
+
   async listAdminSocialLinks(): Promise<Array<Record<string, unknown>>> {
     if (await this.hasColumn('social_links', 'icon_url')) {
       try {
@@ -1568,6 +1939,25 @@ export class PostgresStore implements PortfolioStore {
     return res.rows[0] ?? null;
   }
 
+  async reorderAdminExperiences(items: Array<{ id: string; sortOrder: number }>): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      for (const item of items) {
+        await client.query(`UPDATE public.experiences SET sort_order = $2 WHERE id = $1`, [
+          item.id,
+          item.sortOrder,
+        ]);
+      }
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
+  }
+
   async deleteAdminExperience(id: string): Promise<boolean> {
     const res = await this.pool.query(`DELETE FROM public.experiences WHERE id = $1`, [id]);
     return (res.rowCount ?? 0) > 0;
@@ -1764,6 +2154,25 @@ export class PostgresStore implements PortfolioStore {
     if (!updatedId) return null;
     const rows = await this.listAdminCertifications();
     return rows.find((r) => r.id === id) ?? null;
+  }
+
+  async reorderAdminCertifications(items: Array<{ id: string; sortOrder: number }>): Promise<void> {
+    const client = await this.pool.connect();
+    try {
+      await client.query('BEGIN');
+      for (const item of items) {
+        await client.query(`UPDATE public.certifications SET sort_order = $2 WHERE id = $1`, [
+          item.id,
+          item.sortOrder,
+        ]);
+      }
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK');
+      throw err;
+    } finally {
+      client.release();
+    }
   }
 
   async deleteAdminCertification(id: string): Promise<boolean> {

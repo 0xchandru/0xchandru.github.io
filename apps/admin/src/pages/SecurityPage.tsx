@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { adminApi, type LoginChallengeResponse } from '../lib/apiClient.js';
 import { useAuth } from '../lib/authContext.js';
+import { isWebAuthnSupported, startBrowserPasskeyRegistration } from '../lib/webauthn.js';
 import { Badge, Button, Card, FormSheet, StatePanel } from '../components/ui/Primitives.js';
 import { SkeletonBlock } from '../components/ui/Skeletons.js';
 import { KeyIcon, ShieldIcon } from '../components/ui/Icons.js';
@@ -45,6 +46,7 @@ export function SecurityPage() {
   const [oldEmailOtp, setOldEmailOtp] = useState('');
   const [newEmailChallenge, setNewEmailChallenge] = useState<LoginChallengeResponse | null>(null);
   const [newEmailOtp, setNewEmailOtp] = useState('');
+  const [passkeyLabel, setPasskeyLabel] = useState('');
 
   const sessionsQuery = useQuery({
     queryKey: ['admin', 'sessions'],
@@ -54,6 +56,11 @@ export function SecurityPage() {
   const totpQuery = useQuery({
     queryKey: ['admin', 'totp-status'],
     queryFn: () => adminApi.getTotpStatus(),
+  });
+
+  const passkeysQuery = useQuery({
+    queryKey: ['admin', 'passkeys'],
+    queryFn: () => adminApi.getPasskeysStatus(),
   });
 
   const invalidate = () => qc.invalidateQueries({ queryKey: ['admin', 'sessions'] });
@@ -188,6 +195,42 @@ export function SecurityPage() {
     },
     onError: (err) =>
       pushToast({ tone: 'error', title: 'Unable to disable TOTP', detail: err.message }),
+  });
+
+  const registerPasskeyMutation = useMutation({
+    mutationFn: async () => {
+      const options = await adminApi.createPasskeyRegisterOptions();
+      const payload = await startBrowserPasskeyRegistration(options);
+      return adminApi.verifyPasskeyRegistration({
+        label: passkeyLabel.trim() || 'Device Passkey',
+        id: payload.id,
+        clientDataJSON: payload.clientDataJSON,
+        ...(payload.attestationObject ? { attestationObject: payload.attestationObject } : {}),
+        ...(payload.publicKeySpki ? { publicKeySpki: payload.publicKeySpki } : {}),
+        transports: payload.transports,
+      });
+    },
+    onSuccess: async (res) => {
+      setPasskeyLabel('');
+      await qc.invalidateQueries({ queryKey: ['admin', 'passkeys'] });
+      pushToast({
+        tone: 'success',
+        title: 'Passkey registered',
+        detail: `${res.passkey.label} saved for optional MFA alongside Email OTP.`,
+      });
+    },
+    onError: (err) =>
+      pushToast({ tone: 'error', title: 'Passkey registration failed', detail: err.message }),
+  });
+
+  const deletePasskeyMutation = useMutation({
+    mutationFn: (id: string) => adminApi.deletePasskey(id),
+    onSuccess: async () => {
+      await qc.invalidateQueries({ queryKey: ['admin', 'passkeys'] });
+      pushToast({ tone: 'info', title: 'Passkey removed' });
+    },
+    onError: (err) =>
+      pushToast({ tone: 'error', title: 'Unable to remove passkey', detail: err.message }),
   });
 
   const emailOldChallengeMutation = useMutation({
@@ -332,6 +375,70 @@ export function SecurityPage() {
               ? `Active since ${totpQuery.data.verifiedAt ? new Date(totpQuery.data.verifiedAt).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }) : 'verified'}. Mandatory Email OTP stays always ON.`
               : 'Add any TOTP authenticator app (1Password, Bitwarden, Google Authenticator, Aegis) for an extra layer during login.'}
           </p>
+        </Card>
+
+        <Card
+          title="Passkeys (Optional WebAuthn MFA)"
+          description="Biometric or security-key login factor alongside mandatory Email OTP (requires fresh re-authentication to add or remove)."
+          actions={
+            <Button
+              size="sm"
+              variant="primary"
+              disabled={registerPasskeyMutation.isPending || !isWebAuthnSupported()}
+              onClick={() => registerPasskeyMutation.mutate()}
+            >
+              {registerPasskeyMutation.isPending ? 'Waiting for device...' : 'Register Passkey'}
+            </Button>
+          }
+        >
+          <div className="space-y-3">
+            <input
+              type="text"
+              maxLength={80}
+              value={passkeyLabel}
+              onChange={(e) => setPasskeyLabel(e.target.value)}
+              placeholder="Passkey label (e.g. Windows Hello, Touch ID)"
+              className="admin-input text-xs"
+            />
+            {passkeysQuery.data?.items.length ? (
+              <ul className="space-y-2">
+                {passkeysQuery.data.items.map((pk) => (
+                  <li
+                    key={pk.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] px-3 py-2 text-xs"
+                  >
+                    <div className="min-w-0">
+                      <p className="font-semibold text-[var(--text-primary)]">{pk.label}</p>
+                      <p className="font-mono text-[10px] text-[var(--text-muted)]">
+                        {pk.algorithm} · Added{' '}
+                        {new Date(pk.createdAt).toLocaleDateString('en-IN', {
+                          timeZone: 'Asia/Kolkata',
+                        })}
+                        {pk.lastUsedAt
+                          ? ` · Used ${new Date(pk.lastUsedAt).toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' })}`
+                          : ''}
+                      </p>
+                    </div>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      className="text-rose-500 hover:bg-rose-500/10 hover:text-rose-500"
+                      disabled={deletePasskeyMutation.isPending}
+                      onClick={() => deletePasskeyMutation.mutate(pk.id)}
+                    >
+                      Remove
+                    </Button>
+                  </li>
+                ))}
+              </ul>
+            ) : (
+              <p className="text-xs text-[var(--text-secondary)]">
+                {isWebAuthnSupported()
+                  ? 'No passkeys registered yet. Mandatory Email OTP remains always ON.'
+                  : 'WebAuthn Passkeys are unavailable in this browser environment.'}
+              </p>
+            )}
+          </div>
         </Card>
 
         <Card

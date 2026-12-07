@@ -12,7 +12,14 @@ import {
   ToggleSwitch,
 } from '../components/ui/Primitives.js';
 import { SkeletonBlock } from '../components/ui/Skeletons.js';
-import { BriefcaseIcon, EditIcon, PlusIcon, TrashIcon } from '../components/ui/Icons.js';
+import {
+  BriefcaseIcon,
+  ChevronDownIcon,
+  ChevronUpIcon,
+  EditIcon,
+  PlusIcon,
+  TrashIcon,
+} from '../components/ui/Icons.js';
 import { useToast } from '../components/ui/ToastProvider.js';
 
 interface ExperienceFormState {
@@ -165,6 +172,33 @@ export function ExperiencePage() {
     onError: (err) => pushToast({ tone: 'error', title: 'Delete failed', detail: err.message }),
   });
 
+  const reorderMutation = useMutation({
+    mutationFn: (items: Array<{ id: string; sortOrder: number }>) =>
+      adminApi.reorderExperiences(items),
+    onError: async (err) => {
+      await invalidate();
+      pushToast({
+        tone: 'error',
+        title: 'Failed to save order — reverted',
+        detail: err.message,
+      });
+    },
+  });
+
+  const moveExperience = (id: string, delta: -1 | 1) => {
+    const allItems = listQuery.data?.items ?? [];
+    const idx = allItems.findIndex((item) => item.id === id);
+    const targetIdx = idx + delta;
+    if (idx < 0 || targetIdx < 0 || targetIdx >= allItems.length) return;
+    const next = [...allItems];
+    const [moved] = next.splice(idx, 1);
+    next.splice(targetIdx, 0, moved!);
+    const normalized = next.map((item, i) => ({ ...item, sortOrder: i + 1 }));
+    qc.setQueryData<{ items: ExperienceRecord[] }>(['admin', 'experiences'], { items: normalized });
+    pushToast({ tone: 'success', title: 'Experience display order updated' });
+    reorderMutation.mutate(normalized.map((item) => ({ id: item.id, sortOrder: item.sortOrder })));
+  };
+
   const filteredItems = useMemo(() => {
     const q = search.trim().toLowerCase();
     return (listQuery.data?.items ?? []).filter((exp) => {
@@ -284,8 +318,9 @@ export function ExperiencePage() {
         />
       ) : (
         <div className="admin-stage space-y-3">
-          {filteredItems.map((exp) => {
+          {filteredItems.map((exp, expIdx) => {
             const isPub = exp.visible && exp.editorialState === 'published';
+            const canReorder = !hasActiveFilters && !search.trim();
             return (
               <article
                 key={exp.id}
@@ -308,6 +343,32 @@ export function ExperiencePage() {
                   </div>
 
                   <div className="flex flex-wrap items-center gap-1.5">
+                    {canReorder ? (
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => moveExperience(exp.id, -1)}
+                          disabled={expIdx === 0 || reorderMutation.isPending}
+                          aria-label={`Move ${exp.role} up`}
+                          title="Move up"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-35"
+                        >
+                          <ChevronUpIcon className="h-3.5 w-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => moveExperience(exp.id, 1)}
+                          disabled={
+                            expIdx === filteredItems.length - 1 || reorderMutation.isPending
+                          }
+                          aria-label={`Move ${exp.role} down`}
+                          title="Move down"
+                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-35"
+                        >
+                          <ChevronDownIcon className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    ) : null}
                     <Badge dot tone={isPub ? 'success' : 'warning'}>
                       {isPub ? 'Published' : 'Draft / Hidden'}
                     </Badge>

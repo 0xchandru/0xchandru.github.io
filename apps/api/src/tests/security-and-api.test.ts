@@ -1,4 +1,5 @@
 import { spawnSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import request from 'supertest';
@@ -143,6 +144,7 @@ describe('API Phase 3 Security, Auth/OTP, CMS, Outbox & Webhook Integration', ()
       SUPABASE_AUTH_ADMIN_EMAIL: ADMIN_EMAIL,
       APP_SESSION_HMAC_KEY: 'test-session-hmac-key-at-least-32-characters-long',
       OTP_HMAC_KEY: 'test-otp-hmac-key-at-least-32-characters-long',
+      OTP_RESEND_BUDGET_15M: '10',
       RESEND_WEBHOOK_SECRET: TEST_WEBHOOK_SECRET,
     });
 
@@ -893,5 +895,201 @@ describe('API Phase 3 Security, Auth/OTP, CMS, Outbox & Webhook Integration', ()
     expect(emailConfirm.body.data.newEmail).toBe('updated-admin@example.com');
     expect(sentEmails.at(-1)!.to).toBe(ADMIN_EMAIL);
     expect(currentAdminEmail).toBe('updated-admin@example.com');
+
+    // 6. Project Revision Restore + Experience & Certification Reorder + Optional Passkey MFA
+    await store.pool.query(`DELETE FROM public.rate_limit_buckets`);
+    const projListRes = await request(app).get('/v1/admin/projects').set('Cookie', cookies);
+    expect(projListRes.status).toBe(200);
+    const targetProject = (projListRes.body.data.items as Array<{ id: string; slug: string }>)[0]!;
+    const publishForRev = await request(app)
+      .post(`/v1/admin/projects/${targetProject.id}/publish`)
+      .set('Cookie', cookies)
+      .set('Origin', 'http://localhost:5173')
+      .set('X-CSRF-Token', csrf);
+    expect(publishForRev.status).toBe(200);
+    const revListBefore = await request(app)
+      .get(`/v1/admin/projects/${targetProject.id}/revisions`)
+      .set('Cookie', cookies);
+    expect(revListBefore.status).toBe(200);
+    const revToRestore = (
+      revListBefore.body.data.items as Array<{ id: string; version: number }>
+    )[0]!;
+
+    const detailBeforeEdit = await request(app)
+      .get(`/v1/admin/projects/${targetProject.id}`)
+      .set('Cookie', cookies);
+    const origTitle = detailBeforeEdit.body.data.project.title as string;
+    const mutatedProj = await request(app)
+      .patch(`/v1/admin/projects/${targetProject.id}`)
+      .set('Cookie', cookies)
+      .set('Origin', 'http://localhost:5173')
+      .set('X-CSRF-Token', csrf)
+      .send({
+        version: detailBeforeEdit.body.data.project.version,
+        title: 'Temporarily Mutated Title',
+      });
+    expect(mutatedProj.status).toBe(200);
+
+    const restoreRes = await request(app)
+      .post(`/v1/admin/projects/${targetProject.id}/revisions/${revToRestore.id}/restore`)
+      .set('Cookie', cookies)
+      .set('Origin', 'http://localhost:5173')
+      .set('X-CSRF-Token', csrf);
+    expect(restoreRes.status).toBe(200);
+    expect(restoreRes.body.data.project.title).toBe(origTitle);
+
+    const exp1 = await request(app)
+      .post('/v1/admin/experiences')
+      .set('Cookie', cookies)
+      .set('Origin', 'http://localhost:5173')
+      .set('X-CSRF-Token', csrf)
+      .send({
+        role: 'SOC Analyst',
+        employer: 'ShieldOps',
+        startDate: '2024-01-01',
+        sortOrder: 1,
+      });
+    const exp2 = await request(app)
+      .post('/v1/admin/experiences')
+      .set('Cookie', cookies)
+      .set('Origin', 'http://localhost:5173')
+      .set('X-CSRF-Token', csrf)
+      .send({
+        role: 'Security Engineer',
+        employer: 'GuardCloud',
+        startDate: '2025-01-01',
+        sortOrder: 2,
+      });
+    expect(exp1.status).toBe(201);
+    expect(exp2.status).toBe(201);
+    const reorderExpRes = await request(app)
+      .patch('/v1/admin/experiences/reorder')
+      .set('Cookie', cookies)
+      .set('Origin', 'http://localhost:5173')
+      .set('X-CSRF-Token', csrf)
+      .send({
+        items: [
+          { id: exp2.body.data.experience.id, sortOrder: 1 },
+          { id: exp1.body.data.experience.id, sortOrder: 2 },
+        ],
+      });
+    expect(reorderExpRes.status).toBe(200);
+
+    const cert1 = await request(app)
+      .post('/v1/admin/certifications')
+      .set('Cookie', cookies)
+      .set('Origin', 'http://localhost:5173')
+      .set('X-CSRF-Token', csrf)
+      .send({
+        title: 'Blue Team Level 1',
+        issuer: 'Security Blue Team',
+        classification: 'certification',
+        sortOrder: 1,
+      });
+    expect(cert1.status).toBe(201);
+    const reorderCertRes = await request(app)
+      .patch('/v1/admin/certifications/reorder')
+      .set('Cookie', cookies)
+      .set('Origin', 'http://localhost:5173')
+      .set('X-CSRF-Token', csrf)
+      .send({
+        items: [{ id: cert1.body.data.certification.id, sortOrder: 5 }],
+      });
+    expect(reorderCertRes.status).toBe(200);
+
+    // Register P-256 Passkey (fresh re-auth already active on session from login!)
+    const { publicKey, privateKey } = crypto.generateKeyPairSync('ec', {
+      namedCurve: 'prime256v1',
+    });
+    const spkiB64 = (publicKey.export({ format: 'der', type: 'spki' }) as Buffer).toString(
+      'base64',
+    );
+    const regOpts = await request(app)
+      .post('/v1/auth/passkeys/register-options')
+      .set('Cookie', cookies)
+      .set('Origin', 'http://localhost:5173')
+      .set('X-CSRF-Token', csrf)
+      .send({});
+    expect(regOpts.status).toBe(200);
+
+    const credId = Buffer.from('test-passkey-cred-1').toString('base64url');
+    const regClientData = Buffer.from(
+      JSON.stringify({
+        type: 'webauthn.create',
+        challenge: regOpts.body.data.challenge,
+        origin: 'http://localhost:5173',
+      }),
+    ).toString('base64url');
+    const regVerify = await request(app)
+      .post('/v1/auth/passkeys/register-verify')
+      .set('Cookie', cookies)
+      .set('Origin', 'http://localhost:5173')
+      .set('X-CSRF-Token', csrf)
+      .send({
+        label: 'YubiKey Test',
+        id: credId,
+        clientDataJSON: regClientData,
+        publicKeySpki: spkiB64,
+        transports: ['usb'],
+      });
+    expect(regVerify.status).toBe(201);
+    const passkeyId = regVerify.body.data.passkey.id as string;
+
+    // Next login reports passkeyRequired: true alongside Email OTP
+    const pkLogin = await request(app).post('/v1/auth/login').send({
+      email: currentAdminEmail,
+      password: currentAdminPassword,
+    });
+    expect(pkLogin.status).toBe(200);
+    expect(pkLogin.body.data.passkeyRequired).toBe(true);
+    const pkOtp = extractOtpCode(sentEmails.at(-1)!.text);
+
+    // Email OTP alone rejected while passkey is enrolled
+    const otpWithoutPk = await request(app).post('/v1/auth/verify-otp').send({
+      challengeId: pkLogin.body.data.challengeId,
+      code: pkOtp,
+    });
+    expect(otpWithoutPk.status).toBe(401);
+
+    const loginOpts = await request(app)
+      .post('/v1/auth/passkeys/login-options')
+      .send({ challengeId: pkLogin.body.data.challengeId });
+    expect(loginOpts.status).toBe(200);
+
+    const assertClientDataRaw = Buffer.from(
+      JSON.stringify({
+        type: 'webauthn.get',
+        challenge: loginOpts.body.data.challenge,
+        origin: 'http://localhost:5173',
+      }),
+    );
+    const rpHash = crypto.createHash('sha256').update(loginOpts.body.data.rpId).digest();
+    const flagsCounter = Buffer.alloc(5);
+    flagsCounter.writeUInt8(0x01, 0);
+    flagsCounter.writeUInt32BE(1, 1);
+    const authDataRaw = Buffer.concat([rpHash, flagsCounter]);
+    const clientDataHash = crypto.createHash('sha256').update(assertClientDataRaw).digest();
+    const sig = crypto.sign('sha256', Buffer.concat([authDataRaw, clientDataHash]), privateKey);
+
+    const pkVerifyOk = await request(app)
+      .post('/v1/auth/verify-otp')
+      .send({
+        challengeId: pkLogin.body.data.challengeId,
+        code: pkOtp,
+        passkeyAssertion: {
+          id: credId,
+          clientDataJSON: assertClientDataRaw.toString('base64url'),
+          authenticatorData: authDataRaw.toString('base64url'),
+          signature: sig.toString('base64url'),
+        },
+      });
+    expect(pkVerifyOk.status).toBe(200);
+
+    const delPkRes = await request(app)
+      .delete(`/v1/auth/passkeys/${passkeyId}`)
+      .set('Cookie', pkVerifyOk.headers['set-cookie'] as unknown as string[])
+      .set('Origin', 'http://localhost:5173')
+      .set('X-CSRF-Token', pkVerifyOk.body.data.csrfToken as string);
+    expect(delPkRes.status).toBe(200);
   });
 });
