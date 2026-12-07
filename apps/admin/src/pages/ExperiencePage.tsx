@@ -207,7 +207,7 @@ export function ExperiencePage() {
         searchPlaceholder="Search role or organization..."
         searchAriaLabel="Search experience"
         hasActiveFilters={hasActiveFilters}
-        onOpenFilters={() => setFilterDrawerOpen(true)}
+        onOpenFilters={() => setFilterDrawerOpen((v) => !v)}
         filterAriaLabel="Filter experience records"
         primaryAction={
           <Button variant="primary" size="md" onClick={openCreateModal}>
@@ -216,6 +216,40 @@ export function ExperiencePage() {
           </Button>
         }
       />
+
+      <FilterDrawer
+        open={filterDrawerOpen}
+        onClose={() => setFilterDrawerOpen(false)}
+        title="Filter Experience"
+        onReset={() => {
+          setVisibilityFilter('all');
+          setCurrentOnly(false);
+        }}
+      >
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 sm:items-end">
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              Visibility Status
+            </label>
+            <select
+              className="admin-input"
+              value={visibilityFilter}
+              onChange={(e) => setVisibilityFilter(e.target.value as typeof visibilityFilter)}
+            >
+              <option value="all">All records</option>
+              <option value="published">Published only</option>
+              <option value="draft">Draft / hidden only</option>
+            </select>
+          </div>
+          <div className="admin-muted rounded-xl p-3">
+            <ToggleSwitch
+              checked={currentOnly}
+              onChange={setCurrentOnly}
+              label="Currently active roles only"
+            />
+          </div>
+        </div>
+      </FilterDrawer>
 
       {listQuery.isLoading ? (
         <div className="space-y-3" role="status" aria-label="Loading experience records">
@@ -311,40 +345,6 @@ export function ExperiencePage() {
           })}
         </div>
       )}
-
-      <FilterDrawer
-        open={filterDrawerOpen}
-        onClose={() => setFilterDrawerOpen(false)}
-        title="Filter Experience"
-        onReset={() => {
-          setVisibilityFilter('all');
-          setCurrentOnly(false);
-        }}
-      >
-        <div className="space-y-4">
-          <div>
-            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
-              Visibility Status
-            </label>
-            <select
-              className="admin-input"
-              value={visibilityFilter}
-              onChange={(e) => setVisibilityFilter(e.target.value as typeof visibilityFilter)}
-            >
-              <option value="all">All records</option>
-              <option value="published">Published only</option>
-              <option value="draft">Draft / hidden only</option>
-            </select>
-          </div>
-          <div className="admin-muted rounded-xl p-3">
-            <ToggleSwitch
-              checked={currentOnly}
-              onChange={setCurrentOnly}
-              label="Currently active roles only"
-            />
-          </div>
-        </div>
-      </FilterDrawer>
 
       <FormSheet
         open={formOpen}

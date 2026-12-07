@@ -22,6 +22,7 @@ import {
 import { SkeletonBlock } from '../components/ui/Skeletons.js';
 import {
   DownloadIcon,
+  EditIcon,
   FileTextIcon,
   ImageIcon,
   PlusIcon,
@@ -214,7 +215,26 @@ export function MediaLibraryPage() {
   const [downloadingId, setDownloadingId] = useState<string | null>(null);
   const [reconcileOpen, setReconcileOpen] = useState(false);
   const [reconcileReport, setReconcileReport] = useState<MediaReconcileResponse | null>(null);
+  const [editingAsset, setEditingAsset] = useState<{
+    id: string;
+    displayFilename: string;
+    altText: string;
+  } | null>(null);
   const uploadAbortRef = useRef<AbortController | null>(null);
+
+  const updateMetaMutation = useMutation({
+    mutationFn: (vars: { id: string; displayFilename: string; altText: string }) =>
+      adminApi.updateMediaMetadata(vars.id, {
+        displayFilename: vars.displayFilename.trim(),
+        altText: vars.altText.trim(),
+      }),
+    onSuccess: async () => {
+      setEditingAsset(null);
+      await invalidate();
+      pushToast({ tone: 'success', title: 'Media metadata updated' });
+    },
+    onError: (err) => pushToast({ tone: 'error', title: 'Update failed', detail: err.message }),
+  });
 
   const mediaQuery = useQuery({
     queryKey: ['admin', 'media', bucketScope, kindFilter, statusFilter, search, batchLimit],
@@ -516,7 +536,7 @@ export function MediaLibraryPage() {
         searchPlaceholder="Search filename or alt text..."
         searchAriaLabel="Search media assets"
         hasActiveFilters={hasActiveFilters}
-        onOpenFilters={() => setFilterDrawerOpen(true)}
+        onOpenFilters={() => setFilterDrawerOpen((v) => !v)}
         filterAriaLabel="Filter media assets"
         extraActions={
           <div className="flex items-center gap-2">
@@ -546,6 +566,67 @@ export function MediaLibraryPage() {
           </Button>
         }
       />
+
+      {/* Media Inline Filter Panel */}
+      <FilterDrawer
+        open={filterDrawerOpen}
+        onClose={() => setFilterDrawerOpen(false)}
+        title="Filter Media Library"
+        onReset={() => {
+          setBucketScope('all');
+          setKindFilter('');
+          setStatusFilter('ready');
+          setBatchLimit(24);
+        }}
+      >
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              R2 Bucket Scope
+            </label>
+            <select
+              className="admin-input"
+              value={bucketScope}
+              onChange={(e) => setBucketScope(e.target.value as typeof bucketScope)}
+              aria-label="Filter scope"
+            >
+              <option value="all">All buckets</option>
+              <option value="public">Public media bucket</option>
+              <option value="private">Private bucket</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              Media Type
+            </label>
+            <select
+              className="admin-input"
+              value={kindFilter}
+              onChange={(e) => setKindFilter(e.target.value)}
+              aria-label="Filter media kind"
+            >
+              <option value="">All types</option>
+              <option value="image">Images</option>
+              <option value="video">Videos</option>
+              <option value="pdf">PDFs</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              Lifecycle Status
+            </label>
+            <select
+              className="admin-input"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value)}
+              aria-label="Filter status"
+            >
+              <option value="ready">Ready</option>
+              <option value="trashed">Trash</option>
+            </select>
+          </div>
+        </div>
+      </FilterDrawer>
 
       {/* Full-Width Borderless Media Cards Grid with Lazy Progressive Loading */}
       {!data ? (
@@ -635,15 +716,31 @@ export function MediaLibraryPage() {
                     </div>
 
                     <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
-                      <Button
-                        size="sm"
-                        variant="ghost"
-                        disabled={downloadingId === asset.id || !data.storageConfigured}
-                        onClick={() => void handleDownload(asset)}
-                      >
-                        <DownloadIcon className="h-3.5 w-3.5" />
-                        <span>{downloadingId === asset.id ? 'Opening...' : 'Download'}</span>
-                      </Button>
+                      <div className="flex items-center gap-1">
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          disabled={downloadingId === asset.id || !data.storageConfigured}
+                          onClick={() => void handleDownload(asset)}
+                        >
+                          <DownloadIcon className="h-3.5 w-3.5" />
+                          <span>{downloadingId === asset.id ? 'Opening...' : 'Download'}</span>
+                        </Button>
+                        <Button
+                          size="sm"
+                          variant="ghost"
+                          aria-label={`Edit ${asset.displayFilename}`}
+                          onClick={() =>
+                            setEditingAsset({
+                              id: asset.id,
+                              displayFilename: asset.displayFilename,
+                              altText: asset.altText || '',
+                            })
+                          }
+                        >
+                          <EditIcon className="h-3.5 w-3.5" />
+                        </Button>
+                      </div>
 
                       {asset.status === 'trashed' ? (
                         <div className="flex items-center gap-1.5">
@@ -694,67 +791,6 @@ export function MediaLibraryPage() {
           ) : null}
         </>
       )}
-
-      {/* Media Filters Drawer */}
-      <FilterDrawer
-        open={filterDrawerOpen}
-        onClose={() => setFilterDrawerOpen(false)}
-        title="Filter Media Library"
-        onReset={() => {
-          setBucketScope('all');
-          setKindFilter('');
-          setStatusFilter('ready');
-          setBatchLimit(24);
-        }}
-      >
-        <div className="space-y-4">
-          <div>
-            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
-              R2 Bucket Scope
-            </label>
-            <select
-              className="admin-input"
-              value={bucketScope}
-              onChange={(e) => setBucketScope(e.target.value as typeof bucketScope)}
-              aria-label="Filter scope"
-            >
-              <option value="all">All buckets</option>
-              <option value="public">Public media bucket</option>
-              <option value="private">Private bucket</option>
-            </select>
-          </div>
-          <div>
-            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
-              Media Type
-            </label>
-            <select
-              className="admin-input"
-              value={kindFilter}
-              onChange={(e) => setKindFilter(e.target.value)}
-              aria-label="Filter media kind"
-            >
-              <option value="">All types</option>
-              <option value="image">Images</option>
-              <option value="video">Videos</option>
-              <option value="pdf">PDFs</option>
-            </select>
-          </div>
-          <div>
-            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
-              Lifecycle Status
-            </label>
-            <select
-              className="admin-input"
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              aria-label="Filter status"
-            >
-              <option value="ready">Ready</option>
-              <option value="trashed">Trash</option>
-            </select>
-          </div>
-        </div>
-      </FilterDrawer>
 
       {/* Responsive Upload Modal (Desktop) / Bottom-to-Top Drawer Sheet (Mobile) with Dirty Guard */}
       <FormSheet
@@ -1053,6 +1089,67 @@ export function MediaLibraryPage() {
       </FormSheet>
 
       <FloatingAddButton onClick={() => setUploadOpen(true)} label="Upload Media" />
+
+      {/* Edit Media Asset Metadata Sheet */}
+      <FormSheet
+        open={Boolean(editingAsset)}
+        onClose={() => setEditingAsset(null)}
+        title="Edit Media Metadata"
+        description="Update display filename or accessible alt text in PostgreSQL."
+        maxWidthClass="sm:max-w-md"
+      >
+        {editingAsset ? (
+          <form
+            className="space-y-4"
+            onSubmit={(e) => {
+              e.preventDefault();
+              updateMetaMutation.mutate(editingAsset);
+            }}
+          >
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+                Display Filename *
+              </label>
+              <input
+                required
+                className="admin-input"
+                value={editingAsset.displayFilename}
+                onChange={(e) =>
+                  setEditingAsset((prev) =>
+                    prev ? { ...prev, displayFilename: e.target.value } : prev,
+                  )
+                }
+              />
+            </div>
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+                Alt Text
+              </label>
+              <input
+                className="admin-input"
+                placeholder="Descriptive alt text..."
+                value={editingAsset.altText}
+                onChange={(e) =>
+                  setEditingAsset((prev) => (prev ? { ...prev, altText: e.target.value } : prev))
+                }
+              />
+            </div>
+            <div className="flex justify-end gap-2 border-t border-[var(--border-subtle)] pt-3">
+              <Button type="button" size="sm" variant="ghost" onClick={() => setEditingAsset(null)}>
+                Cancel
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                variant="primary"
+                disabled={updateMetaMutation.isPending}
+              >
+                {updateMetaMutation.isPending ? 'Saving...' : 'Save Metadata'}
+              </Button>
+            </div>
+          </form>
+        ) : null}
+      </FormSheet>
     </div>
   );
 }

@@ -36,7 +36,7 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       <div
         aria-live="polite"
         aria-atomic="true"
-        className="pointer-events-none fixed right-4 bottom-4 z-50 flex w-full max-w-sm flex-col gap-2"
+        className="pointer-events-none fixed inset-x-3 top-3 z-[60] flex flex-col gap-2 sm:inset-x-auto sm:top-5 sm:right-5 sm:w-full sm:max-w-sm"
       >
         {toasts.map((toast) => {
           const borderTone =
@@ -62,10 +62,14 @@ export function ToastProvider({ children }: { children: ReactNode }) {
                   className={`mt-1.5 h-2 w-2 shrink-0 rounded-full ${dotTone}`}
                   aria-hidden="true"
                 />
-                <div className="min-w-0">
-                  <p className="text-sm font-medium text-[var(--text-primary)]">{toast.title}</p>
+                <div className="min-w-0 flex-1">
+                  <p className="break-words text-sm font-medium text-[var(--text-primary)]">
+                    {toast.title}
+                  </p>
                   {toast.detail ? (
-                    <p className="mt-0.5 text-xs text-[var(--text-secondary)]">{toast.detail}</p>
+                    <p className="mt-0.5 break-words text-xs text-[var(--text-secondary)]">
+                      {toast.detail}
+                    </p>
                   ) : null}
                 </div>
               </div>

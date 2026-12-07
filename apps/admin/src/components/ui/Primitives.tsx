@@ -666,7 +666,7 @@ export function FormSheet({
 }
 
 /**
- * Slide-up mobile / centered desktop drawer dedicated to page filters (never triggers dirty dialog).
+ * Smooth inline accordion drawer anchored directly beneath the page toolbar/filter icon.
  */
 export function FilterDrawer({
   open,
@@ -682,38 +682,63 @@ export function FilterDrawer({
   children: ReactNode;
 }) {
   return (
-    <FormSheet
-      open={open}
-      onClose={onClose}
-      title={title}
-      description="Refine visible items below."
-      maxWidthClass="sm:max-w-md"
-      confirmOnDirtyClose={false}
+    <div
+      role="region"
+      aria-label={title}
+      aria-hidden={!open}
+      className={`grid transition-all duration-200 ease-out ${
+        open
+          ? 'grid-rows-[1fr] opacity-100 translate-y-0'
+          : 'pointer-events-none -mt-2 grid-rows-[0fr] opacity-0 -translate-y-1'
+      }`}
     >
-      <div className="space-y-4">
-        {children}
-        <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-4">
-          {onReset ? (
-            <Button
+      <div className="overflow-hidden">
+        <div className="admin-surface rounded-2xl p-4 sm:p-5">
+          <div className="mb-3 flex items-center justify-between gap-2 border-b border-[var(--border-subtle)] pb-2.5">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-semibold tracking-tight text-[var(--text-primary)]">
+                {title}
+              </span>
+              <span className="hidden text-[11px] text-[var(--text-muted)] sm:inline">
+                Refine visible items below
+              </span>
+            </div>
+            <button
               type="button"
-              size="sm"
-              variant="ghost"
-              onClick={() => {
-                onReset();
-                onClose();
-              }}
+              onClick={onClose}
+              aria-label={`Close ${title}`}
+              className="inline-flex h-7 w-7 items-center justify-center rounded-lg text-[var(--text-muted)] transition hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]"
             >
-              Reset Filters
-            </Button>
-          ) : (
-            <span />
-          )}
-          <Button type="button" size="sm" variant="primary" onClick={onClose}>
-            Apply & Done
-          </Button>
+              <CloseIcon className="h-3.5 w-3.5" />
+            </button>
+          </div>
+
+          <div className="space-y-4">
+            {children}
+            <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
+              {onReset ? (
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  onClick={() => {
+                    onReset();
+                    onClose();
+                  }}
+                >
+                  Reset Filters
+                </Button>
+              ) : (
+                <span />
+              )}
+              <Button type="button" size="sm" variant="primary" onClick={onClose}>
+                Apply &amp; Done
+              </Button>
+            </div>
+          </div>
         </div>
       </div>
-    </FormSheet>
+    </div>
   );
 }
 

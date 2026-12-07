@@ -22,6 +22,8 @@ import {
 } from '../components/ui/Primitives.js';
 import { SkeletonBlock } from '../components/ui/Skeletons.js';
 import {
+  ChevronDownIcon,
+  ChevronUpIcon,
   CopyIcon,
   EditIcon,
   ExternalLinkIcon,
@@ -169,6 +171,19 @@ export function ProjectsPage() {
     queryFn: () =>
       adminApi.listMedia({ bucketScope: 'public', kind: 'image', status: 'ready', limit: 60 }),
     enabled: formOpen,
+  });
+
+  const projectMediaQuery = useQuery({
+    queryKey: ['admin', 'projects', 'media', draft.editingId],
+    queryFn: () => adminApi.listProjectMedia(draft.editingId!),
+    enabled: Boolean(formOpen && draft.editingId),
+  });
+
+  const videoMediaQuery = useQuery({
+    queryKey: ['admin', 'media', 'public', 'video'],
+    queryFn: () =>
+      adminApi.listMedia({ bucketScope: 'public', kind: 'video', status: 'ready', limit: 30 }),
+    enabled: Boolean(formOpen && draft.editingId),
   });
 
   const invalidate = async () => {
@@ -497,6 +512,71 @@ export function ProjectsPage() {
     });
   }, [listQuery.data?.items, search, statusFilter, editorialFilter, featuredOnly]);
 
+  const attachExtraMediaMutation = useMutation({
+    mutationFn: (vars: {
+      projectId: string;
+      mediaAssetId: string;
+      role: 'gallery' | 'demo_video';
+      sortOrder: number;
+    }) =>
+      adminApi.attachProjectMedia(vars.projectId, {
+        mediaAssetId: vars.mediaAssetId,
+        role: vars.role,
+        caption: '',
+        altText: draft.title.trim(),
+        sortOrder: vars.sortOrder,
+      }),
+    onSuccess: async () => {
+      await Promise.all([projectMediaQuery.refetch(), invalidate()]);
+      pushToast({ tone: 'success', title: 'Project media attached' });
+    },
+    onError: (err) => pushToast({ tone: 'error', title: 'Attach failed', detail: err.message }),
+  });
+
+  const detachExtraMediaMutation = useMutation({
+    mutationFn: (vars: { projectId: string; mediaAssetId: string; role: string }) =>
+      adminApi.detachProjectMedia(vars.projectId, vars.mediaAssetId, vars.role),
+    onSuccess: async () => {
+      await Promise.all([projectMediaQuery.refetch(), invalidate()]);
+      pushToast({ tone: 'info', title: 'Media detached from project' });
+    },
+    onError: (err) => pushToast({ tone: 'error', title: 'Detach failed', detail: err.message }),
+  });
+
+  const reorderMutation = useMutation({
+    mutationFn: (items: Array<{ id: string; sortOrder: number }>) =>
+      adminApi.reorderProjects(items),
+    onMutate: async (items) => {
+      await qc.cancelQueries({ queryKey: ['admin', 'projects'] });
+      const prev = qc.getQueryData<{ items: AdminProjectRecord[] }>(['admin', 'projects']);
+      if (prev) {
+        const rankMap = new Map(items.map((item) => [item.id, item.sortOrder]));
+        const reordered = [...prev.items]
+          .map((p) => ({ ...p, sortOrder: rankMap.get(p.id) ?? p.sortOrder }))
+          .sort((a, b) => a.sortOrder - b.sortOrder);
+        qc.setQueryData(['admin', 'projects'], { items: reordered });
+      }
+      pushToast({ tone: 'success', title: 'Project display order updated' });
+      return { prev };
+    },
+    onError: (err, _vars, ctx) => {
+      if (ctx?.prev) qc.setQueryData(['admin', 'projects'], ctx.prev);
+      pushToast({ tone: 'error', title: 'Reorder failed — reverted', detail: err.message });
+    },
+    onSettled: () => void invalidate(),
+  });
+
+  const moveProject = (projectId: string, delta: -1 | 1) => {
+    const fullItems = listQuery.data?.items ?? [];
+    const idx = fullItems.findIndex((p) => p.id === projectId);
+    const nextIdx = idx + delta;
+    if (idx < 0 || nextIdx < 0 || nextIdx >= fullItems.length) return;
+    const swapped = [...fullItems];
+    const [item] = swapped.splice(idx, 1);
+    swapped.splice(nextIdx, 0, item!);
+    reorderMutation.mutate(swapped.map((p, i) => ({ id: p.id, sortOrder: i + 1 })));
+  };
+
   if (listQuery.isError) {
     return (
       <StatePanel
@@ -525,7 +605,7 @@ export function ProjectsPage() {
         searchPlaceholder="Search title, slug, or tech..."
         searchAriaLabel="Search projects"
         hasActiveFilters={hasActiveFilters}
-        onOpenFilters={() => setFilterDrawerOpen(true)}
+        onOpenFilters={() => setFilterDrawerOpen((v) => !v)}
         filterAriaLabel="Filter projects"
         primaryAction={
           <Button size="md" variant="primary" onClick={openCreateSheet}>
@@ -534,6 +614,58 @@ export function ProjectsPage() {
           </Button>
         }
       />
+
+      <FilterDrawer
+        open={filterDrawerOpen}
+        onClose={() => setFilterDrawerOpen(false)}
+        title="Filter Projects"
+        onReset={() => {
+          setStatusFilter('all');
+          setEditorialFilter('all');
+          setFeaturedOnly(false);
+        }}
+      >
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-3 sm:items-end">
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              Build Status
+            </label>
+            <select
+              className="admin-input"
+              value={statusFilter}
+              onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
+            >
+              <option value="all">All statuses</option>
+              <option value="completed">Completed</option>
+              <option value="ongoing">Ongoing</option>
+              <option value="lab">Lab / Prototype</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              Editorial Lifecycle
+            </label>
+            <select
+              className="admin-input"
+              value={editorialFilter}
+              onChange={(e) => setEditorialFilter(e.target.value as typeof editorialFilter)}
+            >
+              <option value="all">All states</option>
+              <option value="published">Published</option>
+              <option value="draft">Draft</option>
+              <option value="review">In Review</option>
+              <option value="archived">Archived</option>
+            </select>
+          </div>
+          <div className="admin-muted rounded-xl p-3">
+            <ToggleSwitch
+              checked={featuredOnly}
+              onChange={setFeaturedOnly}
+              label="Featured showcase projects only"
+            />
+          </div>
+        </div>
+      </FilterDrawer>
 
       {listQuery.isLoading ? (
         <div
@@ -568,7 +700,7 @@ export function ProjectsPage() {
         />
       ) : (
         <div className="admin-stage grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {filteredProjects.map((project) => (
+          {filteredProjects.map((project, idx) => (
             <article
               key={project.id}
               className="admin-surface flex flex-col overflow-hidden rounded-2xl transition hover:border-[var(--border-strong)]"
@@ -701,6 +833,36 @@ export function ProjectsPage() {
                     <Button
                       size="sm"
                       variant="ghost"
+                      title="Move earlier"
+                      aria-label={`Move ${project.title} earlier`}
+                      disabled={
+                        idx === 0 ||
+                        reorderMutation.isPending ||
+                        hasActiveFilters ||
+                        Boolean(search)
+                      }
+                      onClick={() => moveProject(project.id, -1)}
+                    >
+                      <ChevronUpIcon className="h-3.5 w-3.5" />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
+                      title="Move later"
+                      aria-label={`Move ${project.title} later`}
+                      disabled={
+                        idx === filteredProjects.length - 1 ||
+                        reorderMutation.isPending ||
+                        hasActiveFilters ||
+                        Boolean(search)
+                      }
+                      onClick={() => moveProject(project.id, 1)}
+                    >
+                      <ChevronDownIcon className="h-3.5 w-3.5" />
+                    </Button>
+                    <Button
+                      size="sm"
+                      variant="ghost"
                       title="Duplicate project"
                       aria-label={`Duplicate ${project.title}`}
                       disabled={duplicateMutation.isPending}
@@ -725,59 +887,6 @@ export function ProjectsPage() {
           ))}
         </div>
       )}
-
-      {/* Project Filter Drawer */}
-      <FilterDrawer
-        open={filterDrawerOpen}
-        onClose={() => setFilterDrawerOpen(false)}
-        title="Filter Projects"
-        onReset={() => {
-          setStatusFilter('all');
-          setEditorialFilter('all');
-          setFeaturedOnly(false);
-        }}
-      >
-        <div className="space-y-4">
-          <div>
-            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
-              Build Status
-            </label>
-            <select
-              className="admin-input"
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value as typeof statusFilter)}
-            >
-              <option value="all">All statuses</option>
-              <option value="completed">Completed</option>
-              <option value="ongoing">Ongoing</option>
-              <option value="lab">Lab / Prototype</option>
-            </select>
-          </div>
-          <div>
-            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
-              Editorial Lifecycle
-            </label>
-            <select
-              className="admin-input"
-              value={editorialFilter}
-              onChange={(e) => setEditorialFilter(e.target.value as typeof editorialFilter)}
-            >
-              <option value="all">All states</option>
-              <option value="published">Published</option>
-              <option value="draft">Draft</option>
-              <option value="review">In Review</option>
-              <option value="archived">Archived</option>
-            </select>
-          </div>
-          <div className="admin-muted rounded-xl p-3">
-            <ToggleSwitch
-              checked={featuredOnly}
-              onChange={setFeaturedOnly}
-              label="Featured showcase projects only"
-            />
-          </div>
-        </div>
-      </FilterDrawer>
 
       {/* Add / Edit Project FormSheet with Automatic Dirty Check Guard */}
       <FormSheet
@@ -1152,6 +1261,95 @@ export function ProjectsPage() {
               </div>
             </>
           )}
+
+          {draft.editingId ? (
+            <div className="space-y-3 rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5 text-xs">
+              <p className="font-semibold text-[var(--text-secondary)]">
+                Gallery Images &amp; Demo Video (
+                {projectMediaQuery.data?.items.filter((m) => m.role !== 'cover').length ?? 0}{' '}
+                attached)
+              </p>
+              {projectMediaQuery.data?.items.filter((m) => m.role !== 'cover').length ? (
+                <div className="flex flex-wrap gap-2">
+                  {projectMediaQuery.data.items
+                    .filter((m) => m.role !== 'cover')
+                    .map((link) => (
+                      <div
+                        key={link.id}
+                        className="admin-surface flex items-center gap-2 rounded-lg px-2.5 py-1.5"
+                      >
+                        <Badge tone={link.role === 'demo_video' ? 'info' : 'neutral'}>
+                          {link.role === 'demo_video' ? 'Video' : 'Gallery'}
+                        </Badge>
+                        <span className="max-w-[140px] truncate font-mono text-[11px]">
+                          {link.displayFilename}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            detachExtraMediaMutation.mutate({
+                              projectId: draft.editingId!,
+                              mediaAssetId: link.mediaAssetId,
+                              role: link.role,
+                            })
+                          }
+                          className="text-rose-500 hover:underline"
+                        >
+                          Remove
+                        </button>
+                      </div>
+                    ))}
+                </div>
+              ) : null}
+
+              <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
+                <select
+                  aria-label="Attach gallery image"
+                  className="admin-input text-xs"
+                  value=""
+                  onChange={(e) => {
+                    if (!e.target.value || !draft.editingId) return;
+                    attachExtraMediaMutation.mutate({
+                      projectId: draft.editingId,
+                      mediaAssetId: e.target.value,
+                      role: 'gallery',
+                      sortOrder:
+                        (projectMediaQuery.data?.items.filter((m) => m.role === 'gallery').length ??
+                          0) + 1,
+                    });
+                  }}
+                >
+                  <option value="">+ Attach Gallery Image from R2...</option>
+                  {(mediaQuery.data?.items ?? []).map((asset) => (
+                    <option key={asset.id} value={asset.id}>
+                      {asset.displayFilename}
+                    </option>
+                  ))}
+                </select>
+                <select
+                  aria-label="Attach demo video"
+                  className="admin-input text-xs"
+                  value=""
+                  onChange={(e) => {
+                    if (!e.target.value || !draft.editingId) return;
+                    attachExtraMediaMutation.mutate({
+                      projectId: draft.editingId,
+                      mediaAssetId: e.target.value,
+                      role: 'demo_video',
+                      sortOrder: 0,
+                    });
+                  }}
+                >
+                  <option value="">+ Attach Demo Video from R2...</option>
+                  {(videoMediaQuery.data?.items ?? []).map((asset) => (
+                    <option key={asset.id} value={asset.id}>
+                      {asset.displayFilename}
+                    </option>
+                  ))}
+                </select>
+              </div>
+            </div>
+          ) : null}
 
           {draft.editingId && revisionsQuery.data?.items.length ? (
             <div className="rounded-xl border border-[var(--border-subtle)] bg-[var(--bg-canvas)] p-3.5 text-xs">

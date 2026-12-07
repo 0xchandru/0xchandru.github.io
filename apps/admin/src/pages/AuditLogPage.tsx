@@ -15,15 +15,16 @@ export function AuditLogPage() {
   const [resultFilter, setResultFilter] = useState<'all' | 'success' | 'denied' | 'failure'>('all');
   const [targetFilter, setTargetFilter] = useState('');
   const [filterDrawerOpen, setFilterDrawerOpen] = useState(false);
+  const [limit, setLimit] = useState(100);
 
   const query = useQuery({
-    queryKey: ['admin', 'audit-logs', resultFilter, search, targetFilter],
+    queryKey: ['admin', 'audit-logs', resultFilter, search, targetFilter, limit],
     queryFn: () =>
       adminApi.listAuditLogs({
         result: resultFilter,
         ...(search.trim() ? { search: search.trim() } : {}),
         ...(targetFilter.trim() ? { targetType: targetFilter.trim() } : {}),
-        limit: 100,
+        limit,
       }),
     placeholderData: (prev) => prev,
   });
@@ -54,61 +55,9 @@ export function AuditLogPage() {
         searchPlaceholder="Search action, target, or ID..."
         searchAriaLabel="Search audit logs"
         hasActiveFilters={hasActiveFilters}
-        onOpenFilters={() => setFilterDrawerOpen(true)}
+        onOpenFilters={() => setFilterDrawerOpen((v) => !v)}
         filterAriaLabel="Filter audit logs"
       />
-
-      {query.isLoading ? (
-        <div
-          className="admin-surface space-y-2.5 rounded-2xl p-4"
-          role="status"
-          aria-label="Loading audit entries"
-        >
-          {Array.from({ length: 6 }).map((_, idx) => (
-            <SkeletonBlock key={idx} className="h-11 w-full rounded-xl" />
-          ))}
-        </div>
-      ) : items.length === 0 ? (
-        <StatePanel kind="empty" title="No matching audit entries" />
-      ) : (
-        <div className="admin-stage admin-surface overflow-hidden rounded-2xl">
-          <div className="admin-scroll-area max-h-[540px] overflow-x-auto">
-            <table className="w-full border-collapse text-left text-xs">
-              <thead className="sticky top-0 z-10 bg-[var(--bg-muted)]">
-                <tr className="border-b border-[var(--border-subtle)] text-[var(--text-muted)]">
-                  <th className="px-4 py-3 font-semibold">Timestamp (IST)</th>
-                  <th className="px-4 py-3 font-semibold">Action</th>
-                  <th className="px-4 py-3 font-semibold">Target</th>
-                  <th className="px-4 py-3 font-semibold">Result</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[var(--border-subtle)]">
-                {items.map((item) => (
-                  <tr key={item.id} className="transition hover:bg-[var(--bg-surface-hover)]">
-                    <td className="px-4 py-3 font-mono whitespace-nowrap text-[var(--text-muted)]">
-                      {new Date(item.createdAt).toLocaleString('en-IN', {
-                        timeZone: 'Asia/Kolkata',
-                      })}
-                    </td>
-                    <td className="px-4 py-3 font-mono font-semibold text-[var(--text-primary)]">
-                      {item.action}
-                    </td>
-                    <td className="px-4 py-3 font-mono text-[var(--text-secondary)]">
-                      {item.targetType}
-                      {item.targetId ? `:${item.targetId}` : ''}
-                    </td>
-                    <td className="px-4 py-3">
-                      <Badge dot tone={item.result === 'success' ? 'success' : 'danger'}>
-                        {item.result}
-                      </Badge>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-      )}
 
       <FilterDrawer
         open={filterDrawerOpen}
@@ -119,7 +68,7 @@ export function AuditLogPage() {
           setResultFilter('all');
         }}
       >
-        <div className="space-y-4">
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
             <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
               Target Entity Table
@@ -162,6 +111,73 @@ export function AuditLogPage() {
           </div>
         </div>
       </FilterDrawer>
+
+      {query.isLoading ? (
+        <div
+          className="admin-surface space-y-2.5 rounded-2xl p-4"
+          role="status"
+          aria-label="Loading audit entries"
+        >
+          {Array.from({ length: 6 }).map((_, idx) => (
+            <SkeletonBlock key={idx} className="h-11 w-full rounded-xl" />
+          ))}
+        </div>
+      ) : items.length === 0 ? (
+        <StatePanel kind="empty" title="No matching audit entries" />
+      ) : (
+        <>
+          <div className="admin-stage admin-surface overflow-hidden rounded-2xl">
+            <div className="overflow-x-auto">
+              <table className="w-full border-collapse text-left text-xs">
+                <thead className="bg-[var(--bg-muted)]">
+                  <tr className="border-b border-[var(--border-subtle)] text-[var(--text-muted)]">
+                    <th className="px-4 py-3 font-semibold">Timestamp (IST)</th>
+                    <th className="px-4 py-3 font-semibold">Action</th>
+                    <th className="px-4 py-3 font-semibold">Target</th>
+                    <th className="px-4 py-3 font-semibold">Result</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[var(--border-subtle)]">
+                  {items.map((item) => (
+                    <tr key={item.id} className="transition hover:bg-[var(--bg-surface-hover)]">
+                      <td className="px-4 py-3 font-mono whitespace-nowrap text-[var(--text-muted)]">
+                        {new Date(item.createdAt).toLocaleString('en-IN', {
+                          timeZone: 'Asia/Kolkata',
+                        })}
+                      </td>
+                      <td className="px-4 py-3 font-mono font-semibold text-[var(--text-primary)]">
+                        {item.action}
+                      </td>
+                      <td className="px-4 py-3 font-mono text-[var(--text-secondary)]">
+                        {item.targetType}
+                        {item.targetId ? `:${item.targetId}` : ''}
+                      </td>
+                      <td className="px-4 py-3">
+                        <Badge dot tone={item.result === 'success' ? 'success' : 'danger'}>
+                          {item.result}
+                        </Badge>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {items.length >= limit ? (
+            <div className="flex justify-center pt-1">
+              <Button
+                size="sm"
+                variant="secondary"
+                disabled={query.isFetching}
+                onClick={() => setLimit((prev) => prev + 100)}
+              >
+                {query.isFetching ? 'Loading more...' : 'Load More Entries'}
+              </Button>
+            </div>
+          ) : null}
+        </>
+      )}
     </div>
   );
 }

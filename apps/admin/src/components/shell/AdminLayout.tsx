@@ -1,7 +1,8 @@
-import { useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState, type ComponentType, type ReactNode, type SVGProps } from 'react';
 import { Link, NavLink, useLocation } from 'react-router-dom';
 import { CANONICAL_IDENTITY } from '@portfolio/shared';
+import { adminApi } from '../../lib/apiClient.js';
 import { useAuth } from '../../lib/authContext.js';
 import {
   prefetchRoute,
@@ -115,6 +116,20 @@ export function AdminLayout({ children }: { children: ReactNode }) {
     prompt: () => Promise<void>;
     userChoice: Promise<{ outcome: 'accepted' | 'dismissed' }>;
   } | null>(null);
+
+  const settingsQuery = useQuery({
+    queryKey: ['admin', 'settings'],
+    queryFn: () => adminApi.getSiteSettings(),
+    enabled: status === 'authenticated',
+    staleTime: 60_000,
+  });
+
+  useEffect(() => {
+    const prefs = settingsQuery.data?.adminPreferences;
+    if (!prefs) return;
+    document.documentElement.dataset.reducedMotion = prefs.reducedMotionOverride || 'system';
+    document.documentElement.dataset.density = prefs.compactDensity ? 'compact' : 'default';
+  }, [settingsQuery.data?.adminPreferences]);
 
   useEffect(() => {
     prefetchRouteChunk(location.pathname);

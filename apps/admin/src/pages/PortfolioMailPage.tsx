@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Badge,
   Button,
@@ -14,6 +14,25 @@ import { SkeletonBlock } from '../components/ui/Skeletons.js';
 import { DownloadIcon, EditIcon, MailIcon, RefreshIcon, SendIcon } from '../components/ui/Icons.js';
 import { useToast } from '../components/ui/ToastProvider.js';
 import { adminApi, type PortfolioMailMessageRecord } from '../lib/apiClient.js';
+import { formatEmailPreviewSnippet } from '../lib/emailFormat.js';
+
+function useIsDesktop(minWidthPx = 1024): boolean {
+  const [isDesktop, setIsDesktop] = useState(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true;
+    return window.matchMedia(`(min-width: ${minWidthPx}px)`).matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia(`(min-width: ${minWidthPx}px)`);
+    const update = () => setIsDesktop(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, [minWidthPx]);
+
+  return isDesktop;
+}
 
 function deliveryTone(status: string): 'success' | 'danger' | 'warning' | 'info' | 'neutral' {
   switch (status) {
@@ -38,6 +57,7 @@ function deliveryTone(status: string): 'success' | 'danger' | 'warning' | 'info'
 export function PortfolioMailPage() {
   const queryClient = useQueryClient();
   const { pushToast } = useToast();
+  const isDesktop = useIsDesktop();
 
   const [tab, setTab] = useState<'all' | 'inbound' | 'outbound' | 'webhooks'>('all');
   const [search, setSearch] = useState('');
@@ -48,6 +68,7 @@ export function PortfolioMailPage() {
   const [composeSubject, setComposeSubject] = useState('');
   const [composeBody, setComposeBody] = useState('');
   const [composeThreadId, setComposeThreadId] = useState<string | undefined>(undefined);
+  const [attachmentMediaIds, setAttachmentMediaIds] = useState<string[]>([]);
 
   const mailQuery = useQuery({
     queryKey: ['admin', 'mail', 'messages', tab === 'webhooks' ? 'all' : tab, search],
@@ -71,6 +92,12 @@ export function PortfolioMailPage() {
     queryFn: () => adminApi.listMailWebhooks(),
   });
 
+  const attachableMediaQuery = useQuery({
+    queryKey: ['admin', 'media', 'mail-attachable'],
+    enabled: composeOpen,
+    queryFn: () => adminApi.listMedia({ status: 'ready', limit: 30 }),
+  });
+
   const markReadMutation = useMutation({
     mutationFn: (vars: { id: string; isRead: boolean }) =>
       adminApi.markMailMessageRead(vars.id, vars.isRead),
@@ -87,6 +114,7 @@ export function PortfolioMailPage() {
         subject: composeSubject.trim(),
         message: composeBody.trim(),
         ...(composeThreadId ? { threadId: composeThreadId } : {}),
+        ...(attachmentMediaIds.length > 0 ? { attachmentMediaIds } : {}),
       }),
     onSuccess: (res) => {
       void queryClient.invalidateQueries({ queryKey: ['admin', 'mail'] });
@@ -96,6 +124,7 @@ export function PortfolioMailPage() {
         setComposeSubject('');
         setComposeBody('');
         setComposeThreadId(undefined);
+        setAttachmentMediaIds([]);
         pushToast({ tone: 'success', title: 'Portfolio Mail sent via Resend' });
       } else {
         pushToast({
@@ -483,13 +512,13 @@ export function PortfolioMailPage() {
           message="Outbound replies, visitor acknowledgements, and Resend inbound emails appear here once triggered."
         />
       ) : (
-        <div className="admin-stage grid grid-cols-1 gap-6 lg:grid-cols-12">
-          <div className="admin-surface overflow-hidden rounded-2xl lg:col-span-5">
-            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-2.5 text-xs text-[var(--text-muted)]">
+        <div className="admin-stage grid grid-cols-1 gap-4 lg:h-[calc(100vh-280px)] lg:min-h-[520px] lg:max-h-[760px] lg:grid-cols-12 lg:items-stretch">
+          <div className="admin-surface flex min-h-0 flex-col overflow-hidden rounded-2xl lg:col-span-5">
+            <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-4 py-2.5 text-xs text-[var(--text-muted)]">
               <span className="font-medium">Messages</span>
               <span className="font-mono">{items.length} shown</span>
             </div>
-            <div className="admin-scroll-area max-h-[540px] divide-y divide-[var(--border-subtle)]">
+            <div className="admin-scroll-area max-h-[460px] min-h-0 flex-1 divide-y divide-[var(--border-subtle)] overflow-y-auto lg:max-h-none">
               {items.map((msg) => {
                 const displayAddr =
                   msg.direction === 'inbound' ? msg.fromEmail : msg.toEmails.join(', ');
@@ -500,7 +529,9 @@ export function PortfolioMailPage() {
                     type="button"
                     onClick={() => {
                       setSelectedId(msg.id);
-                      setMobileDetailOpen(true);
+                      if (!isDesktop) {
+                        setMobileDetailOpen(true);
+                      }
                     }}
                     className={`w-full p-4 text-left transition ${
                       selectedId === msg.id
@@ -525,7 +556,8 @@ export function PortfolioMailPage() {
                           {msg.subject || '(No subject)'}
                         </p>
                         <p className="mt-0.5 line-clamp-1 text-xs text-[var(--text-secondary)]">
-                          {msg.previewText}
+                          {formatEmailPreviewSnippet(msg.previewText || '') ||
+                            'No preview available'}
                         </p>
                         <p className="mt-1.5 font-mono text-[10px] text-[var(--text-muted)]">
                           {new Date(msg.receivedAt || msg.sentAt || msg.createdAt).toLocaleString(
@@ -543,21 +575,22 @@ export function PortfolioMailPage() {
             </div>
           </div>
 
-          <div className="hidden lg:col-span-7 lg:block">{renderMessageDetail()}</div>
+          <div className="hidden min-h-0 flex-col overflow-y-auto lg:col-span-7 lg:flex">
+            {renderMessageDetail()}
+          </div>
         </div>
       )}
 
-      {/* Mobile reading sheet */}
-      <div className="lg:hidden">
-        <FormSheet
-          open={Boolean(selectedId && mobileDetailOpen && tab !== 'webhooks')}
-          onClose={() => setMobileDetailOpen(false)}
-          title={detail ? detail.subject || '(No subject)' : 'Message Detail'}
-          description={detail ? detail.fromEmail : undefined}
-        >
-          {renderMessageDetail()}
-        </FormSheet>
-      </div>
+      {/* Mobile reading sheet (never renders on lg desktop) */}
+      <FormSheet
+        open={Boolean(!isDesktop && selectedId && mobileDetailOpen && tab !== 'webhooks')}
+        onClose={() => setMobileDetailOpen(false)}
+        title={detail ? detail.subject || '(No subject)' : 'Message Detail'}
+        description={detail ? detail.fromEmail : undefined}
+        confirmOnDirtyClose={false}
+      >
+        {renderMessageDetail()}
+      </FormSheet>
 
       {/* Responsive Compose Modal / Bottom Sheet Drawer */}
       <FormSheet
@@ -623,6 +656,40 @@ export function PortfolioMailPage() {
               className="admin-input"
             />
           </div>
+          {attachableMediaQuery.data?.items.length ? (
+            <div>
+              <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+                Attach R2 Assets ({attachmentMediaIds.length}/5 selected)
+              </label>
+              <div className="admin-muted max-h-28 space-y-1.5 overflow-y-auto rounded-xl p-2.5 text-xs">
+                {attachableMediaQuery.data.items.map((asset) => {
+                  const checked = attachmentMediaIds.includes(asset.id);
+                  return (
+                    <label key={asset.id} className="flex cursor-pointer items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={checked}
+                        disabled={!checked && attachmentMediaIds.length >= 5}
+                        onChange={(e) => {
+                          setAttachmentMediaIds((prev) =>
+                            e.target.checked
+                              ? [...prev, asset.id].slice(0, 5)
+                              : prev.filter((id) => id !== asset.id),
+                          );
+                        }}
+                        className="h-3.5 w-3.5 rounded accent-[var(--accent)]"
+                      />
+                      <span className="truncate font-medium">{asset.displayFilename}</span>
+                      <span className="shrink-0 font-mono text-[10px] text-[var(--text-muted)]">
+                        {asset.bucketScope}
+                      </span>
+                    </label>
+                  );
+                })}
+              </div>
+            </div>
+          ) : null}
+
           <div className="flex flex-wrap justify-end gap-2 border-t border-[var(--border-subtle)] pt-4">
             <Button type="button" variant="ghost" onClick={() => setComposeOpen(false)}>
               Cancel

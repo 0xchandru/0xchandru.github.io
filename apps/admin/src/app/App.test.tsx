@@ -211,12 +211,13 @@ describe('Admin Phase 5 Auth Gate & Connected CMS', () => {
     );
     expect(screen.getByText(/R2 Disabled/i)).toBeTruthy();
 
-    // Test compact Filter Drawer
+    // Test smooth inline Filter Drawer opening directly beneath the toolbar
     fireEvent.click(screen.getByRole('button', { name: /Filter media assets/i }));
-    await waitFor(() => {
-      expect(screen.getByRole('dialog', { name: /Filter Media Library/i })).toBeTruthy();
-    });
+    const filterRegion = await screen.findByRole('region', { name: /Filter Media Library/i });
+    expect(filterRegion.getAttribute('aria-hidden')).toBe('false');
+    expect(screen.queryByRole('dialog', { name: /Filter Media Library/i })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: /Apply & Done/i }));
+    expect(filterRegion.getAttribute('aria-hidden')).toBe('true');
 
     // Open Upload dialog -> click outside unmodified closes directly
     fireEvent.click(screen.getAllByRole('button', { name: /Upload Media/i })[0]!);

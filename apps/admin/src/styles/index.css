@@ -301,3 +301,22 @@ pre,
     animation: none;
   }
 }
+
+:root[data-reduced-motion='reduce'] *,
+:root[data-reduced-motion='reduce'] *::before,
+:root[data-reduced-motion='reduce'] *::after {
+  animation-duration: 0.01ms !important;
+  animation-iteration-count: 1 !important;
+  transition-duration: 0.01ms !important;
+  scroll-behavior: auto !important;
+}
+
+:root[data-density='compact'] .admin-surface {
+  --density-pad: 0.75rem;
+}
+
+:root[data-density='compact'] table th,
+:root[data-density='compact'] table td {
+  padding-top: 0.45rem;
+  padding-bottom: 0.45rem;
+}

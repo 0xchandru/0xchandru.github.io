@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
   Badge,
   Button,
@@ -12,6 +12,24 @@ import { SkeletonBlock } from '../components/ui/Skeletons.js';
 import { DownloadIcon, InboxIcon, SendIcon } from '../components/ui/Icons.js';
 import { useToast } from '../components/ui/ToastProvider.js';
 import { adminApi, type EnquiryListItem } from '../lib/apiClient.js';
+
+function useIsDesktop(minWidthPx = 1024): boolean {
+  const [isDesktop, setIsDesktop] = useState(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return true;
+    return window.matchMedia(`(min-width: ${minWidthPx}px)`).matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia(`(min-width: ${minWidthPx}px)`);
+    const update = () => setIsDesktop(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, [minWidthPx]);
+
+  return isDesktop;
+}
 
 const STATUS_TABS: Array<{ key: string; label: string }> = [
   { key: 'all', label: 'All' },
@@ -40,6 +58,7 @@ function statusTone(status: string): 'info' | 'neutral' | 'success' | 'warning' 
 export function EnquiriesPage() {
   const queryClient = useQueryClient();
   const { pushToast } = useToast();
+  const isDesktop = useIsDesktop();
 
   const [statusFilter, setStatusFilter] = useState('all');
   const [search, setSearch] = useState('');
@@ -126,7 +145,9 @@ export function EnquiriesPage() {
     setNotesDraft(item.adminNotes || '');
     setReplySubject(item.subject ? `Re: ${item.subject}` : 'Re: Portfolio Enquiry');
     setReplyMessage('');
-    setMobileDetailOpen(true);
+    if (!isDesktop) {
+      setMobileDetailOpen(true);
+    }
   };
 
   if (listQuery.isError) {
@@ -376,13 +397,13 @@ export function EnquiriesPage() {
           message="Submissions from your public contact form appear here immediately, even during Resend outages."
         />
       ) : (
-        <div className="admin-stage grid grid-cols-1 gap-6 lg:grid-cols-12">
-          <div className="admin-surface overflow-hidden rounded-2xl lg:col-span-5">
-            <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-2.5 text-xs text-[var(--text-muted)]">
+        <div className="admin-stage grid grid-cols-1 gap-4 lg:h-[calc(100vh-280px)] lg:min-h-[520px] lg:max-h-[760px] lg:grid-cols-12 lg:items-stretch">
+          <div className="admin-surface flex min-h-0 flex-col overflow-hidden rounded-2xl lg:col-span-5">
+            <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-4 py-2.5 text-xs text-[var(--text-muted)]">
               <span className="font-medium">Inbox</span>
               <span className="font-mono">{items.length} shown</span>
             </div>
-            <div className="admin-scroll-area max-h-[540px] divide-y divide-[var(--border-subtle)]">
+            <div className="admin-scroll-area max-h-[460px] min-h-0 flex-1 divide-y divide-[var(--border-subtle)] overflow-y-auto lg:max-h-none">
               {items.map((item) => {
                 const active = selectedId === item.id;
                 const initial = item.name.trim().slice(0, 2).toUpperCase() || '?';
@@ -423,21 +444,22 @@ export function EnquiriesPage() {
             </div>
           </div>
 
-          <div className="hidden lg:col-span-7 lg:block">{renderDetailContent()}</div>
+          <div className="hidden min-h-0 flex-col overflow-y-auto lg:col-span-7 lg:flex">
+            {renderDetailContent()}
+          </div>
         </div>
       )}
 
-      {/* Mobile bottom-to-top enquiry detail sheet */}
-      <div className="lg:hidden">
-        <FormSheet
-          open={Boolean(selectedId && mobileDetailOpen)}
-          onClose={() => setMobileDetailOpen(false)}
-          title={detail ? detail.name : 'Enquiry Detail'}
-          description={detail ? detail.email : undefined}
-        >
-          {renderDetailContent()}
-        </FormSheet>
-      </div>
+      {/* Mobile bottom-to-top enquiry detail sheet (never opens on lg desktop) */}
+      <FormSheet
+        open={Boolean(!isDesktop && selectedId && mobileDetailOpen)}
+        onClose={() => setMobileDetailOpen(false)}
+        title={detail ? detail.name : 'Enquiry Detail'}
+        description={detail ? detail.email : undefined}
+        confirmOnDirtyClose={false}
+      >
+        {renderDetailContent()}
+      </FormSheet>
 
       {/* Responsive Reply Modal / Bottom Drawer */}
       <FormSheet

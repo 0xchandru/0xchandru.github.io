@@ -293,7 +293,7 @@ export function CertificationsPage() {
         searchPlaceholder="Search credential title or issuer..."
         searchAriaLabel="Search certifications"
         hasActiveFilters={hasActiveFilters}
-        onOpenFilters={() => setFilterDrawerOpen(true)}
+        onOpenFilters={() => setFilterDrawerOpen((v) => !v)}
         filterAriaLabel="Filter certifications"
         primaryAction={
           <Button variant="primary" size="md" onClick={openCreateModal}>
@@ -302,6 +302,50 @@ export function CertificationsPage() {
           </Button>
         }
       />
+
+      <FilterDrawer
+        open={filterDrawerOpen}
+        onClose={() => setFilterDrawerOpen(false)}
+        title="Filter Certifications"
+        onReset={() => {
+          setFilter('all');
+          setVisibilityFilter('all');
+        }}
+      >
+        <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              Classification
+            </label>
+            <select
+              className="admin-input"
+              value={filter}
+              onChange={(e) => setFilter(e.target.value as typeof filter)}
+            >
+              <option value="all">All types</option>
+              <option value="certification">Professional Certification</option>
+              <option value="course">Course Credential</option>
+              <option value="learning_path">Learning Path</option>
+              <option value="workshop">Workshop</option>
+              <option value="other">Other</option>
+            </select>
+          </div>
+          <div>
+            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
+              Visibility
+            </label>
+            <select
+              className="admin-input"
+              value={visibilityFilter}
+              onChange={(e) => setVisibilityFilter(e.target.value as typeof visibilityFilter)}
+            >
+              <option value="all">All</option>
+              <option value="visible">Visible publicly</option>
+              <option value="hidden">Hidden only</option>
+            </select>
+          </div>
+        </div>
+      </FilterDrawer>
 
       {listQuery.isLoading ? (
         <div
@@ -415,50 +459,6 @@ export function CertificationsPage() {
           ))}
         </div>
       )}
-
-      <FilterDrawer
-        open={filterDrawerOpen}
-        onClose={() => setFilterDrawerOpen(false)}
-        title="Filter Certifications"
-        onReset={() => {
-          setFilter('all');
-          setVisibilityFilter('all');
-        }}
-      >
-        <div className="space-y-4">
-          <div>
-            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
-              Classification
-            </label>
-            <select
-              className="admin-input"
-              value={filter}
-              onChange={(e) => setFilter(e.target.value as typeof filter)}
-            >
-              <option value="all">All types</option>
-              <option value="certification">Professional Certification</option>
-              <option value="course">Course Credential</option>
-              <option value="learning_path">Learning Path</option>
-              <option value="workshop">Workshop</option>
-              <option value="other">Other</option>
-            </select>
-          </div>
-          <div>
-            <label className="mb-1.5 block text-xs font-semibold text-[var(--text-secondary)]">
-              Visibility
-            </label>
-            <select
-              className="admin-input"
-              value={visibilityFilter}
-              onChange={(e) => setVisibilityFilter(e.target.value as typeof visibilityFilter)}
-            >
-              <option value="all">All</option>
-              <option value="visible">Visible publicly</option>
-              <option value="hidden">Hidden only</option>
-            </select>
-          </div>
-        </div>
-      </FilterDrawer>
 
       <FormSheet
         open={formOpen}
