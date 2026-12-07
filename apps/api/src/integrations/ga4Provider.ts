@@ -680,13 +680,13 @@ export class Ga4AnalyticsService {
         ...(orderBys ? { orderBys } : {}),
       });
 
+      // GA4 Data API limits each sub-request to <= 10 metrics; fetch screenPageViewsPerSession in batch3
       const overviewMetrics = [
         'totalUsers',
         'activeUsers',
         'newUsers',
         'sessions',
         'screenPageViews',
-        'screenPageViewsPerSession',
         'userEngagementDuration',
         'engagementRate',
         'bounceRate',
@@ -794,35 +794,40 @@ export class Ga4AnalyticsService {
             makeReq(['activeUsers', 'sessions'], ['screenResolution'], 50, [
               { metric: { metricName: 'activeUsers' }, desc: true },
             ]),
+            makeReq(['screenPageViewsPerSession'], [], 10, undefined, true),
           ],
         },
       );
 
       const [overviewRep, newRetRep, trendRep, geoRep, langRep] = batch1.reports ?? [];
       const [trafficRep, pagesRep, landingRep, eventsRep, deviceRep] = batch2.reports ?? [];
-      const [resRep] = batch3.reports ?? [];
+      const [resRep, overviewExtraRep] = batch3.reports ?? [];
 
-      // Strict virtual date range matching for overview
+      // Match both named ('cur'/'prev') and GA4 default ('date_range_0'/'date_range_1') tags
       const extractRangeRow = (rows: Ga4RawRow[] | undefined, rangeIdx: 0 | 1) => {
         if (!rows?.length) return undefined;
         if (!query.compare) return rangeIdx === 0 ? rows[0] : undefined;
-        const targetTag = rangeIdx === 0 ? 'date_range_0' : 'date_range_1';
-        return rows.find((r) => r.dimensionValues?.some((d) => d.value === targetTag));
+        const targets = rangeIdx === 0 ? ['cur', 'date_range_0'] : ['prev', 'date_range_1'];
+        return rows.find((r) =>
+          r.dimensionValues?.some((d) => d.value !== undefined && targets.includes(d.value)),
+        );
       };
 
       const curRow = extractRangeRow(overviewRep?.rows, 0);
       const prevRow = extractRangeRow(overviewRep?.rows, 1);
+      const curExtraRow = extractRangeRow(overviewExtraRep?.rows, 0);
+      const prevExtraRow = extractRangeRow(overviewExtraRep?.rows, 1);
 
       const curActive = numVal(curRow, 1);
       const curNew = numVal(curRow, 2);
       const curSessions = numVal(curRow, 3);
-      const curEngSec = curActive > 0 ? numVal(curRow, 6) / curActive : 0;
+      const curEngSec = curActive > 0 ? numVal(curRow, 5) / curActive : 0;
 
       const prevActive = prevRow ? numVal(prevRow, 1) : null;
       const prevNew = prevRow ? numVal(prevRow, 2) : null;
       const prevSessions = prevRow ? numVal(prevRow, 3) : null;
       const prevEngSec =
-        prevRow && prevActive ? numVal(prevRow, 6) / prevActive : prevRow ? 0 : null;
+        prevRow && prevActive ? numVal(prevRow, 5) / prevActive : prevRow ? 0 : null;
 
       let nvrNew = 0;
       let nvrRet = 0;
@@ -837,6 +842,19 @@ export class Ga4AnalyticsService {
       const prevReturning =
         prevActive !== null && prevNew !== null ? Math.max(0, prevActive - prevNew) : null;
 
+      const curViewsPerSession = curExtraRow
+        ? numVal(curExtraRow, 0)
+        : curSessions > 0
+          ? numVal(curRow, 4) / curSessions
+          : 0;
+      const prevViewsPerSession = prevExtraRow
+        ? numVal(prevExtraRow, 0)
+        : prevRow && prevSessions
+          ? numVal(prevRow, 4) / prevSessions
+          : prevRow
+            ? 0
+            : null;
+
       const overview: CoreReportPayload['overview'] = {
         totalUsers: makeMetric(numVal(curRow, 0), prevRow ? numVal(prevRow, 0) : null),
         activeUsers: makeMetric(curActive, prevActive),
@@ -845,23 +863,23 @@ export class Ga4AnalyticsService {
         sessions: makeMetric(curSessions, prevSessions),
         pageViews: makeMetric(numVal(curRow, 4), prevRow ? numVal(prevRow, 4) : null),
         viewsPerSession: makeMetric(
-          Number((curSessions > 0 ? numVal(curRow, 5) : 0).toFixed(2)),
-          prevRow ? Number(numVal(prevRow, 5).toFixed(2)) : null,
+          Number((curSessions > 0 ? curViewsPerSession : 0).toFixed(2)),
+          prevViewsPerSession !== null ? Number(prevViewsPerSession.toFixed(2)) : null,
         ),
         avgEngagementSeconds: makeMetric(
           Math.round(curEngSec),
           prevEngSec !== null ? Math.round(prevEngSec) : null,
         ),
         engagementRate: makeMetric(
+          Number((numVal(curRow, 6) * 100).toFixed(1)),
+          prevRow ? Number((numVal(prevRow, 6) * 100).toFixed(1)) : null,
+        ),
+        bounceRate: makeMetric(
           Number((numVal(curRow, 7) * 100).toFixed(1)),
           prevRow ? Number((numVal(prevRow, 7) * 100).toFixed(1)) : null,
         ),
-        bounceRate: makeMetric(
-          Number((numVal(curRow, 8) * 100).toFixed(1)),
-          prevRow ? Number((numVal(prevRow, 8) * 100).toFixed(1)) : null,
-        ),
-        eventCount: makeMetric(numVal(curRow, 9), prevRow ? numVal(prevRow, 9) : null),
-        conversions: makeMetric(numVal(curRow, 10), prevRow ? numVal(prevRow, 10) : null),
+        eventCount: makeMetric(numVal(curRow, 8), prevRow ? numVal(prevRow, 8) : null),
+        conversions: makeMetric(numVal(curRow, 9), prevRow ? numVal(prevRow, 9) : null),
       };
 
       // Build daily trend map with optional previous period alignment
@@ -874,7 +892,7 @@ export class Ga4AnalyticsService {
             ? `${rawDate.slice(0, 4)}-${rawDate.slice(4, 6)}-${rawDate.slice(6, 8)}`
             : rawDate;
         const rangeTag = dimVal(r, 1);
-        if (rangeTag === 'date_range_1') {
+        if (rangeTag === 'prev' || rangeTag === 'date_range_1') {
           prevTrendMap.set(ymd, r);
         } else {
           curTrendMap.set(ymd, r);
@@ -1137,7 +1155,7 @@ export class Ga4AnalyticsService {
 
       const payload: CoreReportPayload = {
         configured: true,
-        measurementId: this.env.GA4_MEASUREMENT_ID.trim() || 'GTM-WHQ9L89G',
+        measurementId: this.env.GA4_MEASUREMENT_ID.trim() || 'G-5G9Q5PLYVN',
         timezone: timeZone,
         lastUpdatedAt: new Date().toISOString(),
         range: {
