@@ -10,10 +10,7 @@ const ADMIN_URL = argValue(
   '--admin=',
   process.env.SMOKE_ADMIN_URL || 'https://admin.chandraprakash.me',
 );
-const API_URL = argValue(
-  '--api=',
-  process.env.SMOKE_API_URL || 'https://zeroxchandru-github-io.onrender.com',
-);
+const API_URL = argValue('--api=', process.env.SMOKE_API_URL || 'https://api.chandraprakash.me');
 
 const checks = [];
 function record(name, ok, detail = '') {
