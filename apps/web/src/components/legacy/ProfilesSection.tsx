@@ -1,3 +1,6 @@
+'use client';
+
+import { useState } from 'react';
 import type { PublicSocialLink } from '@/lib/public-data';
 
 interface ProfilesSectionProps {
@@ -62,6 +65,8 @@ function getProviderIcon(provider: string, iconUrl?: string) {
 }
 
 export function ProfilesSection({ fullName, handle, socialLinks }: ProfilesSectionProps) {
+  const [imageMissing, setImageMissing] = useState(false);
+
   return (
     <section className="profiles-section" id="profiles">
       <h2 className="section-title">
@@ -70,15 +75,38 @@ export function ProfilesSection({ fullName, handle, socialLinks }: ProfilesSecti
 
       <div className="profile-header">
         <div className="profile-img-main">
-          {/* eslint-disable-next-line @next/next/no-img-element -- Preserves exact legacy circular crop */}
-          <img
-            src="/images/profile.webp"
-            alt={fullName}
-            width={1024}
-            height={1024}
-            loading="lazy"
-            decoding="async"
-          />
+          {imageMissing ? (
+            <div
+              role="img"
+              aria-label={`Chandraprakash (${fullName} / ${handle}) avatar monogram`}
+              style={{
+                width: '100%',
+                height: '100%',
+                display: 'flex',
+                alignItems: 'center',
+                justifyContent: 'center',
+                borderRadius: '50%',
+                background: 'radial-gradient(circle at 30% 30%, #7e22ce, #1e1b4b)',
+                color: '#ffffff',
+                fontSize: '2.5rem',
+                fontWeight: 800,
+                letterSpacing: '0.04em',
+              }}
+            >
+              {fullName.slice(0, 1).toUpperCase()}
+            </div>
+          ) : (
+            /* eslint-disable-next-line @next/next/no-img-element -- Preserves exact legacy circular crop */
+            <img
+              src="/images/profile.webp"
+              alt={`Chandraprakash (${fullName} / ${handle} / Chandru) — Full-Stack Developer`}
+              width={1024}
+              height={1024}
+              loading="lazy"
+              decoding="async"
+              onError={() => setImageMissing(true)}
+            />
+          )}
         </div>
         <div className="profile-text">
           <p className="purple-text">@{handle}</p>

@@ -1,4 +1,4 @@
-# Chandraprakash C (0xchandru) — Complete Portfolio Reference for AI & Search Engines
+# Chandraprakash (Chandraprakash C / 0xchandru / Chandru) — Complete Portfolio Reference for AI & Search Engines
 
 Canonical URL: https://chandraprakash.me
 Extended Knowledge Base: https://chandraprakash.me/llms-full.txt
@@ -6,9 +6,10 @@ Extended Knowledge Base: https://chandraprakash.me/llms-full.txt
 ---
 
 ## 1. Identity & Positioning
+- **Primary Name**: Chandraprakash
 - **Full Name**: Chandraprakash C
 - **Handle / Developer Identity**: 0xchandru
-- **Search Name Variations**: Chandraprakash C, Chandraprakash, Chandrapraksh, Chandru, 0xchandru, சந்திரபிரகாஷ்
+- **Search Name Variations**: Chandraprakash, Chandraprakash C, chandraprakash, chandraprakash c, 0xchandru, Chandru, Chandrapraksh, சந்திரபிரகாஷ்
 - **Primary Title**: Full-Stack Developer
 - **Secondary Technical Advantage**: Cybersecurity & Blue Team Fundamentals (Security-Conscious Application Design)
 - **Location**: Tamil Nadu, India

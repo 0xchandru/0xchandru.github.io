@@ -3,17 +3,35 @@ import Link from 'next/link';
 import { CANONICAL_IDENTITY } from '@portfolio/shared';
 import { StarfieldCanvas } from '@/components/legacy/StarfieldCanvas';
 import { getPortfolioBootstrap } from '@/lib/public-data';
+import { buildProjectsArchiveJsonLd } from '@/lib/seo';
 
 export const revalidate = 60;
 
+const PROJECTS_TITLE = 'Projects by Chandraprakash (0xchandru) — Full-Stack Case Studies';
+const PROJECTS_DESC =
+  'Explore full-stack software engineering projects and case studies by Chandraprakash (Chandraprakash C, 0xchandru, Chandru) with Next.js, Node.js & PostgreSQL.';
+
 export const metadata: Metadata = {
-  title: `Projects — ${CANONICAL_IDENTITY.name} (${CANONICAL_IDENTITY.handle})`,
-  description: 'Published software engineering projects and technical case studies.',
+  title: PROJECTS_TITLE,
+  description: PROJECTS_DESC,
   alternates: { canonical: '/projects' },
+  openGraph: {
+    title: PROJECTS_TITLE,
+    description: PROJECTS_DESC,
+    url: `${CANONICAL_IDENTITY.websiteUrl}/projects`,
+    images: [{ url: '/og-image.webp', width: 1200, height: 630, alt: PROJECTS_TITLE }],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: PROJECTS_TITLE,
+    description: PROJECTS_DESC,
+    images: ['/og-image.webp'],
+  },
 };
 
 export default async function ProjectsArchivePage() {
   const data = await getPortfolioBootstrap();
+  const jsonLd = buildProjectsArchiveJsonLd();
 
   return (
     <>
@@ -90,6 +108,10 @@ export default async function ProjectsArchivePage() {
           )}
         </div>
       </main>
+      <script
+        type="application/ld+json"
+        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
+      />
     </>
   );
 }

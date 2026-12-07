@@ -5,9 +5,9 @@ import { PrivacyOptOutControl } from '@/components/analytics/PrivacyOptOutContro
 import { StarfieldCanvas } from '@/components/legacy/StarfieldCanvas';
 
 export const metadata: Metadata = {
-  title: `Privacy Policy — ${CANONICAL_IDENTITY.name} (${CANONICAL_IDENTITY.handle})`,
+  title: 'Privacy Policy — Chandraprakash (Chandraprakash C | 0xchandru)',
   description:
-    'How contact enquiries, transactional email, and privacy-safe analytics are handled.',
+    'Privacy policy for Chandraprakash (Chandraprakash C, 0xchandru, Chandru) portfolio detailing contact enquiries, Resend emails, rate limits, and telemetry.',
   alternates: { canonical: '/privacy' },
 };
 

@@ -1,4 +1,5 @@
 export const CANONICAL_IDENTITY = {
+  primaryName: 'Chandraprakash',
   name: 'Chandraprakash C',
   handle: '0xchandru',
   primaryRole: 'Full-Stack Developer',
@@ -15,7 +16,15 @@ export const CANONICAL_IDENTITY = {
   tryHackMeUrl: 'https://tryhackme.com/p/0xchandru',
   tagline: 'Building scalable and user-focused web applications.',
   alternativeTagline: 'Turning ideas into reliable digital experiences.',
-  aliases: ['Chandraprakash C', '0xchandru', 'Chandraprakash', 'Chandrapraksh', 'Chandru'],
+  aliases: [
+    'Chandraprakash',
+    'Chandraprakash C',
+    'chandraprakash',
+    'chandraprakash c',
+    '0xchandru',
+    'Chandru',
+    'Chandrapraksh',
+  ],
 } as const;
 
 export const VERIFIED_EDUCATION = [

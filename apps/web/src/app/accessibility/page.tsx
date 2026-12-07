@@ -4,8 +4,9 @@ import { CANONICAL_IDENTITY } from '@portfolio/shared';
 import { StarfieldCanvas } from '@/components/legacy/StarfieldCanvas';
 
 export const metadata: Metadata = {
-  title: `Accessibility — ${CANONICAL_IDENTITY.name} (${CANONICAL_IDENTITY.handle})`,
-  description: 'Accessibility commitments, reduced-motion support, and feedback contact path.',
+  title: 'Accessibility — Chandraprakash (Chandraprakash C | 0xchandru)',
+  description:
+    'Accessibility statement for Chandraprakash (Chandraprakash C / 0xchandru / Chandru) portfolio covering WCAG 2.2 AA navigation, reduced motion & feedback path.',
   alternates: { canonical: '/accessibility' },
 };
 

@@ -6,6 +6,7 @@ import type { Metadata, Viewport } from 'next';
 import { Inter } from 'next/font/google';
 import Script from 'next/script';
 import { CANONICAL_IDENTITY } from '@portfolio/shared';
+import { SEO_KEYWORDS, SEO_PRIMARY_DESCRIPTION, SEO_PRIMARY_TITLE } from '@/lib/seo';
 
 const inter = Inter({
   subsets: ['latin'],
@@ -14,6 +15,7 @@ const inter = Inter({
 });
 
 const bingVerification = (process.env.NEXT_PUBLIC_BING_SITE_VERIFICATION || '').trim();
+const googleVerification = (process.env.NEXT_PUBLIC_GOOGLE_SITE_VERIFICATION || '').trim();
 const ga4MeasurementId = (process.env.NEXT_PUBLIC_GA4_MEASUREMENT_ID || 'G-5G9Q5PLYVN').trim();
 
 export const viewport: Viewport = {
@@ -22,42 +24,74 @@ export const viewport: Viewport = {
 
 export const metadata: Metadata = {
   metadataBase: new URL(CANONICAL_IDENTITY.websiteUrl),
-  title: `${CANONICAL_IDENTITY.name} (${CANONICAL_IDENTITY.handle}) — ${CANONICAL_IDENTITY.primaryRole}`,
-  description:
-    'Full-Stack Developer building scalable web applications with React, Next.js, TypeScript, Node.js, Python FastAPI, PostgreSQL, and Redis.',
+  title: SEO_PRIMARY_TITLE,
+  description: SEO_PRIMARY_DESCRIPTION,
+  keywords: SEO_KEYWORDS,
+  applicationName: 'Portfolio',
+  authors: [{ name: CANONICAL_IDENTITY.primaryName, url: CANONICAL_IDENTITY.websiteUrl }],
+  creator: CANONICAL_IDENTITY.primaryName,
+  publisher: CANONICAL_IDENTITY.primaryName,
+  category: 'technology',
   alternates: {
     canonical: '/',
   },
-  ...(bingVerification
+  robots: {
+    index: true,
+    follow: true,
+    googleBot: {
+      index: true,
+      follow: true,
+      'max-video-preview': -1,
+      'max-image-preview': 'large',
+      'max-snippet': -1,
+    },
+  },
+  ...(bingVerification || googleVerification
     ? {
         verification: {
-          other: {
-            'msvalidate.01': bingVerification,
-          },
+          ...(googleVerification ? { google: googleVerification } : {}),
+          ...(bingVerification ? { other: { 'msvalidate.01': bingVerification } } : {}),
         },
       }
     : {}),
+  appleWebApp: {
+    capable: true,
+    title: 'Portfolio',
+    statusBarStyle: 'black-translucent',
+  },
   icons: {
     icon: [
       { url: '/favicon.ico', sizes: 'any' },
-      { url: '/favicon.png', type: 'image/png' },
+      { url: '/icons/web-favicon.svg', type: 'image/svg+xml' },
+      { url: '/icons/web-favicon-32.png', sizes: '32x32', type: 'image/png' },
     ],
-    apple: [{ url: '/android-chrome-192x192.png' }],
+    apple: [{ url: '/icons/web-apple-touch-icon.png', sizes: '180x180', type: 'image/png' }],
   },
   openGraph: {
     type: 'profile',
+    firstName: CANONICAL_IDENTITY.primaryName,
+    lastName: 'C',
+    username: CANONICAL_IDENTITY.handle,
     url: CANONICAL_IDENTITY.websiteUrl,
-    title: `${CANONICAL_IDENTITY.name} (${CANONICAL_IDENTITY.handle}) — ${CANONICAL_IDENTITY.primaryRole}`,
-    description: CANONICAL_IDENTITY.tagline,
-    siteName: `${CANONICAL_IDENTITY.name} (${CANONICAL_IDENTITY.handle})`,
+    title: SEO_PRIMARY_TITLE,
+    description: SEO_PRIMARY_DESCRIPTION,
+    siteName: `${CANONICAL_IDENTITY.primaryName} (${CANONICAL_IDENTITY.handle}) — Portfolio`,
+    locale: 'en_US',
     images: [
       {
-        url: '/images/profile.webp',
-        width: 1024,
-        height: 1024,
-        alt: `${CANONICAL_IDENTITY.name} profile portrait`,
+        url: '/og-image.webp',
+        width: 1200,
+        height: 630,
+        alt: 'Chandraprakash (Chandraprakash C / 0xchandru) — Full-Stack Developer Portfolio',
       },
     ],
+  },
+  twitter: {
+    card: 'summary_large_image',
+    title: SEO_PRIMARY_TITLE,
+    description: SEO_PRIMARY_DESCRIPTION,
+    creator: `@${CANONICAL_IDENTITY.handle}`,
+    images: ['/og-image.webp'],
   },
 };
 

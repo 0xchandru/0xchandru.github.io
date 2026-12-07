@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { CANONICAL_IDENTITY } from '@portfolio/shared';
 
 interface HeroSectionProps {
   fullName: string;
@@ -16,6 +17,7 @@ const TYPING_WORDS = ['DEVELOPER', 'FULL-STACK', 'ENGINEER', 'BUILDER', 'CODER']
 
 export function HeroSection({
   fullName,
+  handle,
   primaryRole,
   tagline,
   availability,
@@ -104,18 +106,16 @@ export function HeroSection({
 
         <p className="sub-title">{tagline}</p>
 
-        <h1 className="main-title">
-          <span className="sr-only">
-            {fullName} — {primaryRole} Portfolio
-          </span>
-          <span className="purple-text" id="typing-text" aria-hidden="true">
+        <div className="main-title" aria-hidden="true">
+          <span className="purple-text" id="typing-text">
             {displayWord || '\u00A0'}
           </span>
-        </h1>
+        </div>
 
-        <p className="year">
-          {fullName} | {primaryRole}
-        </p>
+        <h1 className="year">
+          {CANONICAL_IDENTITY.primaryName} ({handle || CANONICAL_IDENTITY.handle}) | {primaryRole}
+          <span className="sr-only"> — {fullName} (Chandru) Portfolio</span>
+        </h1>
 
         <div className="hero-buttons">
           <a

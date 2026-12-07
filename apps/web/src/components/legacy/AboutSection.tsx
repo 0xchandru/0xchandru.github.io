@@ -103,7 +103,8 @@ export function AboutSection({ heroSummary, education }: AboutSectionProps) {
           About Me - <span className="purple-text">Behind The Code!</span>
         </h2>
         <p>
-          {heroSummary}
+          <strong>{CANONICAL_IDENTITY.primaryName}</strong> ({CANONICAL_IDENTITY.name} /{' '}
+          {CANONICAL_IDENTITY.handle} / Chandru) — {heroSummary}
           <br />
           <br />
           Alongside full-stack engineering across React, Next.js, TypeScript, Node.js, Python

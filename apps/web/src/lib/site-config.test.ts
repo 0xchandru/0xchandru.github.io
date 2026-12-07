@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { CANONICAL_IDENTITY } from '@portfolio/shared';
 import { STATIC_PORTFOLIO_SNAPSHOT } from './public-data.js';
-import { buildHomeJsonLd, formatSeoDescription, formatSeoTitle } from './seo.js';
+import {
+  SEO_PRIMARY_DESCRIPTION,
+  SEO_PRIMARY_TITLE,
+  buildHomeJsonLd,
+  formatSeoDescription,
+  formatSeoTitle,
+} from './seo.js';
 
 describe('Web Phase 4 snapshot & SEO invariants', () => {
   it('defaults availability OFF, experience empty, projects empty, and certifications empty until published', () => {
@@ -11,24 +17,32 @@ describe('Web Phase 4 snapshot & SEO invariants', () => {
     expect(STATIC_PORTFOLIO_SNAPSHOT.certifications).toEqual([]);
   });
 
-  it('builds factual Person + ProfilePage JSON-LD for canonical site', () => {
+  it('builds factual Person + ProfilePage JSON-LD with Chandraprakash as primary name', () => {
     const graph = buildHomeJsonLd([CANONICAL_IDENTITY.githubUrl]);
-    expect(graph['@graph'][0]?.name).toBe('Chandraprakash C');
-    expect(graph['@graph'][0]?.url).toBe('https://chandraprakash.me');
+    const person = graph['@graph'][0]!;
+    expect(person.name).toBe('Chandraprakash');
+    expect(person.alternateName).toContain('Chandraprakash C');
+    expect(person.alternateName).toContain('0xchandru');
+    expect(person.alternateName).toContain('Chandru');
+    expect(person.url).toBe('https://chandraprakash.me');
   });
 
-  it('keeps formatted SEO titles under 70 chars and descriptions within 25..160 chars', () => {
+  it('keeps SEO titles under 70 chars and descriptions strictly between 150 and 160 chars', () => {
+    expect(SEO_PRIMARY_TITLE.length).toBeLessThan(70);
+    expect(SEO_PRIMARY_DESCRIPTION.length).toBeGreaterThanOrEqual(150);
+    expect(SEO_PRIMARY_DESCRIPTION.length).toBeLessThanOrEqual(160);
+
     const longTitle = formatSeoTitle(
-      'A Very Long Full-Stack Cloud Security Engineering Architecture Case Study — 0xchandru',
+      'A Very Long Full-Stack Cloud Security Engineering Architecture Case Study — Chandraprakash',
     );
     expect(longTitle.length).toBeLessThan(70);
 
     const shortDesc = formatSeoDescription('Short summary');
-    expect(shortDesc.length).toBeGreaterThanOrEqual(25);
+    expect(shortDesc.length).toBeGreaterThanOrEqual(150);
     expect(shortDesc.length).toBeLessThanOrEqual(160);
 
     const longDesc = formatSeoDescription('Word '.repeat(50));
-    expect(longDesc.length).toBeGreaterThanOrEqual(25);
+    expect(longDesc.length).toBeGreaterThanOrEqual(150);
     expect(longDesc.length).toBeLessThanOrEqual(160);
   });
 });

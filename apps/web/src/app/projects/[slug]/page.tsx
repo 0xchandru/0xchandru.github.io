@@ -17,17 +17,44 @@ export async function generateMetadata({
   const project = await getPublishedProjectBySlug(slug);
   if (!project) {
     return {
-      title: `Project Not Found — ${CANONICAL_IDENTITY.handle}`,
-      description: 'Requested software engineering project case study could not be found.',
+      title: `Project Not Found — ${CANONICAL_IDENTITY.primaryName} (${CANONICAL_IDENTITY.handle})`,
+      description: formatSeoDescription(
+        'Requested software engineering project case study could not be found',
+        `Portfolio archive of ${CANONICAL_IDENTITY.primaryName} (${CANONICAL_IDENTITY.name} / ${CANONICAL_IDENTITY.handle})`,
+      ),
     };
   }
+  const title = formatSeoTitle(
+    project.seoTitle ||
+      `${project.title} — ${CANONICAL_IDENTITY.primaryName} (${CANONICAL_IDENTITY.handle})`,
+  );
+  const description = formatSeoDescription(
+    project.seoDescription || project.summary,
+    `${project.category} engineering project by ${CANONICAL_IDENTITY.primaryName} (${CANONICAL_IDENTITY.name} / ${CANONICAL_IDENTITY.handle})`,
+  );
   return {
-    title: formatSeoTitle(project.seoTitle || `${project.title} — ${CANONICAL_IDENTITY.handle}`),
-    description: formatSeoDescription(
-      project.seoDescription || project.summary,
-      `${project.category} engineering project`,
-    ),
+    title,
+    description,
     alternates: { canonical: `/projects/${project.slug}` },
+    openGraph: {
+      title,
+      description,
+      url: `${CANONICAL_IDENTITY.websiteUrl}/projects/${project.slug}`,
+      images: [
+        {
+          url: project.coverImageUrl || '/og-image.webp',
+          width: 1200,
+          height: 630,
+          alt: title,
+        },
+      ],
+    },
+    twitter: {
+      card: 'summary_large_image',
+      title,
+      description,
+      images: [project.coverImageUrl || '/og-image.webp'],
+    },
   };
 }
 
