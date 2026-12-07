@@ -137,6 +137,68 @@ function stripHeaderLineBreaks(value: string): string {
   return value.replace(/[\r\n]+/g, ' ').trim();
 }
 
+const HTML_TEXT_ENTITIES: Record<string, string> = {
+  nbsp: ' ',
+  amp: '&',
+  lt: '<',
+  gt: '>',
+  quot: '"',
+  apos: "'",
+  rsquo: '’',
+  lsquo: '‘',
+  rdquo: '”',
+  ldquo: '“',
+  mdash: '—',
+  ndash: '–',
+  hellip: '…',
+  bull: '•',
+  zwnj: '',
+  zwj: '',
+  shy: '',
+};
+
+function normalizeExtractedBodyText(raw: string): string {
+  return raw
+    .replace(/<(script|style|head|title|meta)[^>]*>[\s\S]*?<\/\1>/gi, ' ')
+    .replace(/<(br|\/p|\/div|\/li|\/tr|\/h[1-6]|\/blockquote)\b[^>]*>/gi, '\n')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&#(\d+);/g, (_m, dec: string) => {
+      const code = Number.parseInt(dec, 10);
+      if (!Number.isFinite(code) || code <= 0 || code > 0x10ffff) return '';
+      if (code === 160) return ' ';
+      if (code === 8203 || code === 8204 || code === 8205 || code === 65279 || code === 847) {
+        return '';
+      }
+      return String.fromCodePoint(code);
+    })
+    .replace(/&#x([0-9a-f]+);/gi, (_m, hex: string) => {
+      const code = Number.parseInt(hex, 16);
+      if (!Number.isFinite(code) || code <= 0 || code > 0x10ffff) return '';
+      if (code === 0xa0) return ' ';
+      if (
+        code === 0x200b ||
+        code === 0x200c ||
+        code === 0x200d ||
+        code === 0xfeff ||
+        code === 0x034f
+      ) {
+        return '';
+      }
+      return String.fromCodePoint(code);
+    })
+    .replace(/&([a-z]+);/gi, (match, name: string) => {
+      const lower = name.toLowerCase();
+      return lower in HTML_TEXT_ENTITIES ? HTML_TEXT_ENTITIES[lower]! : match;
+    })
+    .replace(/(?:\u00A0|\u200B|\u200C|\u200D|\uFEFF|\u034F|\u00AD|\u2060)+/g, ' ')
+    .replace(/\r\n?/g, '\n')
+    .split('\n')
+    .map((line) => line.replace(/[ \t]{2,}/g, ' ').trim())
+    .join('\n')
+    .replace(/\n{3,}/g, '\n\n')
+    .trim();
+}
+
 export class GoogleGmailProvider implements GmailProvider {
   private readonly env: ApiEnv;
   private readonly runtimeFlags?: RuntimeFlagController | undefined;
@@ -399,11 +461,10 @@ export class GoogleGmailProvider implements GmailProvider {
     };
     extractParts(json.payload, extracted);
     const sanitizedHtml = sanitizeEmailHtml(extracted.html.join('\n'));
-    const bodyText =
-      extracted.text.join('\n').trim() ||
-      (sanitizedHtml ? sanitizedHtml.replace(/<[^>]+>/g, ' ').trim() : '') ||
-      json.snippet ||
-      '';
+    const plainTextRaw = extracted.text.join('\n').trim();
+    const bodyText = normalizeExtractedBodyText(
+      plainTextRaw || sanitizedHtml || json.snippet || '',
+    );
 
     const internalMs = Number(json.internalDate || 0);
     const receivedAt = internalMs > 0 ? new Date(internalMs) : new Date();

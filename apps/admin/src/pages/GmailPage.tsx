@@ -1,5 +1,5 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useSearchParams } from 'react-router-dom';
 import {
   Badge,
@@ -11,15 +11,67 @@ import {
   StatePanel,
   ToggleSwitch,
 } from '../components/ui/Primitives.js';
+import { EmailBodyReader } from '../components/ui/EmailBodyReader.js';
 import { InboxSplitSkeleton, TablePageSkeleton } from '../components/ui/Skeletons.js';
-import { DownloadIcon, EditIcon, MailIcon, RefreshIcon, SendIcon } from '../components/ui/Icons.js';
+import {
+  CloseIcon,
+  DownloadIcon,
+  EditIcon,
+  MailIcon,
+  RefreshIcon,
+  SendIcon,
+} from '../components/ui/Icons.js';
 import { useToast } from '../components/ui/ToastProvider.js';
 import { adminApi, type GmailMessageRecord } from '../lib/apiClient.js';
+import { formatEmailPreviewSnippet, parseSenderDisplay } from '../lib/emailFormat.js';
+
+function useIsDesktop(minWidthPx = 1024): boolean {
+  const [isDesktop, setIsDesktop] = useState(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') {
+      return true;
+    }
+    return window.matchMedia(`(min-width: ${minWidthPx}px)`).matches;
+  });
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const mq = window.matchMedia(`(min-width: ${minWidthPx}px)`);
+    const update = () => setIsDesktop(mq.matches);
+    update();
+    mq.addEventListener('change', update);
+    return () => mq.removeEventListener('change', update);
+  }, [minWidthPx]);
+
+  return isDesktop;
+}
+
+function formatShortTimestamp(iso: string | null | undefined): string {
+  if (!iso) return '';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return '';
+  const now = new Date();
+  const sameDay =
+    d.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' }) ===
+    now.toLocaleDateString('en-IN', { timeZone: 'Asia/Kolkata' });
+  if (sameDay) {
+    return d.toLocaleTimeString('en-IN', {
+      timeZone: 'Asia/Kolkata',
+      hour: 'numeric',
+      minute: '2-digit',
+    });
+  }
+  return d.toLocaleDateString('en-IN', {
+    timeZone: 'Asia/Kolkata',
+    day: 'numeric',
+    month: 'short',
+  });
+}
 
 export function GmailPage() {
   const queryClient = useQueryClient();
   const { pushToast } = useToast();
-  const [searchParams] = useSearchParams();
+  const [searchParams, setSearchParams] = useSearchParams();
+  const isDesktop = useIsDesktop();
 
   const [includeSend, setIncludeSend] = useState(true);
   const [includeModify, setIncludeModify] = useState(false);
@@ -28,6 +80,9 @@ export function GmailPage() {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [mobileDetailOpen, setMobileDetailOpen] = useState(false);
   const [composeOpen, setComposeOpen] = useState(false);
+  const [disconnectOpen, setDisconnectOpen] = useState(false);
+  const [purgeOnDisconnect, setPurgeOnDisconnect] = useState(true);
+
   const [toEmail, setToEmail] = useState('');
   const [subject, setSubject] = useState('');
   const [body, setBody] = useState('');
@@ -35,6 +90,39 @@ export function GmailPage() {
 
   const callbackError = searchParams.get('error');
   const callbackConnected = searchParams.get('connected');
+
+  const [oauthNotice, setOauthNotice] = useState<{
+    tone: 'success' | 'error';
+    message: string;
+  } | null>(() => {
+    if (callbackConnected === '1') {
+      return {
+        tone: 'success',
+        message: 'Gmail OAuth authorization completed. Refresh token encrypted at rest.',
+      };
+    }
+    if (callbackError) {
+      return {
+        tone: 'error',
+        message: callbackError,
+      };
+    }
+    return null;
+  });
+
+  useEffect(() => {
+    if (callbackConnected !== '1' && !callbackError) return;
+    const next = new URLSearchParams(searchParams);
+    next.delete('connected');
+    next.delete('error');
+    setSearchParams(next, { replace: true });
+  }, [callbackConnected, callbackError, searchParams, setSearchParams]);
+
+  useEffect(() => {
+    if (oauthNotice?.tone !== 'success') return;
+    const timer = window.setTimeout(() => setOauthNotice(null), 6500);
+    return () => window.clearTimeout(timer);
+  }, [oauthNotice]);
 
   const statusQuery = useQuery({
     queryKey: ['admin', 'gmail', 'status'],
@@ -80,12 +168,13 @@ export function GmailPage() {
   const disconnectMutation = useMutation({
     mutationFn: (purgeSyncedData: boolean) => adminApi.disconnectGmail({ purgeSyncedData }),
     onSuccess: (res) => {
+      setDisconnectOpen(false);
       setSelectedId(null);
       setMobileDetailOpen(false);
       void queryClient.invalidateQueries({ queryKey: ['admin', 'gmail'] });
       pushToast({
         tone: 'success',
-        title: `Gmail disconnected (${res.deletedMessages} synced message(s) deleted)`,
+        title: `Gmail disconnected (${res.deletedMessages} synced message(s) removed)`,
       });
     },
     onError: (err) => pushToast({ tone: 'error', title: err.message }),
@@ -122,7 +211,8 @@ export function GmailPage() {
   });
 
   const openReply = (msg: GmailMessageRecord) => {
-    setToEmail(msg.fromEmail);
+    const sender = parseSenderDisplay(msg.fromEmail);
+    setToEmail(sender.address);
     setSubject(msg.subject.startsWith('Re:') ? msg.subject : `Re: ${msg.subject}`);
     setBody('');
     setReplyThreadId(msg.gmailThreadId ?? undefined);
@@ -148,75 +238,148 @@ export function GmailPage() {
     );
   }
 
+  const messages = listQuery.data?.items ?? [];
+  const unreadCount = messages.filter((m) => !m.isRead).length;
+
   const renderGmailDetail = () => {
     if (!selectedId) {
       return (
-        <div className="admin-surface flex min-h-[340px] flex-col items-center justify-center rounded-2xl px-6 py-16 text-center">
+        <div className="admin-surface flex h-full min-h-[340px] flex-col items-center justify-center rounded-2xl px-6 py-16 text-center">
           <span className="mb-3 flex h-12 w-12 items-center justify-center rounded-2xl bg-[var(--accent-soft)] text-[var(--accent)]">
             <MailIcon className="h-5 w-5" />
           </span>
           <p className="text-sm font-semibold text-[var(--text-primary)]">Select a Gmail message</p>
           <p className="mt-1 max-w-sm text-xs text-[var(--text-secondary)]">
-            Inspect sanitized plain-text body, Gmail thread history, and on-demand attachment
-            downloads.
+            Clean, readable email viewer with clickable links, thread context, and on-demand
+            attachment downloads.
           </p>
         </div>
       );
     }
 
     if (detailQuery.isLoading) {
-      return <StatePanel kind="loading" title="Loading Gmail message..." />;
+      return (
+        <div className="admin-surface flex h-full min-h-[340px] items-center justify-center rounded-2xl p-6">
+          <StatePanel kind="loading" title="Loading Gmail message..." />
+        </div>
+      );
     }
 
     if (detailQuery.isError || !detailQuery.data?.message) {
       return (
-        <StatePanel
-          kind="error"
-          title="Unable to load Gmail message"
-          message={detailQuery.error?.message ?? 'Error loading message'}
-        />
+        <div className="admin-surface flex h-full min-h-[340px] items-center justify-center rounded-2xl p-6">
+          <StatePanel
+            kind="error"
+            title="Unable to load Gmail message"
+            message={detailQuery.error?.message ?? 'Error loading message'}
+          />
+        </div>
       );
     }
 
     const msg = detailQuery.data.message;
+    const sender = parseSenderDisplay(msg.fromEmail);
+    const fullTime = new Date(msg.receivedAt || msg.sentAt || msg.createdAt).toLocaleString(
+      'en-IN',
+      { timeZone: 'Asia/Kolkata', dateStyle: 'medium', timeStyle: 'short' },
+    );
 
     return (
-      <Card
-        title={msg.subject}
-        description={`${msg.fromEmail} → ${msg.toEmails.join(', ')}`}
-        actions={
-          <div className="flex flex-wrap gap-2">
-            {status.capabilities.canModify ? (
-              <Button
-                size="sm"
-                variant="secondary"
-                onClick={() => modifyReadMutation.mutate({ id: msg.id, isRead: !msg.isRead })}
-              >
-                {msg.isRead ? 'Mark Unread' : 'Mark Read'}
-              </Button>
-            ) : null}
-            {status.capabilities.canSend ? (
-              <Button size="sm" variant="primary" onClick={() => openReply(msg)}>
-                <SendIcon className="h-3.5 w-3.5" />
-                <span>Reply</span>
-              </Button>
-            ) : null}
-          </div>
-        }
-      >
-        <div className="space-y-4">
-          <pre className="admin-muted whitespace-pre-wrap rounded-xl p-4 font-sans text-sm leading-relaxed">
-            {msg.bodyText}
-          </pre>
-          {msg.attachments.length > 0 ? (
-            <ul className="space-y-2 text-xs">
-              {msg.attachments.map((att) => (
-                <li
-                  key={att.id}
-                  className="admin-muted flex items-center justify-between rounded-xl px-3.5 py-2.5"
+      <div className="admin-surface flex h-full min-h-0 flex-col overflow-hidden rounded-2xl">
+        {/* Sticky Message Header */}
+        <div className="shrink-0 border-b border-[var(--border-subtle)] px-4 py-3.5 sm:px-5 sm:py-4">
+          <div className="flex flex-wrap items-start justify-between gap-3">
+            <div className="min-w-0 flex-1">
+              <h3 className="text-sm font-bold leading-snug text-[var(--text-primary)] sm:text-base">
+                {msg.subject || '(No subject)'}
+              </h3>
+              <div className="mt-2 flex flex-wrap items-center gap-2 text-xs text-[var(--text-secondary)]">
+                <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-[var(--accent-soft)] font-mono text-[11px] font-bold text-[var(--accent)]">
+                  {sender.initials}
+                </span>
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-baseline gap-1.5">
+                    <span className="font-semibold text-[var(--text-primary)]">
+                      {sender.displayName}
+                    </span>
+                    <span className="truncate font-mono text-[11px] text-[var(--text-muted)]">
+                      &lt;{sender.address}&gt;
+                    </span>
+                  </div>
+                  <p className="truncate text-[11px] text-[var(--text-muted)]">
+                    To: {msg.toEmails.join(', ') || status.accountEmail} · {fullTime} IST
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            <div className="flex shrink-0 flex-wrap items-center gap-2">
+              {status.capabilities.canModify ? (
+                <Button
+                  size="sm"
+                  variant="secondary"
+                  disabled={modifyReadMutation.isPending}
+                  onClick={() => modifyReadMutation.mutate({ id: msg.id, isRead: !msg.isRead })}
                 >
-                  <span>
-                    {att.filename} ({(att.sizeBytes / 1024).toFixed(1)} KB)
+                  {msg.isRead ? 'Mark Unread' : 'Mark Read'}
+                </Button>
+              ) : null}
+              {status.capabilities.canSend ? (
+                <Button size="sm" variant="primary" onClick={() => openReply(msg)}>
+                  <SendIcon className="h-3.5 w-3.5" />
+                  <span>Reply</span>
+                </Button>
+              ) : null}
+            </div>
+          </div>
+
+          {msg.threadMessages.length > 1 ? (
+            <div className="mt-3 flex flex-wrap items-center gap-1.5 border-t border-[var(--border-subtle)] pt-2.5">
+              <span className="text-[11px] font-medium text-[var(--text-muted)]">
+                Thread ({msg.threadMessages.length}):
+              </span>
+              {msg.threadMessages.map((tm, idx) => (
+                <button
+                  key={tm.id}
+                  type="button"
+                  onClick={() => setSelectedId(tm.id)}
+                  className={`rounded-md px-2 py-0.5 text-[11px] font-medium transition ${
+                    tm.id === msg.id
+                      ? 'bg-[var(--accent)] text-white'
+                      : 'bg-[var(--bg-muted)] text-[var(--text-secondary)] hover:text-[var(--text-primary)]'
+                  }`}
+                >
+                  #{idx + 1} · {parseSenderDisplay(tm.fromEmail).displayName}
+                </button>
+              ))}
+            </div>
+          ) : null}
+        </div>
+
+        {/* Scrollable Clean Reader Body */}
+        <div className="admin-scroll-area min-h-0 flex-1 overflow-y-auto px-4 py-4 sm:px-5 sm:py-5">
+          <div className="admin-muted rounded-xl p-4 sm:p-5">
+            <EmailBodyReader bodyText={msg.bodyText} sanitizedHtml={msg.sanitizedHtml} />
+          </div>
+        </div>
+
+        {/* Sticky Attachments Bar */}
+        {msg.attachments.length > 0 ? (
+          <div className="shrink-0 border-t border-[var(--border-subtle)] bg-[var(--bg-muted)]/40 px-4 py-3 sm:px-5">
+            <p className="mb-2 text-[11px] font-semibold uppercase tracking-wider text-[var(--text-muted)]">
+              Attachments ({msg.attachments.length})
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {msg.attachments.map((att) => (
+                <div
+                  key={att.id}
+                  className="admin-surface flex items-center gap-2.5 rounded-xl px-3 py-2 text-xs"
+                >
+                  <span className="max-w-[180px] truncate font-medium text-[var(--text-primary)]">
+                    {att.filename}
+                  </span>
+                  <span className="font-mono text-[10px] text-[var(--text-muted)]">
+                    {(att.sizeBytes / 1024).toFixed(1)} KB
                   </span>
                   <Button
                     size="sm"
@@ -224,33 +387,51 @@ export function GmailPage() {
                     onClick={() => void adminApi.downloadGmailAttachment(att.id, att.filename)}
                   >
                     <DownloadIcon className="h-3.5 w-3.5" />
-                    <span>Download</span>
+                    <span>Save</span>
                   </Button>
-                </li>
+                </div>
               ))}
-            </ul>
-          ) : null}
-        </div>
-      </Card>
+            </div>
+          </div>
+        ) : null}
+      </div>
     );
   };
 
   return (
-    <div className="space-y-5">
-      {callbackConnected === '1' ? (
-        <div className="rounded-2xl border border-emerald-500/35 bg-emerald-500/10 px-4 py-3 text-xs font-medium text-emerald-700 dark:text-emerald-300">
-          Gmail OAuth authorization completed. Refresh token encrypted at rest in `app_private`.
-        </div>
-      ) : null}
-      {callbackError ? (
-        <div className="rounded-2xl border border-rose-500/35 bg-rose-500/10 px-4 py-3 text-xs font-medium text-rose-600 dark:text-rose-300">
-          Gmail OAuth callback error: <strong>{callbackError}</strong>
+    <div className="space-y-4">
+      {oauthNotice ? (
+        <div
+          role={oauthNotice.tone === 'error' ? 'alert' : 'status'}
+          className={`flex items-center justify-between gap-3 rounded-2xl border px-4 py-2.5 text-xs font-medium ${
+            oauthNotice.tone === 'error'
+              ? 'border-rose-500/35 bg-rose-500/10 text-rose-600 dark:text-rose-300'
+              : 'border-emerald-500/35 bg-emerald-500/10 text-emerald-700 dark:text-emerald-300'
+          }`}
+        >
+          <span>
+            {oauthNotice.tone === 'error' ? (
+              <>
+                Gmail OAuth callback error: <strong>{oauthNotice.message}</strong>
+              </>
+            ) : (
+              oauthNotice.message
+            )}
+          </span>
+          <button
+            type="button"
+            onClick={() => setOauthNotice(null)}
+            aria-label="Dismiss notification"
+            className="inline-flex h-6 w-6 shrink-0 items-center justify-center rounded-lg transition hover:bg-black/10 dark:hover:bg-white/10"
+          >
+            <CloseIcon className="h-3.5 w-3.5" />
+          </button>
         </div>
       ) : null}
 
       <Card
         title="Gmail Connector (Optional Google OAuth)"
-        description="Your personal Gmail mailbox via Google OAuth 2.0 + AES-256-GCM encrypted token storage. Strictly separate from Resend Portfolio Mail."
+        description="Personal Gmail mailbox via Google OAuth 2.0 + AES-256-GCM encrypted token storage."
         actions={
           <div className="flex flex-wrap items-center gap-2">
             <Badge
@@ -283,28 +464,23 @@ export function GmailPage() {
                     className="hidden sm:inline-flex"
                     onClick={() => {
                       setReplyThreadId(undefined);
+                      setToEmail('');
+                      setSubject('');
+                      setBody('');
                       setComposeOpen(true);
                     }}
                   >
                     <EditIcon className="h-3.5 w-3.5" />
-                    <span>Compose Gmail</span>
+                    <span>Compose</span>
                   </Button>
                 ) : null}
                 <Button
                   size="sm"
                   variant="danger"
                   disabled={disconnectMutation.isPending}
-                  onClick={() => {
-                    if (
-                      window.confirm(
-                        'Revoke Google OAuth token and delete all synced Gmail messages from this Admin database?',
-                      )
-                    ) {
-                      disconnectMutation.mutate(true);
-                    }
-                  }}
+                  onClick={() => setDisconnectOpen(true)}
                 >
-                  Disconnect &amp; Delete Data
+                  Disconnect
                 </Button>
               </>
             ) : null}
@@ -319,12 +495,12 @@ export function GmailPage() {
           />
         ) : !connected ? (
           <div className="space-y-4">
-            {callbackError ? (
+            {oauthNotice?.tone === 'error' ? (
               <div
                 role="alert"
                 className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-3 text-xs text-rose-600 dark:text-rose-300"
               >
-                <strong>OAuth Connection Failed:</strong> {callbackError}. Verify that the
+                <strong>OAuth Connection Failed:</strong> {oauthNotice.message}. Verify that the
                 Authorized Redirect URI below is reachable and added in Google Cloud Console.
               </div>
             ) : null}
@@ -363,22 +539,15 @@ export function GmailPage() {
           </div>
         ) : (
           <div className="flex flex-wrap items-center gap-2 text-xs">
-            <span className="text-[var(--text-muted)]">Granted scopes:</span>
+            <span className="text-[var(--text-muted)]">Scopes:</span>
             {status.grantedScopes.map((s) => (
               <Badge key={s} tone="info">
                 {s.replace('https://www.googleapis.com/auth/', '')}
               </Badge>
             ))}
-            {status.syncState.historyId ? (
-              <Badge tone="neutral">historyId: {status.syncState.historyId}</Badge>
-            ) : null}
             {status.syncState.lastSyncedAt ? (
               <Badge tone="neutral">
-                Synced:{' '}
-                {new Date(status.syncState.lastSyncedAt).toLocaleString('en-IN', {
-                  timeZone: 'Asia/Kolkata',
-                })}{' '}
-                IST
+                Synced {formatShortTimestamp(status.syncState.lastSyncedAt)} IST
               </Badge>
             ) : null}
           </div>
@@ -388,7 +557,11 @@ export function GmailPage() {
       {connected ? (
         <>
           <div className="admin-surface flex flex-wrap items-center justify-between gap-3 rounded-2xl p-3">
-            <div className="flex gap-1.5" role="tablist" aria-label="Gmail filter">
+            <div
+              className="flex flex-wrap items-center gap-1.5"
+              role="tablist"
+              aria-label="Gmail filter"
+            >
               {(['all', 'inbound', 'outbound'] as const).map((dir) => (
                 <button
                   key={dir}
@@ -405,6 +578,7 @@ export function GmailPage() {
                   {dir}
                 </button>
               ))}
+              {unreadCount > 0 ? <Badge tone="info">{unreadCount} unread</Badge> : null}
             </div>
             <SearchBar
               placeholder="Search synced Gmail messages..."
@@ -417,52 +591,83 @@ export function GmailPage() {
 
           {listQuery.isLoading ? (
             <InboxSplitSkeleton />
-          ) : (listQuery.data?.items.length ?? 0) === 0 ? (
+          ) : messages.length === 0 ? (
             <StatePanel
               kind="empty"
               title="No synced Gmail messages yet"
               message="Click 'Sync Now' above to fetch recent Gmail threads incrementally."
             />
           ) : (
-            <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-              <div className="admin-surface overflow-hidden rounded-2xl lg:col-span-5">
-                <div className="flex items-center justify-between border-b border-[var(--border-subtle)] px-4 py-2.5 text-xs text-[var(--text-muted)]">
-                  <span className="font-medium">Gmail Threads</span>
-                  <span className="font-mono">{listQuery.data!.items.length} shown</span>
+            <div className="grid grid-cols-1 gap-4 lg:h-[calc(100vh-280px)] lg:min-h-[540px] lg:max-h-[760px] lg:grid-cols-12 lg:items-stretch">
+              {/* Evenly Sized Left Threads Column */}
+              <div className="admin-surface flex min-h-0 flex-col overflow-hidden rounded-2xl lg:col-span-5">
+                <div className="flex shrink-0 items-center justify-between border-b border-[var(--border-subtle)] px-4 py-2.5 text-xs text-[var(--text-muted)]">
+                  <span className="font-semibold text-[var(--text-primary)]">Gmail Threads</span>
+                  <span className="font-mono">{messages.length} shown</span>
                 </div>
-                <div className="admin-scroll-area max-h-[540px] divide-y divide-[var(--border-subtle)]">
-                  {listQuery.data!.items.map((msg) => {
-                    const initial = msg.fromEmail.slice(0, 2).toUpperCase() || '@';
+                <div className="admin-scroll-area max-h-[460px] min-h-0 flex-1 divide-y divide-[var(--border-subtle)] overflow-y-auto lg:max-h-none">
+                  {messages.map((msg) => {
+                    const sender = parseSenderDisplay(msg.fromEmail);
+                    const timeLabel = formatShortTimestamp(
+                      msg.receivedAt || msg.sentAt || msg.createdAt,
+                    );
+                    const preview = formatEmailPreviewSnippet(msg.previewText);
+                    const isSelected = selectedId === msg.id;
+
                     return (
                       <button
                         key={msg.id}
                         type="button"
                         onClick={() => {
                           setSelectedId(msg.id);
-                          setMobileDetailOpen(true);
+                          if (!isDesktop) {
+                            setMobileDetailOpen(true);
+                          }
                         }}
-                        className={`w-full p-4 text-left transition ${
-                          selectedId === msg.id
+                        className={`w-full px-4 py-3.5 text-left transition ${
+                          isSelected
                             ? 'bg-[var(--accent-soft)]'
                             : 'hover:bg-[var(--bg-surface-hover)]'
                         }`}
                       >
                         <div className="flex items-start gap-3">
-                          <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--bg-muted)] font-mono text-xs font-bold text-[var(--text-primary)]">
-                            {initial}
-                          </span>
+                          <div className="relative shrink-0">
+                            <span className="flex h-9 w-9 items-center justify-center rounded-full bg-[var(--bg-muted)] font-mono text-xs font-bold text-[var(--text-primary)]">
+                              {sender.initials}
+                            </span>
+                            {!msg.isRead ? (
+                              <span
+                                aria-label="Unread"
+                                className="absolute -right-0.5 -top-0.5 h-2.5 w-2.5 rounded-full bg-[var(--accent)] ring-2 ring-[var(--bg-surface)]"
+                              />
+                            ) : null}
+                          </div>
                           <div className="min-w-0 flex-1">
                             <div className="flex items-center justify-between gap-2">
-                              <span className="truncate font-mono text-xs font-semibold">
-                                {msg.fromEmail}
+                              <span
+                                className={`truncate text-xs ${
+                                  !msg.isRead
+                                    ? 'font-bold text-[var(--text-primary)]'
+                                    : 'font-medium text-[var(--text-secondary)]'
+                                }`}
+                              >
+                                {sender.displayName}
                               </span>
-                              <Badge tone={msg.isRead ? 'neutral' : 'info'}>
-                                {msg.isRead ? msg.direction : 'unread'}
-                              </Badge>
+                              <span className="shrink-0 font-mono text-[10px] text-[var(--text-muted)]">
+                                {timeLabel}
+                              </span>
                             </div>
-                            <p className="mt-1 truncate text-sm font-semibold">{msg.subject}</p>
+                            <p
+                              className={`mt-0.5 truncate text-sm ${
+                                !msg.isRead
+                                  ? 'font-semibold text-[var(--text-primary)]'
+                                  : 'font-medium text-[var(--text-primary)]'
+                              }`}
+                            >
+                              {msg.subject || '(No subject)'}
+                            </p>
                             <p className="mt-0.5 line-clamp-1 text-xs text-[var(--text-secondary)]">
-                              {msg.previewText}
+                              {preview || 'No preview available'}
                             </p>
                           </div>
                         </div>
@@ -472,23 +677,58 @@ export function GmailPage() {
                 </div>
               </div>
 
-              <div className="hidden lg:col-span-7 lg:block">{renderGmailDetail()}</div>
+              {/* Matched Height Desktop Split-Pane Reader */}
+              <div className="hidden min-h-0 flex-col lg:col-span-7 lg:flex">
+                {renderGmailDetail()}
+              </div>
             </div>
           )}
         </>
       ) : null}
 
-      {/* Mobile bottom-to-top reading sheet */}
-      <div className="lg:hidden">
-        <FormSheet
-          open={Boolean(connected && selectedId && mobileDetailOpen)}
-          onClose={() => setMobileDetailOpen(false)}
-          title={detailQuery.data?.message.subject || 'Gmail Message'}
-          description={detailQuery.data?.message.fromEmail}
-        >
-          {renderGmailDetail()}
-        </FormSheet>
-      </div>
+      {/* Mobile-only bottom-to-top reading sheet (never renders on lg desktop) */}
+      <FormSheet
+        open={Boolean(!isDesktop && connected && selectedId && mobileDetailOpen)}
+        onClose={() => setMobileDetailOpen(false)}
+        title={detailQuery.data?.message.subject || 'Gmail Message'}
+        description={detailQuery.data?.message.fromEmail}
+        confirmOnDirtyClose={false}
+      >
+        {renderGmailDetail()}
+      </FormSheet>
+
+      {/* Disconnect Confirmation Sheet */}
+      <FormSheet
+        open={disconnectOpen}
+        onClose={() => setDisconnectOpen(false)}
+        title="Disconnect Gmail OAuth?"
+        description="Revokes Google OAuth refresh token access immediately."
+        maxWidthClass="sm:max-w-md"
+        confirmOnDirtyClose={false}
+      >
+        <div className="space-y-4">
+          <div className="admin-muted rounded-xl p-3.5">
+            <ToggleSwitch
+              checked={purgeOnDisconnect}
+              onChange={setPurgeOnDisconnect}
+              label="Delete synced Gmail messages cached in Admin database"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <Button size="sm" variant="ghost" onClick={() => setDisconnectOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              size="sm"
+              variant="danger"
+              disabled={disconnectMutation.isPending}
+              onClick={() => disconnectMutation.mutate(purgeOnDisconnect)}
+            >
+              {disconnectMutation.isPending ? 'Disconnecting...' : 'Confirm Disconnect'}
+            </Button>
+          </div>
+        </div>
+      </FormSheet>
 
       {/* Responsive Compose Modal / Bottom Sheet Drawer */}
       <FormSheet
@@ -537,7 +777,7 @@ export function GmailPage() {
               Plain-Text Message
             </label>
             <textarea
-              rows={5}
+              rows={6}
               required
               placeholder="Write your message..."
               value={body}
@@ -561,6 +801,9 @@ export function GmailPage() {
         <FloatingAddButton
           onClick={() => {
             setReplyThreadId(undefined);
+            setToEmail('');
+            setSubject('');
+            setBody('');
             setComposeOpen(true);
           }}
           label="Compose Gmail"

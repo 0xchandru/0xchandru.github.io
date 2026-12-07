@@ -9,6 +9,7 @@ import {
   SearchBar,
   StatePanel,
 } from '../components/ui/Primitives.js';
+import { EmailBodyReader } from '../components/ui/EmailBodyReader.js';
 import { SkeletonBlock } from '../components/ui/Skeletons.js';
 import { DownloadIcon, EditIcon, MailIcon, RefreshIcon, SendIcon } from '../components/ui/Icons.js';
 import { useToast } from '../components/ui/ToastProvider.js';
@@ -209,9 +210,7 @@ export function PortfolioMailPage() {
       >
         <div className="space-y-4">
           <div className="admin-muted rounded-xl p-4">
-            <pre className="whitespace-pre-wrap font-sans text-sm leading-relaxed text-[var(--text-primary)]">
-              {detail.bodyText}
-            </pre>
+            <EmailBodyReader bodyText={detail.bodyText} sanitizedHtml={detail.sanitizedHtml} />
           </div>
 
           {detail.attachments.length > 0 ? (

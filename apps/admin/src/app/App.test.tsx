@@ -567,4 +567,136 @@ describe('Admin Phase 5 Auth Gate & Connected CMS', () => {
     const afterRevert = screen.getAllByRole('button', { name: /Move .* down/i });
     expect(afterRevert[0]!.getAttribute('aria-label')).toBe('Move GitHub down');
   });
+
+  it('dismisses Gmail OAuth banner cleanly, prevents desktop reader dialog overlap, and formats HTML entities', async () => {
+    window.history.pushState({}, '', '/gmail?connected=1');
+
+    const fetchMock = vi.fn((input: RequestInfo | URL) => {
+      const url = String(input);
+      if (url.endsWith('/v1/auth/session')) {
+        return Promise.resolve(
+          makeJsonResponse({
+            data: {
+              authenticated: true,
+              csrfToken: 'csrf_gmail_test',
+              session: {
+                adminId: '11111111-1111-4111-8111-111111111111',
+                email: 'chandraprakash.codes@gmail.com',
+                displayName: 'Chandraprakash C',
+                sessionId: '22222222-2222-4222-8222-222222222222',
+                emailVerified: true,
+                idleExpiresAt: new Date(Date.now() + 600_000).toISOString(),
+                absoluteExpiresAt: new Date(Date.now() + 3_600_000).toISOString(),
+              },
+            },
+          }),
+        );
+      }
+      if (url.endsWith('/v1/admin/gmail/status')) {
+        return Promise.resolve(
+          makeJsonResponse({
+            data: {
+              oauthConfigured: true,
+              connected: true,
+              accountEmail: 'chandraprakash.codes@gmail.com',
+              grantedScopes: ['https://www.googleapis.com/auth/gmail.readonly'],
+              capabilities: { canRead: true, canSend: true, canModify: true },
+              syncState: {
+                historyId: '31009',
+                lastSyncedAt: new Date().toISOString(),
+              },
+            },
+          }),
+        );
+      }
+      if (url.endsWith('/v1/admin/gmail/messages') || url.includes('/v1/admin/gmail/messages?')) {
+        return Promise.resolve(
+          makeJsonResponse({
+            data: {
+              items: [
+                {
+                  id: '33333333-3333-4333-8333-333333333301',
+                  threadId: '44444444-4444-4444-8444-444444444401',
+                  gmailThreadId: 'th-1',
+                  provider: 'gmail',
+                  providerMessageId: 'pm-1',
+                  direction: 'inbound',
+                  fromEmail: 'Glassdoor Jobs <noreply@glassdoor.com>',
+                  toEmails: ['chandraprakash.codes@gmail.com'],
+                  subject: 'Senior SOC Analyst - Cyber Security',
+                  previewText: 'Radware is hiring &nbsp;&nbsp;&nbsp;&nbsp; Apply now',
+                  deliveryStatus: 'delivered',
+                  isRead: false,
+                  sentAt: null,
+                  receivedAt: new Date().toISOString(),
+                  createdAt: new Date().toISOString(),
+                  attachmentCount: 0,
+                },
+              ],
+            },
+          }),
+        );
+      }
+      if (url.endsWith('/v1/admin/gmail/messages/33333333-3333-4333-8333-333333333301')) {
+        return Promise.resolve(
+          makeJsonResponse({
+            data: {
+              message: {
+                id: '33333333-3333-4333-8333-333333333301',
+                threadId: '44444444-4444-4444-8444-444444444401',
+                gmailThreadId: 'th-1',
+                provider: 'gmail',
+                providerMessageId: 'pm-1',
+                direction: 'inbound',
+                fromEmail: 'Glassdoor Jobs <noreply@glassdoor.com>',
+                toEmails: ['chandraprakash.codes@gmail.com'],
+                subject: 'Senior SOC Analyst - Cyber Security',
+                previewText: 'Radware is hiring',
+                bodyText:
+                  'Radware is hiring &nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;\n\n\n\nJob alert: Soc Analyst',
+                sanitizedHtml: '',
+                deliveryStatus: 'delivered',
+                isRead: false,
+                sentAt: null,
+                receivedAt: new Date().toISOString(),
+                createdAt: new Date().toISOString(),
+                attachmentCount: 0,
+                attachments: [],
+                threadMessages: [],
+              },
+            },
+          }),
+        );
+      }
+      return Promise.resolve(makeJsonResponse({ data: { items: [] } }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    render(
+      <App queryClient={new QueryClient({ defaultOptions: { queries: { retry: false } } })} />,
+    );
+
+    await waitFor(
+      () => {
+        expect(screen.getByText(/Gmail OAuth authorization completed/i)).toBeTruthy();
+      },
+      { timeout: 4000 },
+    );
+
+    // Query param cleaned from URL automatically and close button dismisses banner
+    expect(window.location.search).toBe('');
+    fireEvent.click(screen.getByRole('button', { name: /Dismiss notification/i }));
+    expect(screen.queryByText(/Gmail OAuth authorization completed/i)).toBeNull();
+
+    // Thread snippet and desktop reader strip &nbsp; without opening mobile FormSheet dialog
+    const threadBtn = await screen.findByText(/Senior SOC Analyst - Cyber Security/i);
+    expect(screen.getByText(/Radware is hiring Apply now/i)).toBeTruthy();
+    fireEvent.click(threadBtn);
+
+    await waitFor(() => {
+      expect(screen.getByText(/Job alert: Soc Analyst/i)).toBeTruthy();
+    });
+    expect(document.body.textContent).not.toContain('&nbsp;');
+    expect(screen.queryByRole('dialog')).toBeNull();
+  });
 });
