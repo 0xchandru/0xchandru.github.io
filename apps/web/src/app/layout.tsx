@@ -80,9 +80,17 @@ export const metadata: Metadata = {
     locale: 'en_US',
     images: [
       {
+        url: '/og-image.jpg',
+        width: 1200,
+        height: 629,
+        type: 'image/jpeg',
+        alt: 'Chandraprakash (Chandraprakash C / 0xchandru) — Full-Stack Developer Portfolio',
+      },
+      {
         url: '/og-image.webp',
         width: 1200,
         height: 629,
+        type: 'image/webp',
         alt: 'Chandraprakash (Chandraprakash C / 0xchandru) — Full-Stack Developer Portfolio',
       },
     ],
@@ -92,7 +100,7 @@ export const metadata: Metadata = {
     title: SEO_PRIMARY_TITLE,
     description: SEO_PRIMARY_DESCRIPTION,
     creator: `@${CANONICAL_IDENTITY.handle}`,
-    images: ['/og-image.webp'],
+    images: ['/og-image.jpg'],
   },
 };
 

@@ -19,13 +19,16 @@ export const metadata: Metadata = {
     title: PROJECTS_TITLE,
     description: PROJECTS_DESC,
     url: `${CANONICAL_IDENTITY.websiteUrl}/projects`,
-    images: [{ url: '/og-image.webp', width: 1200, height: 629, alt: PROJECTS_TITLE }],
+    images: [
+      { url: '/og-image.jpg', width: 1200, height: 629, type: 'image/jpeg', alt: PROJECTS_TITLE },
+      { url: '/og-image.webp', width: 1200, height: 629, type: 'image/webp', alt: PROJECTS_TITLE },
+    ],
   },
   twitter: {
     card: 'summary_large_image',
     title: PROJECTS_TITLE,
     description: PROJECTS_DESC,
-    images: ['/og-image.webp'],
+    images: ['/og-image.jpg'],
   },
 };
 

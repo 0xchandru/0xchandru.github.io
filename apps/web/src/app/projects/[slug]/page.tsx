@@ -42,7 +42,7 @@ export async function generateMetadata({
       url: `${CANONICAL_IDENTITY.websiteUrl}/projects/${project.slug}`,
       images: [
         {
-          url: project.coverImageUrl || '/og-image.webp',
+          url: project.coverImageUrl || '/og-image.jpg',
           width: 1200,
           height: 629,
           alt: title,
@@ -53,7 +53,7 @@ export async function generateMetadata({
       card: 'summary_large_image',
       title,
       description,
-      images: [project.coverImageUrl || '/og-image.webp'],
+      images: [project.coverImageUrl || '/og-image.jpg'],
     },
   };
 }
