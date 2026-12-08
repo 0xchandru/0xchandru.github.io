@@ -100,8 +100,8 @@ export function ProfilesSection({ fullName, handle, socialLinks }: ProfilesSecti
             <img
               src="/images/profile.webp"
               alt={`Chandraprakash (${fullName} / ${handle} / Chandru) — Full-Stack Developer`}
-              width={1024}
-              height={1024}
+              width={800}
+              height={800}
               loading="lazy"
               decoding="async"
               onError={() => setImageMissing(true)}

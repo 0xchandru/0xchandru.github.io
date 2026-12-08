@@ -1,0 +1,34 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" fill="none">
+  <defs>
+    <linearGradient id="rim" x1="44" y1="52" x2="474" y2="470" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#C34BFF"/>
+      <stop offset=".48" stop-color="#7626F5"/>
+      <stop offset="1" stop-color="#4B16B8"/>
+    </linearGradient>
+    <linearGradient id="orbit" x1="104" y1="360" x2="425" y2="150" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#9C38FF"/>
+      <stop offset=".52" stop-color="#6C22E8"/>
+      <stop offset="1" stop-color="#D64BFF"/>
+    </linearGradient>
+    <linearGradient id="slash" x1="221" y1="367" x2="291" y2="184" gradientUnits="userSpaceOnUse">
+      <stop stop-color="#6820E8"/>
+      <stop offset=".55" stop-color="#A63BFA"/>
+      <stop offset="1" stop-color="#E17BFF"/>
+    </linearGradient>
+  </defs>
+
+  <!-- Gradient rim and white rounded-square tile -->
+  <path d="M255 8C315 8 370 10 411 29C470 56 501 112 505 179C509 231 509 281 505 335C500 407 478 456 430 484C389 507 327 510 256 510C185 510 123 507 82 484C34 456 12 407 7 335C3 281 3 231 7 179C11 112 42 56 101 29C142 10 197 8 255 8Z" fill="url(#rim)"/>
+  <path d="M256 17C313 17 366 19 405 37C460 62 491 116 496 180C500 231 500 281 496 334C491 402 471 449 425 475C385 497 326 501 256 501C186 501 127 497 87 475C41 449 21 402 16 334C12 281 12 231 16 180C21 116 52 62 107 37C146 19 199 17 256 17Z" fill="#FFFFFF"/>
+
+  <!-- Orbit swooshes -->
+  <path d="M236 184C301 145 365 122 408 126C447 130 450 166 426 205C414 224 398 244 380 260C398 233 414 205 421 181C432 142 402 128 357 139C317 148 274 165 236 184Z" fill="url(#orbit)"/>
+  <path d="M286 355C229 387 165 410 123 404C79 398 73 360 101 316C111 300 123 285 137 271C119 294 105 319 99 341C89 380 119 396 164 387C206 379 249 365 286 355Z" fill="url(#orbit)"/>
+
+  <!-- Code brackets -->
+  <path d="M206 196C207 194 205 192 202 194L126 249C110 261 110 276 126 289L199 345C203 348 207 346 206 341L199 309L153 270L206 230V196Z" fill="#3A1870"/>
+  <path d="M306 205C305 200 309 198 313 201L386 254C402 266 402 280 386 293L313 346C309 349 305 347 306 342L313 311L359 273L306 235V205Z" fill="#3A1870"/>
+
+  <!-- Central slash -->
+  <path d="M224 365L278 185H294L242 365H224Z" fill="url(#slash)"/>
+</svg>

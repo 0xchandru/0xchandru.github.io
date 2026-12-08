@@ -19,7 +19,7 @@ export const metadata: Metadata = {
     title: PROJECTS_TITLE,
     description: PROJECTS_DESC,
     url: `${CANONICAL_IDENTITY.websiteUrl}/projects`,
-    images: [{ url: '/og-image.webp', width: 1200, height: 630, alt: PROJECTS_TITLE }],
+    images: [{ url: '/og-image.webp', width: 1200, height: 629, alt: PROJECTS_TITLE }],
   },
   twitter: {
     card: 'summary_large_image',

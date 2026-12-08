@@ -116,7 +116,7 @@ export function buildHomeJsonLd(sameAsUrls: string[]) {
           '@type': 'ImageObject',
           url: `${CANONICAL_IDENTITY.websiteUrl}/og-image.webp`,
           width: 1200,
-          height: 630,
+          height: 629,
         },
       },
       {

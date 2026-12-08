@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" role="img" aria-label="0xchandru developer icon">
+  <defs>
+    <linearGradient id="purple" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#d36bff"/>
+      <stop offset=".52" stop-color="#922cff"/>
+      <stop offset="1" stop-color="#5420d8"/>
+    </linearGradient>
+    <linearGradient id="white" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#ffffff"/>
+      <stop offset="1" stop-color="#dfe2f2"/>
+    </linearGradient>
+    <filter id="glow" x="-30%" y="-30%" width="160%" height="160%">
+      <feGaussianBlur stdDeviation="7" result="blur"/>
+      <feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>
+    </filter>
+  </defs>
+
+  <!-- Transparent canvas; dark rounded badge is the icon itself. -->
+  <rect x="22" y="22" width="468" height="468" rx="112" fill="#0b0b0b"
+        stroke="url(#purple)" stroke-width="9"/>
+
+  <!-- Orbit accents -->
+  <path d="M128 315 C169 216 310 145 403 178 C430 188 438 210 424 235"
+        fill="none" stroke="url(#purple)" stroke-width="17" stroke-linecap="round"
+        opacity=".95" filter="url(#glow)"/>
+  <path d="M384 196 C347 281 211 359 111 330 C81 321 73 296 88 273"
+        fill="none" stroke="url(#purple)" stroke-width="15" stroke-linecap="round"
+        opacity=".9"/>
+
+  <!-- Code brackets -->
+  <path d="M205 198 L126 256 L205 314" fill="none" stroke="url(#white)"
+        stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M307 198 L386 256 L307 314" fill="none" stroke="url(#white)"
+        stroke-width="34" stroke-linecap="round" stroke-linejoin="round"/>
+
+  <!-- Purple slash -->
+  <path d="M273 184 L222 328" fill="none" stroke="url(#purple)"
+        stroke-width="34" stroke-linecap="butt" filter="url(#glow)"/>
+</svg>
