@@ -76,7 +76,7 @@ export const metadata: Metadata = {
     url: CANONICAL_IDENTITY.websiteUrl,
     title: SEO_PRIMARY_TITLE,
     description: SEO_PRIMARY_DESCRIPTION,
-    siteName: `${CANONICAL_IDENTITY.primaryName} (${CANONICAL_IDENTITY.handle}) — Portfolio`,
+    siteName: CANONICAL_IDENTITY.primaryName,
     locale: 'en_US',
     images: [
       {

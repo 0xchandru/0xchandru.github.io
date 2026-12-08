@@ -27,8 +27,8 @@ describe('Web Phase 4 snapshot & SEO invariants', () => {
     expect(person.url).toBe('https://chandraprakash.me');
   });
 
-  it('keeps SEO titles under 70 chars and descriptions strictly between 150 and 160 chars', () => {
-    expect(SEO_PRIMARY_TITLE.length).toBeLessThan(70);
+  it('keeps SEO titles concise (< 60 chars) and descriptions strictly between 150 and 160 chars', () => {
+    expect(SEO_PRIMARY_TITLE.length).toBeLessThanOrEqual(60);
     expect(SEO_PRIMARY_DESCRIPTION.length).toBeGreaterThanOrEqual(150);
     expect(SEO_PRIMARY_DESCRIPTION.length).toBeLessThanOrEqual(160);
 
