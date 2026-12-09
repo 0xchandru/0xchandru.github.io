@@ -193,5 +193,31 @@ export function MotionOrchestrator() {
     };
   }, []);
 
+  useEffect(() => {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      return;
+    }
+
+    let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+    let lastHeight = document.documentElement.scrollHeight;
+
+    const scheduleRefresh = () => {
+      const nextHeight = document.documentElement.scrollHeight;
+      if (nextHeight === lastHeight) return;
+      lastHeight = nextHeight;
+      if (refreshTimer) clearTimeout(refreshTimer);
+      refreshTimer = setTimeout(() => ScrollTrigger.refresh(), 80);
+    };
+
+    const observer =
+      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(scheduleRefresh) : null;
+    observer?.observe(document.body);
+
+    return () => {
+      observer?.disconnect();
+      if (refreshTimer) clearTimeout(refreshTimer);
+    };
+  }, []);
+
   return null;
 }

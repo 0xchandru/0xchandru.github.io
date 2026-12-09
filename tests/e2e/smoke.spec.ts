@@ -24,6 +24,7 @@ test.describe('Phase 4 Public Web Parity & Functional Checks', () => {
   test('renders portfolio shell, preloader completion, WebGL starfield, and interactions without errors', async ({
     page,
   }) => {
+    test.setTimeout(60_000);
     const errors: string[] = [];
     page.on('pageerror', (err) => errors.push(String(err)));
     page.on('console', (msg) => {
@@ -70,9 +71,18 @@ test.describe('Phase 4 Public Web Parity & Functional Checks', () => {
       { timeout: 6_000 },
     );
 
-    // Contact dropdown opens, allows selection, and closes
-    await page.locator('#contact').scrollIntoViewIfNeeded();
-    await page.locator('.custom-select-trigger').click();
+    // Contact dropdown opens, allows selection, and closes cleanly once contact section animation settles
+    await page
+      .locator('.custom-select-trigger')
+      .evaluate((el) => el.scrollIntoView({ block: 'center', behavior: 'instant' }));
+    await page.waitForFunction(
+      () => {
+        const container = document.querySelector('#contact .contact-container');
+        return container ? parseFloat(getComputedStyle(container).opacity) > 0.99 : true;
+      },
+      { timeout: 10_000 },
+    );
+    await page.locator('.custom-select-trigger').click({ timeout: 10_000 });
     await expect(page.locator('#customPurposeDropdown')).toHaveClass(/open/);
     await page.locator('#purposeListbox .custom-select-option').first().click();
     await expect(page.locator('#customPurposeDropdown')).toHaveClass(/has-value/);
