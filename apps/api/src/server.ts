@@ -17,6 +17,7 @@ const gmailProvider = new GoogleGmailProvider(env, runtimeFlags);
 const storage = new CloudflareR2StorageProvider(env);
 
 let inlineInterval: ReturnType<typeof setInterval> | null = null;
+let inlinePollCount = 0;
 const inlineWorker = new OutboxWorker({
   env,
   store,
@@ -31,6 +32,12 @@ function syncInlinePoller(enabled: boolean) {
     const tick = async () => {
       try {
         await inlineWorker.runBatch(10);
+        await inlineWorker.cleanupExpiredMediaIntents(20);
+        inlinePollCount += 1;
+        // Run periodic retention cleanup roughly once per hour (360 * 10s ticks).
+        if (inlinePollCount % 360 === 0) {
+          await store.runMaintenanceCleanup(180);
+        }
       } catch (err) {
         logger.error({ err }, 'Inline outbox poll error');
       }

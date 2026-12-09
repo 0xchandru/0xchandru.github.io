@@ -8,6 +8,7 @@ import { healthResponseSchema } from '@portfolio/shared';
 import { loadEnv, type ApiEnv } from './config/env.js';
 import { RuntimeFlagController } from './config/runtimeFlags.js';
 import { ResendEmailProvider, type EmailProvider } from './integrations/emailProvider.js';
+import { reportUnhandledError } from './integrations/errorReporter.js';
 import { GoogleGmailProvider, type GmailProvider } from './integrations/gmailProvider.js';
 import {
   SupabaseIdentityProvider,
@@ -242,6 +243,10 @@ export function createApp(deps: AppDeps = {}) {
     }
 
     logger.error({ err, requestId: res.locals.requestId }, 'Unhandled API error');
+    void reportUnhandledError(env.SENTRY_DSN, err, {
+      requestId: typeof res.locals.requestId === 'string' ? res.locals.requestId : undefined,
+      path: _req.path,
+    });
     res.status(500).json({
       type: 'about:blank',
       title: 'Internal Server Error',

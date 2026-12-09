@@ -42,32 +42,32 @@ export function FooterSection({
 
         <ul className="footer-nav-links">
           <li>
-            <a href="#home">Home</a>
+            <Link href="/#home">Home</Link>
           </li>
           <li>
-            <a href="#about">About</a>
+            <Link href="/#about">About</Link>
           </li>
           {hasExperience ? (
             <li>
-              <a href="#experience">Experience</a>
+              <Link href="/#experience">Experience</Link>
             </li>
           ) : null}
           <li>
-            <a href="#projects">Projects</a>
+            <Link href="/#projects">Projects</Link>
           </li>
           <li>
-            <a href="#skills">Skills</a>
+            <Link href="/#skills">Skills</Link>
           </li>
           {hasCertifications ? (
             <li>
-              <a href="#certifications">Certifications</a>
+              <Link href="/#certifications">Certifications</Link>
             </li>
           ) : null}
           <li>
-            <a href="#profiles">Profiles</a>
+            <Link href="/#profiles">Profiles</Link>
           </li>
           <li>
-            <a href="#contact">Contact</a>
+            <Link href="/#contact">Contact</Link>
           </li>
         </ul>
 

@@ -95,3 +95,43 @@ jobs:
 
       - name: Verify migrations, repeatable seeds, and RLS allow/deny policies
         run: pnpm db:verify
+
+      - name: Rehearse backup and logical restore into clean target DB
+        run: pnpm db:rehearse-restore
+
+  e2e:
+    name: Web Playwright E2E Smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12.26.0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: 'pnpm'
+
+      - name: Install dependencies (frozen lockfile)
+        run: pnpm install --frozen-lockfile
+
+      - name: Build shared contracts and public web app
+        run: pnpm --filter @portfolio/web... build
+
+      - name: Install Chromium for Playwright
+        run: npx playwright install --with-deps chromium
+
+      - name: Run Playwright E2E checks against built Next.js server
+        run: |
+          pnpm --filter @portfolio/web start &
+          SERVER_PID=$!
+          trap "kill $SERVER_PID 2>/dev/null || true" EXIT
+          for i in $(seq 1 30); do
+            if curl -sf http://127.0.0.1:3000/api/health >/dev/null; then
+              break
+            fi
+            sleep 1
+          done
+          PLAYWRIGHT_RUN_LIVE=1 PLAYWRIGHT_BASE_URL=http://127.0.0.1:3000 pnpm test:e2e

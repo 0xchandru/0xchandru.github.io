@@ -13,6 +13,8 @@ export default function robots(): MetadataRoute.Robots {
           '/accessibility',
           '/llms.txt',
           '/llms-full.txt',
+          '/feed.xml',
+          '/indexnow-key.txt',
           '/.well-known/security.txt',
         ],
         disallow: ['/api/', '/admin/'],

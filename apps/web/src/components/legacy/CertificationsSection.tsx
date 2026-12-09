@@ -28,6 +28,7 @@ export function CertificationsSection({ certifications }: CertificationsSectionP
           <div className="cert-item" key={cert.id}>
             {cert.imageUrl ? (
               <div className="cert-img-wrapper">
+                {/* eslint-disable-next-line @next/next/no-img-element -- Dynamic R2/external credential image */}
                 <img src={cert.imageUrl} alt={cert.title} loading="lazy" />
                 {cert.credentialUrl ? (
                   <div className="cert-overlay">

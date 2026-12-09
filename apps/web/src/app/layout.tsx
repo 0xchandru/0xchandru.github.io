@@ -110,6 +110,12 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <head>
         <link rel="stylesheet" href="https://fonts.cdnfonts.com/css/valorant" />
         <link rel="alternate" type="text/plain" href="/llms.txt" />
+        <link
+          rel="alternate"
+          type="application/rss+xml"
+          title="Chandraprakash (0xchandru) — Projects RSS"
+          href="/feed.xml"
+        />
       </head>
       <body className={inter.className}>
         <a href="#main-content" className="skip-link">

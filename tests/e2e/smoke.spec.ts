@@ -107,6 +107,7 @@ test.describe('Phase 4 Public Web Parity & Functional Checks', () => {
       '/llms.txt',
       '/robots.txt',
       '/sitemap.xml',
+      '/feed.xml',
       '/.well-known/security.txt',
       '/api/health',
     ]) {

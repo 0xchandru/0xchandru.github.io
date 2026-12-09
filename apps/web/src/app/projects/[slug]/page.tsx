@@ -4,6 +4,7 @@ import { notFound, permanentRedirect } from 'next/navigation';
 import { CANONICAL_IDENTITY } from '@portfolio/shared';
 import { AnalyticsTracker } from '@/components/analytics/AnalyticsTracker';
 import { FooterSection } from '@/components/legacy/FooterSection';
+import { SafeMarkdown } from '@/components/legacy/SafeMarkdown';
 import { ScrollProgressAndCursor } from '@/components/legacy/ScrollProgressAndCursor';
 import { StarfieldCanvas } from '@/components/legacy/StarfieldCanvas';
 import {
@@ -47,20 +48,24 @@ export async function generateMetadata({
       title,
       description,
       url: `${CANONICAL_IDENTITY.websiteUrl}/projects/${project.slug}`,
-      images: [
-        {
-          url: project.coverImageUrl || '/og-image.jpg',
-          width: 1200,
-          height: 629,
-          alt: title,
-        },
-      ],
+      ...(project.coverImageUrl
+        ? {
+            images: [
+              {
+                url: project.coverImageUrl,
+                width: 1200,
+                height: 629,
+                alt: title,
+              },
+            ],
+          }
+        : {}),
     },
     twitter: {
       card: 'summary_large_image',
       title,
       description,
-      images: [project.coverImageUrl || '/og-image.jpg'],
+      ...(project.coverImageUrl ? { images: [project.coverImageUrl] } : {}),
     },
   };
 }
@@ -197,42 +202,42 @@ export default async function ProjectDetailPage({
           {project.problemMd ? (
             <>
               <h2>Problem &amp; Context</h2>
-              <p style={{ whiteSpace: 'pre-wrap' }}>{project.problemMd}</p>
+              <SafeMarkdown content={project.problemMd} />
             </>
           ) : null}
 
           {project.solutionMd ? (
             <>
               <h2>Solution Overview</h2>
-              <p style={{ whiteSpace: 'pre-wrap' }}>{project.solutionMd}</p>
+              <SafeMarkdown content={project.solutionMd} />
             </>
           ) : null}
 
           {project.architectureMd ? (
             <>
               <h2>Architecture</h2>
-              <p style={{ whiteSpace: 'pre-wrap' }}>{project.architectureMd}</p>
+              <SafeMarkdown content={project.architectureMd} />
             </>
           ) : null}
 
           {project.implementationMd ? (
             <>
               <h2>Implementation Notes</h2>
-              <p style={{ whiteSpace: 'pre-wrap' }}>{project.implementationMd}</p>
+              <SafeMarkdown content={project.implementationMd} />
             </>
           ) : null}
 
           {project.securityMd ? (
             <>
               <h2>Security Considerations</h2>
-              <p style={{ whiteSpace: 'pre-wrap' }}>{project.securityMd}</p>
+              <SafeMarkdown content={project.securityMd} />
             </>
           ) : null}
 
           {project.caseStudyMd ? (
             <>
               <h2>Engineering Notes</h2>
-              <p style={{ whiteSpace: 'pre-wrap' }}>{project.caseStudyMd}</p>
+              <SafeMarkdown content={project.caseStudyMd} />
             </>
           ) : null}
 
@@ -283,6 +288,7 @@ export default async function ProjectDetailPage({
                       border: '1px solid rgba(255,255,255,0.08)',
                     }}
                   >
+                    {/* eslint-disable-next-line @next/next/no-img-element -- Dynamic R2/external screenshot URL */}
                     <img
                       src={url}
                       alt={`${project.title} screenshot ${idx + 1}`}

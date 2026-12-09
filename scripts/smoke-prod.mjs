@@ -136,9 +136,11 @@ async function main() {
     '/robots.txt',
     '/sitemap.xml',
     '/llms.txt',
+    '/feed.xml',
     '/BingSiteAuth.xml',
     '/privacy',
     '/accessibility',
+    '/.well-known/security.txt',
   ]) {
     const r = await fetchCheck(`${WEB_URL}${path}`);
     record(`Web GET ${path}`, r.ok && r.status === 200, `HTTP ${r.status}`);

@@ -8,6 +8,7 @@ import {
 } from '../integrations/emailProvider.js';
 import type { GmailProvider } from '../integrations/gmailProvider.js';
 import { syncGmailMailbox } from '../integrations/gmailSync.js';
+import { submitIndexNowUrls } from '../integrations/indexNow.js';
 import type { StorageProvider } from '../integrations/r2Storage.js';
 import type { OutboxEventRecord, PortfolioStore } from '../repositories/portfolioStore.js';
 import { hmacSha256Hex } from '../security/crypto.js';
@@ -166,6 +167,22 @@ export class OutboxWorker {
     if (!response.ok) {
       throw new Error(`Revalidation endpoint returned HTTP ${response.status}`);
     }
+
+    const baseSiteUrl = this.env.PUBLIC_SITE_URL.replace(/\/+$/, '');
+    const urls = [
+      `${baseSiteUrl}/`,
+      `${baseSiteUrl}/projects`,
+      `${baseSiteUrl}/sitemap.xml`,
+      `${baseSiteUrl}/feed.xml`,
+    ];
+    if (typeof event.payload.slug === 'string' && event.payload.slug) {
+      urls.push(`${baseSiteUrl}/projects/${event.payload.slug}`);
+    }
+    await submitIndexNowUrls({
+      env: this.env,
+      urls,
+      logger: this.logger,
+    });
   }
 
   private async handleContactSubmitted(event: OutboxEventRecord): Promise<void> {

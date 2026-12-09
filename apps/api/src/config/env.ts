@@ -29,7 +29,10 @@ const envSchema = z.object({
 
   REVALIDATE_ENDPOINT: z.string().default('http://localhost:3000/api/revalidate'),
   REVALIDATE_HMAC_SECRET: z.string().optional().default(''),
+  INDEXNOW_KEY: z.string().optional().default(''),
+  INDEXNOW_KEY_LOCATION: z.string().optional().default(''),
   TURNSTILE_SECRET_KEY: z.string().optional().default(''),
+  SENTRY_DSN: z.string().optional().default(''),
 
   R2_ACCOUNT_ID: z.string().optional().default(''),
   R2_ACCESS_KEY_ID: z.string().optional().default(''),

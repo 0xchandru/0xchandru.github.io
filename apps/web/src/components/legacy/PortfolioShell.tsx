@@ -5,6 +5,7 @@ import type { PortfolioBootstrapData } from '@/lib/public-data';
 import { MotionOrchestrator } from '../motion/MotionOrchestrator';
 import { AnalyticsTracker } from '../analytics/AnalyticsTracker';
 import { AboutSection } from './AboutSection';
+import { AnnouncementBanner } from './AnnouncementBanner';
 import { BootPreloader } from './BootPreloader';
 import { CertificationsSection } from './CertificationsSection';
 import { ContactSection } from './ContactSection';
@@ -32,6 +33,7 @@ export function PortfolioShell({ data }: PortfolioShellProps) {
     <>
       <ScrollProgressAndCursor />
       <AnalyticsTracker />
+      <AnnouncementBanner announcement={data.siteSettings.announcement} />
       <FloatingNav hasExperience={hasExperience} hasCertifications={hasCertifications} />
       <BootPreloader />
       <StarfieldCanvas />

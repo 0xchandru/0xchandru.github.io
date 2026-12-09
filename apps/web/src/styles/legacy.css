@@ -3915,3 +3915,137 @@ html {
 }
 
 /* Mobile nebula animation disabled */
+
+.announcement-banner {
+  position: relative;
+  z-index: 950;
+  display: flex;
+  justify-content: center;
+  padding: 10px 16px 0;
+}
+
+.announcement-banner-inner {
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  max-width: min(760px, 100%);
+  padding: 7px 14px;
+  border-radius: 999px;
+  border: 1px solid rgba(168, 85, 247, 0.35);
+  background: rgba(15, 23, 42, 0.88);
+  backdrop-filter: blur(10px);
+  color: #f3e8ff;
+  font-size: 0.82rem;
+  line-height: 1.4;
+}
+
+.announcement-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  flex-shrink: 0;
+  background: #a855f7;
+  box-shadow: 0 0 8px rgba(168, 85, 247, 0.7);
+}
+
+.announcement-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: #f3e8ff;
+  text-decoration: none;
+  font-weight: 500;
+}
+
+.announcement-link:hover {
+  color: #ffffff;
+  text-decoration: underline;
+}
+
+.announcement-text {
+  color: #f3e8ff;
+  font-weight: 500;
+}
+
+.announcement-dismiss {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  border-radius: 999px;
+  border: none;
+  background: rgba(255, 255, 255, 0.08);
+  color: #cbd5e1;
+  cursor: pointer;
+  flex-shrink: 0;
+}
+
+.announcement-dismiss:hover {
+  background: rgba(255, 255, 255, 0.16);
+  color: #ffffff;
+}
+
+.md-body {
+  display: grid;
+  gap: 12px;
+  color: #cbd5e1;
+  line-height: 1.75;
+}
+
+.md-body p {
+  margin: 0;
+}
+
+.md-subheading {
+  margin: 8px 0 0;
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: #f8fafc;
+}
+
+.md-minor-heading {
+  margin: 6px 0 0;
+  font-size: 0.96rem;
+  font-weight: 600;
+  color: #e9d5ff;
+}
+
+.md-list {
+  margin: 0;
+  padding-left: 22px;
+  display: grid;
+  gap: 6px;
+}
+
+.md-quote {
+  margin: 0;
+  padding: 10px 14px;
+  border-left: 3px solid #a855f7;
+  background: rgba(168, 85, 247, 0.08);
+  border-radius: 0 10px 10px 0;
+  color: #e2e8f0;
+}
+
+.md-inline-code {
+  padding: 2px 6px;
+  border-radius: 6px;
+  background: rgba(15, 23, 42, 0.85);
+  border: 1px solid rgba(148, 163, 184, 0.25);
+  color: #e9d5ff;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.86em;
+}
+
+.md-code-block {
+  margin: 0;
+  padding: 14px 16px;
+  border-radius: 12px;
+  border: 1px solid rgba(148, 163, 184, 0.22);
+  background: rgba(2, 6, 23, 0.92);
+  color: #e2e8f0;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.84rem;
+  line-height: 1.6;
+  overflow-x: auto;
+}
