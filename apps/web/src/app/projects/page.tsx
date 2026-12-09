@@ -1,6 +1,9 @@
 import type { Metadata } from 'next';
 import Link from 'next/link';
 import { CANONICAL_IDENTITY } from '@portfolio/shared';
+import { AnalyticsTracker } from '@/components/analytics/AnalyticsTracker';
+import { FooterSection } from '@/components/legacy/FooterSection';
+import { ScrollProgressAndCursor } from '@/components/legacy/ScrollProgressAndCursor';
 import { StarfieldCanvas } from '@/components/legacy/StarfieldCanvas';
 import { getPortfolioBootstrap } from '@/lib/public-data';
 import { buildProjectsArchiveJsonLd } from '@/lib/seo';
@@ -38,42 +41,73 @@ export default async function ProjectsArchivePage() {
 
   return (
     <>
+      <ScrollProgressAndCursor />
+      <AnalyticsTracker />
       <StarfieldCanvas />
-      <main className="subpage-shell">
-        <Link href="/" className="subpage-back-link">
-          <i className="fa-solid fa-arrow-left" aria-hidden="true" />
-          <span>Back to Portfolio</span>
-        </Link>
 
-        <div className="subpage-card">
-          <h1>
+      <main className="subpage-shell">
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+            marginBottom: '24px',
+          }}
+        >
+          <Link href="/" className="subpage-back-link" style={{ marginBottom: 0 }}>
+            <i className="fa-solid fa-arrow-left" aria-hidden="true" />
+            <span>Back to Portfolio</span>
+          </Link>
+
+          <nav
+            aria-label="Subpage links"
+            style={{ display: 'flex', gap: '16px', fontSize: '0.85rem' }}
+          >
+            <Link href="/privacy" style={{ color: '#c4b5fd', textDecoration: 'none' }}>
+              Privacy
+            </Link>
+            <Link href="/accessibility" style={{ color: '#c4b5fd', textDecoration: 'none' }}>
+              Accessibility
+            </Link>
+          </nav>
+        </div>
+
+        <section className="subpage-card" aria-labelledby="projects-archive-heading">
+          <h1 id="projects-archive-heading">
             Projects <span className="purple-text">Archive</span>
           </h1>
           <p>
-            Published full-stack applications and infrastructure engineering case studies by{' '}
-            {CANONICAL_IDENTITY.name} ({CANONICAL_IDENTITY.handle}).
+            Published full-stack web applications, system architectures, and engineering case
+            studies built by <strong>{CANONICAL_IDENTITY.primaryName}</strong> (
+            {CANONICAL_IDENTITY.name} &middot; {CANONICAL_IDENTITY.handle}).
           </p>
 
           {data.projects.length === 0 ? (
             <div className="projects-empty-panel" style={{ marginTop: '28px' }}>
               <p>
-                No projects are published yet. Seeded reference drafts are pending owner review in
-                the Admin console. Visit{' '}
+                Featured engineering case studies are currently staged as drafts for owner review in
+                the Admin console. You can inspect public repositories directly on{' '}
                 <a
                   href={CANONICAL_IDENTITY.githubUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   style={{ color: '#c084fc', fontWeight: 600 }}
                 >
-                  github.com/0xchandru
-                </a>{' '}
-                to inspect public repositories.
+                  GitHub ({CANONICAL_IDENTITY.handle})
+                </a>
+                .
               </p>
             </div>
           ) : (
             <div className="experience-grid" style={{ marginTop: '32px' }}>
               {data.projects.map((project) => (
-                <div className="experience-card" key={project.id}>
+                <article
+                  className="experience-card"
+                  key={project.id}
+                  data-project-slug={project.slug}
+                >
                   <div className="project-card-header">
                     <div className="project-tag">
                       <span className="tag-dot" />
@@ -81,19 +115,84 @@ export default async function ProjectsArchivePage() {
                     </div>
                     <div className="experience-date">{project.status.toUpperCase()}</div>
                   </div>
-                  <h2 style={{ marginTop: '16px', marginBottom: '10px' }}>{project.title}</h2>
+
+                  <Link
+                    href={`/projects/${project.slug}`}
+                    className="project-mockup"
+                    aria-label={`Open ${project.title} case study`}
+                  >
+                    <div className="project-mockup-bar">
+                      <span className="mockup-dot red" />
+                      <span className="mockup-dot yellow" />
+                      <span className="mockup-dot green" />
+                      <span className="mockup-url">
+                        {project.liveUrl ?? project.githubUrl ?? `/projects/${project.slug}`}
+                      </span>
+                    </div>
+                    <div className="mockup-img-container">
+                      {project.coverImageUrl ? (
+                        // eslint-disable-next-line @next/next/no-img-element -- Dynamic R2/external project covers
+                        <img
+                          src={project.coverImageUrl}
+                          alt={project.coverImageAlt || `${project.title} preview`}
+                          className="mockup-img"
+                          loading="lazy"
+                          decoding="async"
+                        />
+                      ) : (
+                        <div
+                          style={{
+                            width: '100%',
+                            height: '100%',
+                            display: 'flex',
+                            alignItems: 'center',
+                            justifyContent: 'center',
+                            color: '#a855f7',
+                            fontWeight: 700,
+                            letterSpacing: '1px',
+                          }}
+                        >
+                          {project.title}
+                        </div>
+                      )}
+                      <div className="mockup-overlay">
+                        <span className="mockup-overlay-link">
+                          <span>Case Study</span>
+                          <i
+                            className="fa-solid fa-arrow-up-right-from-square"
+                            aria-hidden="true"
+                          />
+                        </span>
+                      </div>
+                    </div>
+                  </Link>
+
+                  <h3>{project.title}</h3>
                   <p>{project.summary}</p>
+
                   <div className="project-tech-stack">
-                    {project.techStack.map((tech) => (
+                    {project.techStack.slice(0, 6).map((tech) => (
                       <span className="tech-chip" key={tech}>
                         {tech}
                       </span>
                     ))}
                   </div>
+
                   <div className="project-links-wrapper">
                     <Link href={`/projects/${project.slug}`} className="project-btn primary-btn">
                       <i className="fa-regular fa-eye" aria-hidden="true" /> Case Study
                     </Link>
+                    {project.liveUrl ? (
+                      <a
+                        href={project.liveUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="project-btn primary-btn"
+                      >
+                        <i className="fa-solid fa-arrow-up-right-from-square" aria-hidden="true" />{' '}
+                        {project.ctaPrimaryLabel || 'Live'}
+                      </a>
+                    ) : null}
                     {project.githubUrl ? (
                       <a
                         href={project.githubUrl}
@@ -101,16 +200,25 @@ export default async function ProjectsArchivePage() {
                         rel="noopener noreferrer"
                         className="project-btn primary-btn"
                       >
-                        <i className="fa-brands fa-github" aria-hidden="true" /> GitHub
+                        <i className="fa-brands fa-github" aria-hidden="true" />{' '}
+                        {project.ctaSecondaryLabel || 'GitHub'}
                       </a>
                     ) : null}
                   </div>
-                </div>
+                </article>
               ))}
             </div>
           )}
-        </div>
+        </section>
       </main>
+
+      <FooterSection
+        tagline={data.profile.alternativeTagline}
+        hasExperience={data.experiences.length > 0}
+        hasCertifications={data.certifications.length > 0}
+        socialLinks={data.siteSettings.socialLinks}
+      />
+
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
