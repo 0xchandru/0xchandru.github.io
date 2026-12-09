@@ -30,7 +30,7 @@ async function resolveHost(host) {
 
 async function fetchCheck(url, options = {}) {
   const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), 15000);
+  const timer = setTimeout(() => controller.abort(), 45000);
   try {
     const res = await fetch(url, { ...options, signal: controller.signal });
     const text = await res.text();

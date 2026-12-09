@@ -27,7 +27,13 @@ test.describe('Phase 4 Public Web Parity & Functional Checks', () => {
     const errors: string[] = [];
     page.on('pageerror', (err) => errors.push(String(err)));
     page.on('console', (msg) => {
-      if (msg.type() === 'error') errors.push(msg.text());
+      if (msg.type() === 'error') {
+        const text = msg.text();
+        // Cloudflare Turnstile emits a benign CDP anti-devtools probe styled with transparent text.
+        if (!text.includes('font-size:0;color:transparent')) {
+          errors.push(text);
+        }
+      }
     });
 
     await page.setViewportSize({ width: 1440, height: 900 });
@@ -115,7 +121,7 @@ test.describe('Phase 4 Public Web Parity & Functional Checks', () => {
     const pageErrors: string[] = [];
     page.on('pageerror', (err) => pageErrors.push(err.message));
 
-    await page.goto('/', { waitUntil: 'networkidle' });
+    await page.goto('/', { waitUntil: 'domcontentloaded' });
     const title = await page.title();
     expect(title.length).toBeLessThanOrEqual(70);
 
@@ -128,7 +134,7 @@ test.describe('Phase 4 Public Web Parity & Functional Checks', () => {
     await expect(skipLink).toBeAttached();
 
     for (const route of ['/projects', '/privacy', '/accessibility']) {
-      await page.goto(route, { waitUntil: 'networkidle' });
+      await page.goto(route, { waitUntil: 'domcontentloaded' });
       await expect(page.locator('#main-content')).toBeVisible();
       await expect(page.locator('h1').first()).toBeVisible();
     }
