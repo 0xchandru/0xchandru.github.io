@@ -1,16 +1,24 @@
 'use client';
 
-import { useState } from 'react';
-import { isAnalyticsOptedOut, setAnalyticsOptOut } from '@/lib/analytics';
+import { useSyncExternalStore } from 'react';
+import { isAnalyticsOptedOut, setAnalyticsOptOut, subscribeToAnalyticsPref } from '@/lib/analytics';
+
+const noopSubscribe = () => () => {};
 
 export function PrivacyOptOutControl() {
-  const [optedOut, setOptedOut] = useState<boolean>(() => isAnalyticsOptedOut());
-  const dntActive = typeof window !== 'undefined' && window.navigator.doNotTrack === '1';
+  const optedOut = useSyncExternalStore(
+    subscribeToAnalyticsPref,
+    () => isAnalyticsOptedOut(),
+    () => true,
+  );
+  const dntActive = useSyncExternalStore(
+    noopSubscribe,
+    () => typeof window !== 'undefined' && window.navigator.doNotTrack === '1',
+    () => false,
+  );
 
   const handleToggle = () => {
-    const next = !optedOut;
-    setAnalyticsOptOut(next);
-    setOptedOut(next);
+    setAnalyticsOptOut(!optedOut);
   };
 
   return (
