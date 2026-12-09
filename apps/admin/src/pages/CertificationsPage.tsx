@@ -2,6 +2,7 @@ import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState, type ChangeEvent, type FormEvent } from 'react';
 import { adminApi, type CertificationRecord, type MediaAssetRecord } from '../lib/apiClient.js';
 import { prepareMediaForUpload } from '../lib/imageOptimizer.js';
+import { usePointerReorder } from '../lib/usePointerReorder.js';
 import {
   Badge,
   Button,
@@ -19,6 +20,7 @@ import {
   ChevronUpIcon,
   EditIcon,
   ExternalLinkIcon,
+  GripVerticalIcon,
   ImageIcon,
   PlusIcon,
   TrashIcon,
@@ -261,15 +263,8 @@ export function CertificationsPage() {
     },
   });
 
-  const moveCertification = (id: string, delta: -1 | 1) => {
-    const allItems = listQuery.data?.items ?? [];
-    const idx = allItems.findIndex((item) => item.id === id);
-    const targetIdx = idx + delta;
-    if (idx < 0 || targetIdx < 0 || targetIdx >= allItems.length) return;
-    const next = [...allItems];
-    const [moved] = next.splice(idx, 1);
-    next.splice(targetIdx, 0, moved!);
-    const normalized = next.map((item, i) => ({ ...item, sortOrder: i + 1 }));
+  const commitCertificationReorder = (nextItems: CertificationRecord[]) => {
+    const normalized = nextItems.map((item, i) => ({ ...item, sortOrder: i + 1 }));
     qc.setQueryData<{ items: CertificationRecord[] }>(['admin', 'certifications'], {
       items: normalized,
     });
@@ -297,6 +292,27 @@ export function CertificationsPage() {
     });
   }, [listQuery.data?.items, search, filter, visibilityFilter]);
 
+  const storageConfigured = mediaQuery.data?.storageConfigured ?? false;
+  const hasActiveFilters = filter !== 'all' || visibilityFilter !== 'all';
+  const canReorder = !hasActiveFilters && !search.trim();
+
+  const {
+    containerRef,
+    dragVisual,
+    renderedItems,
+    moveByDelta: moveCertification,
+    getItemStyle,
+    handleGripPointerDown,
+    handleGripPointerMove,
+    finishGripDrag,
+    handleGripKeyDown,
+  } = usePointerReorder({
+    items,
+    mode: 'grid',
+    disabled: !canReorder || reorderMutation.isPending,
+    onCommit: commitCertificationReorder,
+  });
+
   if (listQuery.isError) {
     return (
       <StatePanel
@@ -312,8 +328,6 @@ export function CertificationsPage() {
     );
   }
 
-  const storageConfigured = mediaQuery.data?.storageConfigured ?? false;
-  const hasActiveFilters = filter !== 'all' || visibilityFilter !== 'all';
   const isFormDirty = formOpen && JSON.stringify(form) !== initialSnapshot;
 
   return (
@@ -410,108 +424,145 @@ export function CertificationsPage() {
           }
         />
       ) : (
-        <div className="admin-stage grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          {items.map((cert, certIdx) => (
-            <article
-              key={cert.id}
-              className="admin-surface flex flex-col overflow-hidden rounded-2xl transition hover:border-[var(--border-strong)]"
-            >
-              <div className="relative aspect-[16/9] w-full overflow-hidden bg-[var(--bg-muted)]">
-                <LazyImage
-                  src={cert.imageUrl || ''}
-                  alt={cert.title}
-                  fallback={
-                    <div className="flex h-full w-full flex-col items-center justify-center gap-1 text-[var(--text-muted)]">
-                      <AwardIcon className="h-7 w-7 opacity-60" />
-                      <span className="text-[11px]">No certificate image</span>
-                    </div>
-                  }
-                />
-                <span className="absolute top-2.5 left-2.5 rounded-md bg-black/75 px-2 py-0.5 text-[10px] font-semibold text-white capitalize backdrop-blur-xs">
-                  {cert.classification.replace('_', ' ')}
-                </span>
-                <span className="absolute top-2.5 right-2.5">
-                  <Badge dot tone={cert.visible ? 'success' : 'neutral'}>
-                    {cert.visible ? 'Visible' : 'Hidden'}
-                  </Badge>
-                </span>
-              </div>
-
-              <div className="flex flex-1 flex-col justify-between p-4">
-                <div className="min-w-0 space-y-1">
-                  <h3 className="truncate text-sm font-semibold text-[var(--text-primary)]">
-                    {cert.title}
-                  </h3>
-                  <p className="truncate text-xs font-medium text-[var(--accent)]">{cert.issuer}</p>
-                  <p className="line-clamp-2 pt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
-                    {cert.description || 'No description'}
-                  </p>
-                  {cert.credentialUrl ? (
-                    <a
-                      href={cert.credentialUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1 pt-1 font-mono text-[11px] text-[var(--accent)] hover:underline"
-                    >
-                      <span>Verify credential</span>
-                      <ExternalLinkIcon className="h-3 w-3" />
-                    </a>
-                  ) : null}
+        <div
+          ref={containerRef}
+          className={`admin-stage grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-3 ${dragVisual ? 'select-none' : ''}`}
+        >
+          {renderedItems.map((cert, certIdx) => {
+            const isDragged = dragVisual?.id === cert.id;
+            return (
+              <article
+                key={cert.id}
+                data-reorder-item={cert.id}
+                style={getItemStyle(cert, certIdx)}
+                className={`admin-surface flex flex-col overflow-hidden rounded-2xl ${
+                  isDragged
+                    ? 'border-[var(--accent)] ring-2 ring-[var(--accent-soft)] shadow-[0_18px_40px_-14px_rgba(15,23,42,0.35)]'
+                    : dragVisual
+                      ? 'pointer-events-none opacity-95'
+                      : 'transition-colors hover:border-[var(--border-strong)]'
+                }`}
+              >
+                <div className="relative aspect-[16/9] w-full overflow-hidden bg-[var(--bg-muted)]">
+                  <LazyImage
+                    src={cert.imageUrl || ''}
+                    alt={cert.title}
+                    fallback={
+                      <div className="flex h-full w-full flex-col items-center justify-center gap-1 text-[var(--text-muted)]">
+                        <AwardIcon className="h-7 w-7 opacity-60" />
+                        <span className="text-[11px]">No certificate image</span>
+                      </div>
+                    }
+                  />
+                  <span className="absolute top-2.5 left-2.5 rounded-md bg-black/75 px-2 py-0.5 text-[10px] font-semibold text-white capitalize backdrop-blur-xs">
+                    {cert.classification.replace('_', ' ')}
+                  </span>
+                  <span className="absolute top-2.5 right-2.5">
+                    <Badge dot tone={cert.visible ? 'success' : 'neutral'}>
+                      {cert.visible ? 'Visible' : 'Hidden'}
+                    </Badge>
+                  </span>
                 </div>
 
-                <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
-                  <div className="flex items-center gap-1.5">
-                    {!hasActiveFilters && !search.trim() ? (
-                      <div className="flex items-center gap-1">
-                        <button
-                          type="button"
-                          onClick={() => moveCertification(cert.id, -1)}
-                          disabled={certIdx === 0 || reorderMutation.isPending}
-                          aria-label={`Move ${cert.title} earlier`}
-                          title="Move earlier"
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-35"
-                        >
-                          <ChevronUpIcon className="h-3.5 w-3.5" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => moveCertification(cert.id, 1)}
-                          disabled={certIdx === items.length - 1 || reorderMutation.isPending}
-                          aria-label={`Move ${cert.title} later`}
-                          title="Move later"
-                          className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-35"
-                        >
-                          <ChevronDownIcon className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
+                <div className="flex flex-1 flex-col justify-between p-4">
+                  <div className="min-w-0 space-y-1">
+                    <h3 className="truncate text-sm font-semibold text-[var(--text-primary)]">
+                      {cert.title}
+                    </h3>
+                    <p className="truncate text-xs font-medium text-[var(--accent)]">
+                      {cert.issuer}
+                    </p>
+                    <p className="line-clamp-2 pt-1 text-xs leading-relaxed text-[var(--text-secondary)]">
+                      {cert.description || 'No description'}
+                    </p>
+                    {cert.credentialUrl ? (
+                      <a
+                        href={cert.credentialUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        className="inline-flex items-center gap-1 pt-1 font-mono text-[11px] text-[var(--accent)] hover:underline"
+                      >
+                        <span>Verify credential</span>
+                        <ExternalLinkIcon className="h-3 w-3" />
+                      </a>
                     ) : null}
-                    <Button size="sm" variant="secondary" onClick={() => openEditModal(cert)}>
-                      <EditIcon className="h-3.5 w-3.5" />
-                      <span>Edit</span>
-                    </Button>
+                  </div>
+
+                  <div className="mt-4 flex flex-wrap items-center justify-between gap-2 border-t border-[var(--border-subtle)] pt-3">
+                    <div className="flex items-center gap-1.5">
+                      {canReorder ? (
+                        <>
+                          <button
+                            type="button"
+                            aria-label={`Drag to reorder ${cert.title}`}
+                            title="Hold and drag to reorder"
+                            onPointerDown={(e) => handleGripPointerDown(e, cert.id, certIdx)}
+                            onPointerMove={handleGripPointerMove}
+                            onPointerUp={(e) => finishGripDrag(e, false)}
+                            onPointerCancel={(e) => finishGripDrag(e, true)}
+                            onKeyDown={(e) => handleGripKeyDown(e, cert.id)}
+                            className={`inline-flex h-8 w-8 shrink-0 touch-none items-center justify-center rounded-lg transition cursor-grab active:cursor-grabbing ${
+                              isDragged
+                                ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                                : 'text-[var(--text-muted)] hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]'
+                            }`}
+                          >
+                            <GripVerticalIcon className="h-4 w-4" />
+                          </button>
+                          <div className="hidden items-center gap-1 sm:flex">
+                            <button
+                              type="button"
+                              onClick={() => moveCertification(cert.id, -1)}
+                              disabled={certIdx === 0 || reorderMutation.isPending}
+                              aria-label={`Move ${cert.title} earlier`}
+                              title="Move earlier"
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-35"
+                            >
+                              <ChevronUpIcon className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => moveCertification(cert.id, 1)}
+                              disabled={
+                                certIdx === renderedItems.length - 1 || reorderMutation.isPending
+                              }
+                              aria-label={`Move ${cert.title} later`}
+                              title="Move later"
+                              className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-[var(--border-subtle)] bg-[var(--bg-muted)] text-[var(--text-secondary)] transition hover:border-[var(--border-strong)] hover:text-[var(--text-primary)] disabled:opacity-35"
+                            >
+                              <ChevronDownIcon className="h-3.5 w-3.5" />
+                            </button>
+                          </div>
+                        </>
+                      ) : null}
+                      <Button size="sm" variant="secondary" onClick={() => openEditModal(cert)}>
+                        <EditIcon className="h-3.5 w-3.5" />
+                        <span>Edit</span>
+                      </Button>
+                      <Button
+                        size="sm"
+                        variant="ghost"
+                        disabled={toggleMutation.isPending}
+                        onClick={() => toggleMutation.mutate(cert)}
+                      >
+                        {cert.visible ? 'Hide' : 'Show'}
+                      </Button>
+                    </div>
                     <Button
                       size="sm"
                       variant="ghost"
-                      disabled={toggleMutation.isPending}
-                      onClick={() => toggleMutation.mutate(cert)}
+                      className="text-rose-500 hover:bg-rose-500/10 hover:text-rose-500"
+                      disabled={deleteMutation.isPending}
+                      onClick={() => deleteMutation.mutate(cert.id)}
                     >
-                      {cert.visible ? 'Hide' : 'Show'}
+                      <TrashIcon className="h-3.5 w-3.5" />
+                      <span>Delete</span>
                     </Button>
                   </div>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    className="text-rose-500 hover:bg-rose-500/10 hover:text-rose-500"
-                    disabled={deleteMutation.isPending}
-                    onClick={() => deleteMutation.mutate(cert.id)}
-                  >
-                    <TrashIcon className="h-3.5 w-3.5" />
-                    <span>Delete</span>
-                  </Button>
                 </div>
-              </div>
-            </article>
-          ))}
+              </article>
+            );
+          })}
         </div>
       )}
 

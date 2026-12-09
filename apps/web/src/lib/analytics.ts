@@ -32,6 +32,18 @@ export function isAnalyticsOptedOut(): boolean {
   }
 }
 
+const OPT_OUT_EVENT = 'portfolio-analytics-pref-change';
+
+export function subscribeToAnalyticsPref(callback: () => void): () => void {
+  if (typeof window === 'undefined') return () => {};
+  window.addEventListener(OPT_OUT_EVENT, callback);
+  window.addEventListener('storage', callback);
+  return () => {
+    window.removeEventListener(OPT_OUT_EVENT, callback);
+    window.removeEventListener('storage', callback);
+  };
+}
+
 export function setAnalyticsOptOut(optedOut: boolean): void {
   if (typeof window === 'undefined') return;
   try {
@@ -40,6 +52,7 @@ export function setAnalyticsOptOut(optedOut: boolean): void {
     } else {
       window.localStorage.removeItem(OPT_OUT_KEY);
     }
+    window.dispatchEvent(new Event(OPT_OUT_EVENT));
   } catch {
     // Ignore storage quota/private browsing restrictions
   }

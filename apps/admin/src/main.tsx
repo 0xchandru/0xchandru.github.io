@@ -25,6 +25,16 @@ if (typeof document !== 'undefined') {
     // ignore malformed URL
   }
   prefetchRouteChunk(window.location.pathname);
+
+  if ('serviceWorker' in navigator && window.location.hostname !== 'localhost') {
+    window.addEventListener(
+      'load',
+      () => {
+        navigator.serviceWorker.register('/sw.js').catch(() => {});
+      },
+      { once: true },
+    );
+  }
 }
 
 createRoot(document.getElementById('root')!).render(

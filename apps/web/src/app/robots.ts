@@ -6,7 +6,15 @@ export default function robots(): MetadataRoute.Robots {
     rules: [
       {
         userAgent: '*',
-        allow: ['/', '/projects/', '/privacy', '/accessibility', '/llms.txt', '/llms-full.txt'],
+        allow: [
+          '/',
+          '/projects/',
+          '/privacy',
+          '/accessibility',
+          '/llms.txt',
+          '/llms-full.txt',
+          '/.well-known/security.txt',
+        ],
         disallow: ['/api/', '/admin/'],
       },
     ],

@@ -82,7 +82,8 @@ export function HeroSection({
   }, []);
 
   return (
-    <main className="hero" id="home">
+    <main className="hero" id="main-content" tabIndex={-1}>
+      <span id="home" style={{ position: 'absolute', top: 0 }} aria-hidden="true" />
       <div className="floating-icon icon-top-left" aria-hidden="true">
         <i className="fa-solid fa-code" />
       </div>

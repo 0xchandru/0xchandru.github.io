@@ -2,8 +2,15 @@ import type { Metadata } from 'next';
 import Link from 'next/link';
 import { notFound, permanentRedirect } from 'next/navigation';
 import { CANONICAL_IDENTITY } from '@portfolio/shared';
+import { AnalyticsTracker } from '@/components/analytics/AnalyticsTracker';
+import { FooterSection } from '@/components/legacy/FooterSection';
+import { ScrollProgressAndCursor } from '@/components/legacy/ScrollProgressAndCursor';
 import { StarfieldCanvas } from '@/components/legacy/StarfieldCanvas';
-import { getPublishedProjectBySlug, lookupProjectBySlug } from '@/lib/public-data';
+import {
+  getPortfolioBootstrap,
+  getPublishedProjectBySlug,
+  lookupProjectBySlug,
+} from '@/lib/public-data';
 import { buildProjectJsonLd, formatSeoDescription, formatSeoTitle } from '@/lib/seo';
 
 export const revalidate = 60;
@@ -67,7 +74,10 @@ export default async function ProjectDetailPage({
 }) {
   const { slug } = await params;
   const { previewToken } = await searchParams;
-  const lookup = await lookupProjectBySlug(slug, previewToken);
+  const [lookup, bootstrap] = await Promise.all([
+    lookupProjectBySlug(slug, previewToken),
+    getPortfolioBootstrap(),
+  ]);
   if (lookup.redirectToSlug) {
     permanentRedirect(`/projects/${lookup.redirectToSlug}`);
   }
@@ -80,14 +90,43 @@ export default async function ProjectDetailPage({
 
   return (
     <>
+      <ScrollProgressAndCursor />
+      <AnalyticsTracker />
       <StarfieldCanvas />
-      <main className="subpage-shell">
-        <Link href="/projects" className="subpage-back-link">
-          <i className="fa-solid fa-arrow-left" aria-hidden="true" />
-          <span>Back to Projects</span>
-        </Link>
 
-        <article className="subpage-card">
+      <main id="main-content" className="subpage-shell">
+        <div
+          style={{
+            display: 'flex',
+            flexWrap: 'wrap',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            gap: '12px',
+            marginBottom: '24px',
+          }}
+        >
+          <Link href="/projects" className="subpage-back-link" style={{ marginBottom: 0 }}>
+            <i className="fa-solid fa-arrow-left" aria-hidden="true" />
+            <span>Back to Projects</span>
+          </Link>
+
+          <nav
+            aria-label="Subpage links"
+            style={{ display: 'flex', gap: '16px', fontSize: '0.85rem' }}
+          >
+            <Link href="/" style={{ color: '#c4b5fd', textDecoration: 'none' }}>
+              Home
+            </Link>
+            <Link href="/privacy" style={{ color: '#c4b5fd', textDecoration: 'none' }}>
+              Privacy
+            </Link>
+            <Link href="/accessibility" style={{ color: '#c4b5fd', textDecoration: 'none' }}>
+              Accessibility
+            </Link>
+          </nav>
+        </div>
+
+        <article className="subpage-card" data-project-slug={project.slug}>
           {lookup.isPreview ? (
             <div
               role="status"
@@ -117,6 +156,25 @@ export default async function ProjectDetailPage({
           {project.subtitle ? <p style={{ color: '#c084fc' }}>{project.subtitle}</p> : null}
           <p style={{ marginTop: '14px' }}>{project.summary}</p>
 
+          {project.coverImageUrl ? (
+            <div
+              style={{
+                marginTop: '22px',
+                borderRadius: '14px',
+                overflow: 'hidden',
+                border: '1px solid rgba(255,255,255,0.1)',
+                background: '#050814',
+              }}
+            >
+              {/* eslint-disable-next-line @next/next/no-img-element -- Dynamic R2 project cover */}
+              <img
+                src={project.coverImageUrl}
+                alt={project.coverImageAlt || `${project.title} cover preview`}
+                style={{ width: '100%', maxHeight: '460px', objectFit: 'cover', display: 'block' }}
+              />
+            </div>
+          ) : null}
+
           <div className="project-tech-stack" style={{ marginTop: '20px' }}>
             {project.techStack.map((tech) => (
               <span className="tech-chip" key={tech}>
@@ -143,6 +201,13 @@ export default async function ProjectDetailPage({
             </>
           ) : null}
 
+          {project.solutionMd ? (
+            <>
+              <h2>Solution Overview</h2>
+              <p style={{ whiteSpace: 'pre-wrap' }}>{project.solutionMd}</p>
+            </>
+          ) : null}
+
           {project.architectureMd ? (
             <>
               <h2>Architecture</h2>
@@ -150,10 +215,24 @@ export default async function ProjectDetailPage({
             </>
           ) : null}
 
+          {project.implementationMd ? (
+            <>
+              <h2>Implementation Notes</h2>
+              <p style={{ whiteSpace: 'pre-wrap' }}>{project.implementationMd}</p>
+            </>
+          ) : null}
+
           {project.securityMd ? (
             <>
               <h2>Security Considerations</h2>
               <p style={{ whiteSpace: 'pre-wrap' }}>{project.securityMd}</p>
+            </>
+          ) : null}
+
+          {project.caseStudyMd ? (
+            <>
+              <h2>Engineering Notes</h2>
+              <p style={{ whiteSpace: 'pre-wrap' }}>{project.caseStudyMd}</p>
             </>
           ) : null}
 
@@ -246,6 +325,14 @@ export default async function ProjectDetailPage({
           </div>
         </article>
       </main>
+
+      <FooterSection
+        tagline={bootstrap.profile.alternativeTagline}
+        hasExperience={bootstrap.experiences.length > 0}
+        hasCertifications={bootstrap.certifications.length > 0}
+        socialLinks={bootstrap.siteSettings.socialLinks}
+      />
+
       <script
         type="application/ld+json"
         dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}

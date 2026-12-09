@@ -45,7 +45,8 @@ test.describe('Phase 4 Public Web Parity & Functional Checks', () => {
       { timeout: 10_000 },
     );
 
-    await expect(page).toHaveTitle(/Chandraprakash C/);
+    await expect(page).toHaveTitle(/Chandraprakash/);
+    await expect(page.locator('h1')).toContainText(/Chandraprakash/i);
     await expect(page.locator('.availability-pill')).toHaveCount(0);
     await expect(page.locator('#experience')).toHaveCount(0);
     await expect(page.locator('#bg-canvas')).toBeVisible();
@@ -100,10 +101,38 @@ test.describe('Phase 4 Public Web Parity & Functional Checks', () => {
       '/llms.txt',
       '/robots.txt',
       '/sitemap.xml',
+      '/.well-known/security.txt',
       '/api/health',
     ]) {
       const res = await request.get(path);
       expect(res.status()).toBe(200);
     }
+  });
+
+  test('SEO metadata and subpages render cleanly with skip-link accessibility', async ({
+    page,
+  }) => {
+    const pageErrors: string[] = [];
+    page.on('pageerror', (err) => pageErrors.push(err.message));
+
+    await page.goto('/', { waitUntil: 'networkidle' });
+    const title = await page.title();
+    expect(title.length).toBeLessThanOrEqual(70);
+
+    const description = await page.locator('meta[name="description"]').getAttribute('content');
+    expect(description).toBeTruthy();
+    expect(description!.length).toBeGreaterThanOrEqual(150);
+    expect(description!.length).toBeLessThanOrEqual(160);
+
+    const skipLink = page.locator('a.skip-link[href="#main-content"]');
+    await expect(skipLink).toBeAttached();
+
+    for (const route of ['/projects', '/privacy', '/accessibility']) {
+      await page.goto(route, { waitUntil: 'networkidle' });
+      await expect(page.locator('#main-content')).toBeVisible();
+      await expect(page.locator('h1').first()).toBeVisible();
+    }
+
+    expect(pageErrors).toEqual([]);
   });
 });

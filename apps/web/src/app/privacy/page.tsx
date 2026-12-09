@@ -26,7 +26,7 @@ export default async function PrivacyPage() {
       <AnalyticsTracker />
       <StarfieldCanvas />
 
-      <main className="subpage-shell">
+      <main id="main-content" tabIndex={-1} className="subpage-shell">
         <div
           style={{
             display: 'flex',

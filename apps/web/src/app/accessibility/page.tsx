@@ -25,7 +25,7 @@ export default async function AccessibilityPage() {
       <AnalyticsTracker />
       <StarfieldCanvas />
 
-      <main className="subpage-shell">
+      <main id="main-content" tabIndex={-1} className="subpage-shell">
         <div
           style={{
             display: 'flex',

@@ -1,6 +1,7 @@
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useMemo, useState, type FormEvent } from 'react';
 import { adminApi, type ExperienceRecord } from '../lib/apiClient.js';
+import { usePointerReorder } from '../lib/usePointerReorder.js';
 import {
   Badge,
   Button,
@@ -17,6 +18,7 @@ import {
   ChevronDownIcon,
   ChevronUpIcon,
   EditIcon,
+  GripVerticalIcon,
   PlusIcon,
   TrashIcon,
 } from '../components/ui/Icons.js';
@@ -185,15 +187,8 @@ export function ExperiencePage() {
     },
   });
 
-  const moveExperience = (id: string, delta: -1 | 1) => {
-    const allItems = listQuery.data?.items ?? [];
-    const idx = allItems.findIndex((item) => item.id === id);
-    const targetIdx = idx + delta;
-    if (idx < 0 || targetIdx < 0 || targetIdx >= allItems.length) return;
-    const next = [...allItems];
-    const [moved] = next.splice(idx, 1);
-    next.splice(targetIdx, 0, moved!);
-    const normalized = next.map((item, i) => ({ ...item, sortOrder: i + 1 }));
+  const commitExperienceReorder = (nextItems: ExperienceRecord[]) => {
+    const normalized = nextItems.map((item, i) => ({ ...item, sortOrder: i + 1 }));
     qc.setQueryData<{ items: ExperienceRecord[] }>(['admin', 'experiences'], { items: normalized });
     pushToast({ tone: 'success', title: 'Experience display order updated' });
     reorderMutation.mutate(normalized.map((item) => ({ id: item.id, sortOrder: item.sortOrder })));
@@ -215,6 +210,26 @@ export function ExperiencePage() {
     });
   }, [listQuery.data?.items, search, visibilityFilter, currentOnly]);
 
+  const hasActiveFilters = visibilityFilter !== 'all' || currentOnly;
+  const canReorder = !hasActiveFilters && !search.trim();
+
+  const {
+    containerRef,
+    dragVisual,
+    renderedItems,
+    moveByDelta: moveExperience,
+    getItemStyle,
+    handleGripPointerDown,
+    handleGripPointerMove,
+    finishGripDrag,
+    handleGripKeyDown,
+  } = usePointerReorder({
+    items: filteredItems,
+    mode: 'vertical',
+    disabled: !canReorder || reorderMutation.isPending,
+    onCommit: commitExperienceReorder,
+  });
+
   if (listQuery.isError) {
     return (
       <StatePanel
@@ -230,7 +245,6 @@ export function ExperiencePage() {
     );
   }
 
-  const hasActiveFilters = visibilityFilter !== 'all' || currentOnly;
   const isFormDirty = formOpen && JSON.stringify(form) !== initialSnapshot;
 
   return (
@@ -317,17 +331,47 @@ export function ExperiencePage() {
           }
         />
       ) : (
-        <div className="admin-stage space-y-3">
-          {filteredItems.map((exp, expIdx) => {
+        <div
+          ref={containerRef}
+          className={`admin-stage space-y-3 ${dragVisual ? 'select-none' : ''}`}
+        >
+          {renderedItems.map((exp, expIdx) => {
             const isPub = exp.visible && exp.editorialState === 'published';
-            const canReorder = !hasActiveFilters && !search.trim();
+            const isDragged = dragVisual?.id === exp.id;
             return (
               <article
                 key={exp.id}
-                className="admin-surface rounded-2xl p-4 transition hover:border-[var(--border-strong)] sm:p-5"
+                data-reorder-item={exp.id}
+                style={getItemStyle(exp, expIdx)}
+                className={`admin-surface rounded-2xl p-4 sm:p-5 ${
+                  isDragged
+                    ? 'border-[var(--accent)] ring-2 ring-[var(--accent-soft)] shadow-[0_18px_40px_-14px_rgba(15,23,42,0.35)]'
+                    : dragVisual
+                      ? 'pointer-events-none opacity-95'
+                      : 'transition-colors hover:border-[var(--border-strong)]'
+                }`}
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="flex min-w-0 items-start gap-3">
+                  <div className="flex min-w-0 items-start gap-2.5 sm:gap-3">
+                    {canReorder ? (
+                      <button
+                        type="button"
+                        aria-label={`Drag to reorder ${exp.role}`}
+                        title="Hold and drag to reorder"
+                        onPointerDown={(e) => handleGripPointerDown(e, exp.id, expIdx)}
+                        onPointerMove={handleGripPointerMove}
+                        onPointerUp={(e) => finishGripDrag(e, false)}
+                        onPointerCancel={(e) => finishGripDrag(e, true)}
+                        onKeyDown={(e) => handleGripKeyDown(e, exp.id)}
+                        className={`mt-0.5 inline-flex h-9 w-8 shrink-0 touch-none items-center justify-center rounded-xl transition cursor-grab active:cursor-grabbing ${
+                          isDragged
+                            ? 'bg-[var(--accent-soft)] text-[var(--accent)]'
+                            : 'text-[var(--text-muted)] hover:bg-[var(--bg-muted)] hover:text-[var(--text-primary)]'
+                        }`}
+                      >
+                        <GripVerticalIcon className="h-4 w-4" />
+                      </button>
+                    ) : null}
                     <span className="admin-muted mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl text-[var(--accent)]">
                       <BriefcaseIcon className="h-4 w-4" />
                     </span>
@@ -344,7 +388,7 @@ export function ExperiencePage() {
 
                   <div className="flex flex-wrap items-center gap-1.5">
                     {canReorder ? (
-                      <div className="flex items-center gap-1">
+                      <div className="hidden items-center gap-1 sm:flex">
                         <button
                           type="button"
                           onClick={() => moveExperience(exp.id, -1)}
@@ -359,7 +403,7 @@ export function ExperiencePage() {
                           type="button"
                           onClick={() => moveExperience(exp.id, 1)}
                           disabled={
-                            expIdx === filteredItems.length - 1 || reorderMutation.isPending
+                            expIdx === renderedItems.length - 1 || reorderMutation.isPending
                           }
                           aria-label={`Move ${exp.role} down`}
                           title="Move down"

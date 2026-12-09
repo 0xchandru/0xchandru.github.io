@@ -4,8 +4,8 @@ import '@/styles/legacy.css';
 
 import type { Metadata, Viewport } from 'next';
 import { Inter } from 'next/font/google';
-import Script from 'next/script';
 import { CANONICAL_IDENTITY } from '@portfolio/shared';
+import { ConsentAwareAnalyticsScripts } from '@/components/analytics/ConsentAwareAnalyticsScripts';
 import { SEO_KEYWORDS, SEO_PRIMARY_DESCRIPTION, SEO_PRIMARY_TITLE } from '@/lib/seo';
 
 const inter = Inter({
@@ -112,22 +112,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
         <link rel="alternate" type="text/plain" href="/llms.txt" />
       </head>
       <body className={inter.className}>
+        <a href="#main-content" className="skip-link">
+          Skip to main content
+        </a>
         {children}
-        <Script
-          src="https://www.googletagmanager.com/gtm.js?id=GTM-WHQ9L89G"
-          strategy="afterInteractive"
-        />
-        {ga4MeasurementId ? (
-          <Script
-            src={`https://www.googletagmanager.com/gtag/js?id=${ga4MeasurementId}`}
-            strategy="afterInteractive"
-          />
-        ) : null}
-        <Script id="google-tag-manager-init" strategy="afterInteractive">
-          {`window.dataLayer = window.dataLayer || [];
-function gtag(){dataLayer.push(arguments);}
-gtag('js', new Date());${ga4MeasurementId ? `\ngtag('config', '${ga4MeasurementId}', { send_page_view: false });` : ''}`}
-        </Script>
+        <ConsentAwareAnalyticsScripts ga4MeasurementId={ga4MeasurementId} />
       </body>
     </html>
   );
