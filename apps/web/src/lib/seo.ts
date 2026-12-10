@@ -1,6 +1,6 @@
 import { CANONICAL_IDENTITY, type PublicProjectDetail } from '@portfolio/shared';
 
-export const SEO_PRIMARY_TITLE = 'Chandraprakash | Chandraprakash C (0xchandru) — Developer';
+export const SEO_PRIMARY_TITLE = 'Chandraprakash — Chandraprakash C (0xchandru) | Developer';
 export const SEO_PRIMARY_DESCRIPTION =
   'Official site of Chandraprakash (Chandraprakash C, 0xchandru, Chandru) — Full-Stack Developer building scalable React, Next.js, Node.js & Postgres apps.';
 export const SEO_KEYWORDS: string[] = [
@@ -46,9 +46,30 @@ export function formatSeoDescription(rawDescription: string, fallbackSuffix = ''
   return cleaned;
 }
 
+function normalizeSameAsUrls(urls: string[]): string[] {
+  const candidates =
+    urls.length > 0 ? urls : [CANONICAL_IDENTITY.githubUrl, CANONICAL_IDENTITY.tryHackMeUrl];
+  const normalized = new Set<string>();
+  for (const raw of candidates) {
+    const trimmed = raw.trim();
+    if (!trimmed) continue;
+    try {
+      const parsed = new URL(trimmed);
+      if (parsed.protocol === 'http:') {
+        parsed.protocol = 'https:';
+      }
+      normalized.add(parsed.toString());
+    } catch {
+      normalized.add(trimmed);
+    }
+  }
+  return Array.from(normalized);
+}
+
 export function buildHomeJsonLd(sameAsUrls: string[]) {
   const personId = `${CANONICAL_IDENTITY.websiteUrl}/#person`;
   const websiteId = `${CANONICAL_IDENTITY.websiteUrl}/#website`;
+  const normalizedSameAs = normalizeSameAsUrls(sameAsUrls);
 
   return {
     '@context': 'https://schema.org',
@@ -65,6 +86,16 @@ export function buildHomeJsonLd(sameAsUrls: string[]) {
         mainEntityOfPage: CANONICAL_IDENTITY.websiteUrl,
         image: `${CANONICAL_IDENTITY.websiteUrl}/images/profile.webp`,
         jobTitle: CANONICAL_IDENTITY.primaryRole,
+        hasOccupation: {
+          '@type': 'Occupation',
+          name: CANONICAL_IDENTITY.primaryRole,
+          occupationLocation: {
+            '@type': 'Country',
+            name: 'India',
+          },
+          skills: 'React, Next.js, TypeScript, Node.js, Python, FastAPI, PostgreSQL, Redis',
+        },
+        knowsLanguage: ['English', 'Tamil'],
         description: SEO_PRIMARY_DESCRIPTION,
         disambiguatingDescription:
           'Chandraprakash (Chandraprakash C, alias Chandru, developer handle 0xchandru) is a Full-Stack Developer from Tamil Nadu, India specializing in React, Next.js, TypeScript, Node.js, Python FastAPI, PostgreSQL, Redis, and web security.',
@@ -89,10 +120,7 @@ export function buildHomeJsonLd(sameAsUrls: string[]) {
           'Cloudflare R2',
           'Web Application Security',
         ],
-        sameAs:
-          sameAsUrls.length > 0
-            ? sameAsUrls
-            : [CANONICAL_IDENTITY.githubUrl, CANONICAL_IDENTITY.tryHackMeUrl],
+        sameAs: normalizedSameAs,
       },
       {
         '@type': 'WebSite',
@@ -101,7 +129,7 @@ export function buildHomeJsonLd(sameAsUrls: string[]) {
         name: CANONICAL_IDENTITY.primaryName,
         alternateName: [...CANONICAL_IDENTITY.aliases, 'Portfolio'],
         description: SEO_PRIMARY_DESCRIPTION,
-        keywords: SEO_KEYWORDS.join(', '),
+        about: { '@id': personId },
         publisher: { '@id': personId },
         inLanguage: 'en-US',
       },
@@ -110,6 +138,8 @@ export function buildHomeJsonLd(sameAsUrls: string[]) {
         url: CANONICAL_IDENTITY.websiteUrl,
         name: SEO_PRIMARY_TITLE,
         description: SEO_PRIMARY_DESCRIPTION,
+        isPartOf: { '@id': websiteId },
+        about: { '@id': personId },
         mainEntity: { '@id': personId },
         primaryImageOfPage: {
           '@type': 'ImageObject',
@@ -126,27 +156,6 @@ export function buildHomeJsonLd(sameAsUrls: string[]) {
             position: 1,
             name: CANONICAL_IDENTITY.primaryName,
             item: CANONICAL_IDENTITY.websiteUrl,
-          },
-        ],
-      },
-      {
-        '@type': 'FAQPage',
-        mainEntity: [
-          {
-            '@type': 'Question',
-            name: 'Who is Chandraprakash (Chandraprakash C / 0xchandru)?',
-            acceptedAnswer: {
-              '@type': 'Answer',
-              text: 'Chandraprakash (Chandraprakash C, alias Chandru, developer handle 0xchandru) is a Full-Stack Developer from Tamil Nadu, India, pursuing B.Sc. Computer Science (2023–2026) at G.T.N. Arts College, Dindigul (Madurai Kamaraj University).',
-            },
-          },
-          {
-            '@type': 'Question',
-            name: 'What technologies does Chandraprakash specialize in?',
-            acceptedAnswer: {
-              '@type': 'Answer',
-              text: 'Chandraprakash builds scalable full-stack web applications using React, Next.js, TypeScript, Node.js, Python FastAPI, PostgreSQL, Redis, and Cloudflare R2, backed by Blue Team web application security fundamentals.',
-            },
           },
         ],
       },

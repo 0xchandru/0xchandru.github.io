@@ -107,10 +107,11 @@ export function AboutSection({ heroSummary, education }: AboutSectionProps) {
           {CANONICAL_IDENTITY.handle} / Chandru) — {heroSummary}
           <br />
           <br />
-          Alongside full-stack engineering across React, Next.js, TypeScript, Node.js, Python
-          FastAPI, PostgreSQL, Redis, and Cloudflare R2, my practical foundation in Blue Team
-          fundamentals and web application security helps me ship software with stronger
-          authentication, validation, least-privilege access, and safer defaults from day one.
+          Based in {CANONICAL_IDENTITY.location}, {CANONICAL_IDENTITY.primaryName} builds end-to-end
+          web applications across React, Next.js, TypeScript, Node.js, Python FastAPI, PostgreSQL,
+          Redis, and Cloudflare R2, applying Blue Team fundamentals and web application security for
+          stronger authentication, input validation, least-privilege access, and safer defaults from
+          day one.
         </p>
 
         {primaryEdu ? (
@@ -129,7 +130,7 @@ export function AboutSection({ heroSummary, education }: AboutSectionProps) {
           <a
             href={CANONICAL_IDENTITY.githubUrl}
             target="_blank"
-            rel="noopener noreferrer"
+            rel="me noopener noreferrer"
             className="btn-resume about-readme-btn"
             aria-label="Explore GitHub profile of 0xchandru"
           >

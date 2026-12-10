@@ -119,7 +119,7 @@ export function ProfilesSection({ fullName, handle, socialLinks }: ProfilesSecti
             key={social.provider}
             href={social.url}
             target="_blank"
-            rel="noopener noreferrer"
+            rel="me noopener noreferrer"
             className="profile-card"
           >
             <div className="profile-icon">{getProviderIcon(social.provider, social.iconUrl)}</div>

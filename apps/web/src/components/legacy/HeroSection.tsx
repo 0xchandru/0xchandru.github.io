@@ -114,8 +114,8 @@ export function HeroSection({
         </div>
 
         <h1 className="year">
-          {CANONICAL_IDENTITY.primaryName} ({handle || CANONICAL_IDENTITY.handle}) | {primaryRole}
-          <span className="sr-only"> — {fullName} (Chandru) Portfolio</span>
+          {CANONICAL_IDENTITY.primaryName} · {fullName} ({handle || CANONICAL_IDENTITY.handle}) —{' '}
+          {primaryRole}
         </h1>
 
         <div className="hero-buttons">

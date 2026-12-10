@@ -17,14 +17,24 @@ describe('Web Phase 4 snapshot & SEO invariants', () => {
     expect(STATIC_PORTFOLIO_SNAPSHOT.certifications).toEqual([]);
   });
 
-  it('builds factual Person + ProfilePage JSON-LD with Chandraprakash as primary name', () => {
-    const graph = buildHomeJsonLd([CANONICAL_IDENTITY.githubUrl]);
+  it('builds factual Person + ProfilePage JSON-LD with normalized HTTPS sameAs URLs', () => {
+    const graph = buildHomeJsonLd([
+      CANONICAL_IDENTITY.githubUrl,
+      'http://instagram.com/0xchandru',
+      CANONICAL_IDENTITY.githubUrl,
+    ]);
+    const types = graph['@graph'].map((node) => node['@type']);
+    expect(types).toEqual(['Person', 'WebSite', 'ProfilePage', 'BreadcrumbList']);
     const person = graph['@graph'][0]!;
     expect(person.name).toBe('Chandraprakash');
     expect(person.alternateName).toContain('Chandraprakash C');
     expect(person.alternateName).toContain('0xchandru');
     expect(person.alternateName).toContain('Chandru');
     expect(person.url).toBe('https://chandraprakash.me');
+    expect(person.sameAs).toEqual([
+      'https://github.com/0xchandru',
+      'https://instagram.com/0xchandru',
+    ]);
   });
 
   it('keeps SEO titles concise (< 60 chars) and descriptions strictly between 150 and 160 chars', () => {

@@ -74,7 +74,7 @@ export function BootPreloader() {
       }
     }
 
-    const DURATION = 2400;
+    const DURATION = 900;
     const startTime = performance.now();
     let rafId = 0;
 
@@ -91,7 +91,7 @@ export function BootPreloader() {
       if (easedT < 1) {
         rafId = requestAnimationFrame(animate);
       } else {
-        dismiss(500);
+        dismiss(250);
       }
     };
 

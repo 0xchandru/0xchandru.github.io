@@ -92,7 +92,7 @@ export function FooterSection({
                 key={social.provider}
                 href={social.url}
                 target="_blank"
-                rel="noopener noreferrer"
+                rel="me noopener noreferrer"
                 className={`social-link ${social.provider}`}
                 aria-label={social.label}
               >
