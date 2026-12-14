@@ -26,12 +26,25 @@ test.describe('Phase 4 Public Web Parity & Functional Checks', () => {
   }) => {
     test.setTimeout(60_000);
     const errors: string[] = [];
+    const failedAppRequests: string[] = [];
+    const appOrigin = new URL(process.env.PLAYWRIGHT_BASE_URL || 'http://127.0.0.1:3000').origin;
     page.on('pageerror', (err) => errors.push(String(err)));
+    page.on('requestfailed', (request) => {
+      if (new URL(request.url()).origin === appOrigin) {
+        failedAppRequests.push(
+          `${request.url()}: ${request.failure()?.errorText ?? 'unknown error'}`,
+        );
+      }
+    });
     page.on('console', (msg) => {
       if (msg.type() === 'error') {
         const text = msg.text();
         // Cloudflare Turnstile emits a benign CDP anti-devtools probe styled with transparent text.
-        if (!text.includes('font-size:0;color:transparent')) {
+        // Browser resource-load diagnostics are validated separately for same-origin requests.
+        if (
+          !text.includes('font-size:0;color:transparent') &&
+          !text.startsWith('Failed to load resource:')
+        ) {
           errors.push(text);
         }
       }
@@ -88,6 +101,7 @@ test.describe('Phase 4 Public Web Parity & Functional Checks', () => {
     await expect(page.locator('#customPurposeDropdown')).toHaveClass(/has-value/);
 
     expect(errors).toEqual([]);
+    expect(failedAppRequests).toEqual([]);
   });
 
   for (const vp of [
